@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import {
   appendFile,
+  chmod,
   lstat,
   mkdir,
   mkdtemp,
@@ -51,6 +52,7 @@ test("local files are scoped, size-bounded and hash checked; concurrent saves ca
   const root = await directory(),
     outside = await directory();
   await writeFile(join(root, "main.ts"), "const answer = 1;\r\n");
+  await chmod(join(root, "main.ts"), 0o751);
   await writeFile(join(outside, "secret.txt"), "outside");
   await symlink(outside, join(root, "linked"));
   const ide = createIde({
@@ -90,6 +92,7 @@ test("local files are scoped, size-bounded and hash checked; concurrent saves ca
     );
     expect(results.map((result) => result.ok)).toEqual([true, false]);
     expect(await readFile(join(root, "main.ts"), "utf8")).toBe("first\r\n");
+    expect((await lstat(join(root, "main.ts"))).mode & 0o777).toBe(0o751);
     expect(
       (await readdir(root)).filter((name) => name.startsWith(".mars-ide-")),
     ).toEqual([]);

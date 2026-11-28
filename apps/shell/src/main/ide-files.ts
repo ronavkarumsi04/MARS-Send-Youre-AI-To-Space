@@ -100,6 +100,9 @@ process.stdin.on("end", () => {
             offset += count;
           }
           fs.ftruncateSync(fd, bytes.length);
+          // macOS fdescfs can mask mode bits on a read-only /dev/fd source.
+          // Restore the real inode mode; the metadata copy already kept ACLs.
+          fs.fchmodSync(fd, before.info.mode & 0o777);
           fs.fsyncSync(fd);
           fs.closeSync(fd); fd = undefined;
           const latest = opened(name);
