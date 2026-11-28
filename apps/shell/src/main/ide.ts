@@ -343,7 +343,10 @@ export function createIde(options: {
             ],
             context,
           );
-          if (status.exitCode !== 0 && !status.stopped)
+          if (
+            (status.exitCode !== 0 && !status.stopped) ||
+            (status.stopped && !status.output.includes("\0"))
+          )
             return failure("Git changes are unavailable for this project.");
           const records = status.output.split("\0");
           records.pop(); // Ignore an incomplete final record if output was capped.

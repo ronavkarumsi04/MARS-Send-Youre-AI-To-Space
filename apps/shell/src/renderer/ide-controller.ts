@@ -267,11 +267,12 @@ export function createIdeController(
     if (disposed || stamp !== generation) return;
     if (result.ok && result.kind === "changes") {
       state.changes = result.changes;
+      state.changesIncomplete = result.capped ?? false;
       state.branch = result.branch;
       state.changesLoaded = true;
       if (result.capped)
         show(
-          "Untracked files were truncated at the output limit. Tracked edits are still shown; use Explorer or Quick Open for other files.",
+          "Git results are incomplete because a command or output limit was reached. Refresh to retry.",
         );
     } else if (!result.ok) {
       state.changesLoaded = false;

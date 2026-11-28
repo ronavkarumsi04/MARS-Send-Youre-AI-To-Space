@@ -46,6 +46,7 @@ export type IdeViewState = {
   changes: IdeChange[];
   branch?: string;
   changesLoaded: boolean;
+  changesIncomplete?: boolean;
   diff?: { path: string; text: string };
   terminal: boolean;
   command: string;
@@ -255,7 +256,7 @@ function changes(doc: ShellDocument, state: IdeViewState, actions: IdeActions) {
       "p",
       { class: "ide-hint" },
       state.changesLoaded
-        ? `${state.changes.length} changed files`
+        ? `${state.changesIncomplete ? "At least " : ""}${state.changes.length} changed files${state.changesIncomplete ? " · incomplete results" : ""}`
         : "Loading Git changes…",
     ),
     ...state.changes.map((change) =>
@@ -267,7 +268,9 @@ function changes(doc: ShellDocument, state: IdeViewState, actions: IdeActions) {
         { class: "ide-tree-row", title: change.path },
       ),
     ),
-    state.changesLoaded && state.changes.length === 0
+    state.changesLoaded &&
+      !state.changesIncomplete &&
+      state.changes.length === 0
       ? h(doc, "p", { class: "ide-hint" }, "Your working tree is clean.")
       : null,
   );
