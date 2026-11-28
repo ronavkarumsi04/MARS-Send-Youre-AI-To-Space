@@ -123,6 +123,24 @@ test("Markdown examples and untrusted HTML produce text, not cards, navigation o
   expect(findComponent(input, "patch")).toBeUndefined();
 });
 
+test("unclosed cards yield to later prose and cards without consuming their closing tags", () => {
+  const head = '<gen-ui name="MetricGrid" id="bad">\n';
+  const prose = "After the partial reply.";
+  for (const before of [
+    head + "{",
+    head + "{}\n" + prose,
+    "Before " + head + "{}",
+  ]) {
+    const input = before + "\n" + diff;
+    const { renderer, all, one } = harness();
+    for (const c of input) renderer.append(c);
+    expect(all("summary")).toHaveLength(1);
+    expect(one("button", "Accept")).toBeDefined();
+    if (before.includes(prose)) expect(one("p", prose)).toBeDefined();
+    expect(findComponent(input, "patch")?.name).toBe("DiffViewer");
+  }
+});
+
 test("a card interrupts a lazy list or quote continuation", () => {
   for (const before of ["- item", "1. item", "> quote"]) {
     const input = before + "\n" + diff;

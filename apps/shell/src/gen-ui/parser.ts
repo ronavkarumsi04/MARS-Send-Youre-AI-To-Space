@@ -5,21 +5,27 @@ const startsCard = /^ {0,3}<gen-ui(?=[\s>])/;
 const closesCard = /<\/gen-ui>[ \t\r]*$/;
 const opening = /^<gen-ui\s+name="([A-Za-z][\w]*)"(?:\s+id="([^"]+)")?\s*>/;
 const closeTag = "</gen-ui>";
-// A diff or table cell may itself contain a closing tag as JSON string data.
-function closingOffset(text: string, start = 0) {
-  if (text.indexOf(closeTag, start) < 0) return -1;
+// Tag text inside a JSON string is data, not a card boundary.
+function cardBoundary(
+  text: string,
+  start: number,
+  json = { depth: 0, complete: false },
+) {
   let quoted = false;
   for (let i = start; i < text.length; i++) {
-    if (text[i] === '"') quoted = !quoted;
+    const c = text[i];
+    if (!quoted && c === "<") {
+      if (text.startsWith(closeTag, i)) return i + closeTag.length;
+      if (/^<gen-ui[\s>]/.test(text.slice(i, i + 8))) return i;
+    }
+    if (c === '"') quoted = !quoted;
     else if (quoted && text[i] === "\\") i++;
     else if (text[i] === "\n") quoted = false;
-    else if (!quoted && text.startsWith(closeTag, i))
-      return i + closeTag.length;
+    else if (!quoted && (c === "{" || c === "[")) json.depth++;
+    else if (!quoted && (c === "}" || c === "]") && --json.depth === 0)
+      json.complete = true;
   }
-  const fallback = closesCard.exec(text);
-  return fallback && fallback.index >= start
-    ? fallback.index + closeTag.length
-    : -1;
+  return -1;
 }
 export const chatParser = parser.configure({
   defineNodes: [{ name: "GenUI", block: true }, "InlineGenUI"],
@@ -33,7 +39,7 @@ export const chatParser = parser.configure({
           !/^<gen-ui[\s>]/.test(cx.slice(pos, Math.min(cx.end, pos + 8)))
         )
           return -1;
-        const end = closingOffset(cx.text, pos - cx.offset);
+        const end = cardBoundary(cx.text, pos - cx.offset + 7);
         return cx.addElement(
           cx.elt("InlineGenUI", pos, end < 0 ? cx.end : cx.offset + end),
         );
@@ -48,11 +54,22 @@ export const chatParser = parser.configure({
       parse(cx, line) {
         if (cx.depth !== 1 || !startsCard.test(line.text)) return false;
         const from = cx.lineStart + line.pos;
+        let start = line.pos + 7;
+        const json = { depth: 0, complete: false };
         for (;;) {
-          const end = closingOffset(line.text);
+          const end = cardBoundary(line.text, start, json);
           const to = cx.lineStart + (end < 0 ? line.text.length : end);
           const tail = end < 0 ? "" : line.text.slice(end);
-          if (!cx.nextLine() || end >= 0) {
+          const more = cx.nextLine();
+          const next = line.text.trimStart();
+          if (
+            !more ||
+            end >= 0 ||
+            startsCard.test(line.text) ||
+            (json.complete &&
+              !closeTag.startsWith(next) &&
+              !next.startsWith(closeTag))
+          ) {
             cx.addElement(cx.elt("GenUI", from, to));
             if (tail.trim())
               cx.addElement(
@@ -65,6 +82,7 @@ export const chatParser = parser.configure({
               );
             break;
           }
+          start = 0;
         }
         return true;
       },

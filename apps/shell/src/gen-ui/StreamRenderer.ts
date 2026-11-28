@@ -101,13 +101,19 @@ export class StreamRenderer {
     );
     this.fragments = TreeFragment.addTree(tree);
     const ids = new Set<string>();
+    const contentEnd = this.text.trimEnd().length;
     const next: typeof this.parts = [];
     for (const { node: n, from, to, card: isCard } of messageParts(
       tree.topNode,
     )) {
       const prev = this.parts[next.length];
       const card = isCard
-        ? readCard(this.text.slice(from, to), from, !final, ids)
+        ? readCard(
+            this.text.slice(from, to),
+            from,
+            !final && to >= contentEnd,
+            ids,
+          )
         : undefined;
       const name = card?.kind ?? n.name;
       let el: ShellElement;
