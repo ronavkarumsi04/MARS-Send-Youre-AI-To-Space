@@ -50,6 +50,7 @@ export function createIdeController(doc: ShellDocument, api?: IdeApi) {
     "aria-label": "IDE workspace",
   });
   let state = initial();
+  const workspaces = new Map<string, IdeViewState>();
   let disposed = false;
   let generation = 0;
   let loadVersion = 0;
@@ -190,7 +191,16 @@ export function createIdeController(doc: ShellDocument, api?: IdeApi) {
     if (result.ok && result.kind === "workspace") {
       if (state.workspace?.id !== result.workspace.id) {
         ++generation;
-        state = initial();
+        if (state.workspace) {
+          state.loading = false;
+          state.saving = false;
+          state.running = false;
+          state.writable = false;
+          workspaces.set(state.workspace.id, state);
+        }
+        state = workspaces.get(result.workspace.id) ?? initial();
+        workspaces.delete(result.workspace.id);
+        if ([...workspaces.values()].some((workspace) => workspace.tabs.some((tab) => tab.text !== tab.saved))) show("Unsaved edits in another project are kept in this window. Reopen that project to continue editing.");
       }
       state.workspace = result.workspace;
       state.loading = false;
@@ -198,10 +208,13 @@ export function createIdeController(doc: ShellDocument, api?: IdeApi) {
       await list("");
       if (state.mode === "changes") await refreshChanges();
     } else if (!result.ok) {
-      // A switched/unavailable workspace must not retain the old project's buffers.
+      // A transient failure must not destroy the only copy of unsaved edits.
       ++generation;
-      state = initial();
-      show(result.error, true);
+      state.loading = false;
+      state.writable = false;
+      state.saving = false;
+      state.running = false;
+      show(state.tabs.length ? `${result.error} Open buffers are retained read-only. Reopen their original project to save.` : result.error, true);
       render();
     }
   }
