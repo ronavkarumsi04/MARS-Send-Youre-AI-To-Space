@@ -164,7 +164,7 @@ test("swapping an ancestor for an outside symlink cannot redirect a file open", 
   });
 });
 
-test("Git inspection disables execution filters and scopes subfolder changes and literal diff paths", async () => {
+test("Git inspection requires consent for execution filters and scopes subfolder changes and literal paths", async () => {
   const root = await directory(),
     project = join(root, "app");
   await mkdir(project);
@@ -181,15 +181,19 @@ test("Git inspection disables execution filters and scopes subfolder changes and
   const marker = join(root, "filter-ran");
   await appendFile(
     join(root, ".git", "config"),
-    `\n[filter "probe"]\n\tclean = touch '${marker}'; cat\n\tprocess = touch '${marker}'; cat\n\trequired = true\n`,
+    `\n[filter "probe"]\n\tclean = "touch '${marker}'; cat"\n\trequired = true\n`,
   );
+  let approve = false;
   const ide = createIde({
     context: () => ({ root: project }),
-    confirmCommand: async () => false,
+    confirmCommand: async (command) => approve && command.startsWith("Git status and diff"),
     copy() {},
   });
   try {
     const id = await workspace(ide);
+    expect((await ide.call({ action: "changes", workspace: id })).ok).toBe(false);
+    expect(await Bun.file(marker).exists()).toBe(false);
+    approve = true;
     const changes = await ide.call({ action: "changes", workspace: id });
     expect(changes).toMatchObject({
       ok: true,
@@ -213,7 +217,7 @@ test("Git inspection disables execution filters and scopes subfolder changes and
     expect(JSON.stringify(outsideDiff)).not.toContain(
       "PRIVATE_CHANGED_OUTSIDE",
     );
-    expect(await Bun.file(marker).exists()).toBe(false);
+    expect(await Bun.file(marker).exists()).toBe(true);
     expect(
       await ide.call({ action: "run", workspace: id, command: "touch denied" }),
     ).toMatchObject({ ok: false });
@@ -234,7 +238,7 @@ test("a tracked file whose staged and unstaged edits cancel is not presented as 
   await writeFile(join(root, "main.txt"), "original\n");
   const ide = createIde({
     context: () => ({ root }),
-    confirmCommand: async () => false,
+    confirmCommand: async (command) => command.startsWith("Git status and diff"),
     copy() {},
   });
   try {
