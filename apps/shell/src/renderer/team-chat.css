@@ -119,6 +119,13 @@
   justify-content: space-between;
   gap: 10px;
 }
+.team-reply-draft > div {
+  min-width: 0;
+}
+.team-reply-draft > button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
 .team-reply-quote p,
 .team-reply-draft p {
   margin: 3px 0 0;
