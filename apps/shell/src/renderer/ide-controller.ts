@@ -244,7 +244,9 @@ export function createIdeController(doc: ShellDocument, api?: IdeApi) {
     if (result.ok && result.kind === "file") {
       const tab: IdeTab = {
         ...result.file,
-        saved: result.file.text,
+        text: result.file.text.replace(/\r\n/g, "\n"),
+        saved: result.file.text.replace(/\r\n/g, "\n"),
+        eol: result.file.text.includes("\r\n") ? "\r\n" : "\n",
         line: 1,
         column: 1,
         selectionStart: 0,
@@ -307,7 +309,7 @@ export function createIdeController(doc: ShellDocument, api?: IdeApi) {
       action: "save",
       workspace,
       path: tab.path,
-      text,
+      text: tab.eol === "\r\n" ? text.replace(/\n/g, "\r\n") : text,
       hash: tab.hash,
     });
     if (disposed || stamp !== generation) return;

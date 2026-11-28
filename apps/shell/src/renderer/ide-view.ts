@@ -8,6 +8,7 @@ import type {
 import { h, type ShellDocument, type ShellElement } from "./dom";
 
 export type IdeTab = IdeFile & {
+  eol: "\n" | "\r\n";
   saved: string;
   line: number;
   column: number;
