@@ -76,7 +76,7 @@ export function createIdeController(
   }
   const element = h(doc, "main", {
     class: "main ide-main",
-    "aria-label": "IDE workspace",
+    "aria-label": "Built-in code editor",
   });
   let state = initial();
   const workspaces = new Map<string, IdeViewState>();
@@ -174,14 +174,15 @@ export function createIdeController(
     if (!api)
       return {
         ok: false,
-        error: "Open the MARS desktop app and a local project to use the IDE.",
+        error:
+          "Open the MARS desktop app and a local project to use the code editor.",
       };
     try {
       return await api.call(request);
     } catch {
       return {
         ok: false,
-        error: "The IDE is unavailable. Refresh and try again.",
+        error: "The code editor is unavailable. Refresh and try again.",
       };
     }
   };

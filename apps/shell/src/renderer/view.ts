@@ -1541,7 +1541,7 @@ export function renderShell(
     ),
     state.assistant ? destination("chat", "Chat") : null,
     destination("tasks", "Tasks"),
-    destination("ide", "IDE"),
+    destination("ide", "Editor"),
     state.assistant ? destination("extensions", "Extensions") : null,
     state.assistant ? destination("settings", "Settings") : null,
     h(
@@ -1629,7 +1629,7 @@ export function renderShell(
               doc,
               "main",
               { class: "main" },
-              "Open a local project to use the IDE.",
+              "Open a local project to use the code editor.",
             ))
           : state.page === "extensions"
             ? renderExtensions(doc, state.extensions)

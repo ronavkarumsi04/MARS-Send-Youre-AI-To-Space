@@ -81,7 +81,7 @@ export function createIde(options: {
     const context = options.context();
     if (!context || context.signal?.aborted || disposed)
       throw new Error(
-        "Open a local project from the Project menu to use the IDE.",
+        "Open a local project from the Project menu to use the code editor.",
       );
     const root = await realpath(context.root);
     const identity = await lstat(root);
@@ -98,7 +98,7 @@ export function createIde(options: {
         latest.signal?.aborted
       )
         throw new Error(
-          "The project changed. Refresh the IDE before continuing.",
+          "The project changed. Refresh the editor before continuing.",
         );
     };
     assertCurrent();
@@ -300,7 +300,7 @@ export function createIde(options: {
 
   async function call(payload: unknown): Promise<IdeResult> {
     const parsed = Request.safeParse(payload);
-    if (!parsed.success) return failure("Invalid IDE request.");
+    if (!parsed.success) return failure("Invalid editor request.");
     const request = parsed.data;
     try {
       const context = await current();
@@ -313,7 +313,7 @@ export function createIde(options: {
         };
       if (request.workspace !== id)
         return failure(
-          "The project changed. Refresh the IDE before continuing.",
+          "The project changed. Refresh the editor before continuing.",
         );
       switch (request.action) {
         case "list":
@@ -500,7 +500,7 @@ export function createIde(options: {
       }
     } catch (error) {
       const message =
-        error instanceof Error ? error.message : "IDE request failed.";
+        error instanceof Error ? error.message : "Editor request failed.";
       // OS errors contain local absolute paths; only surface our own actionable messages.
       return failure(
         /^(?:E[A-Z]+:|The operation was aborted)/.test(message)

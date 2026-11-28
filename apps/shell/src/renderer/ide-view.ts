@@ -492,7 +492,7 @@ function terminal(
     type: "text",
     placeholder: state.writable
       ? "Run a command in the source project…"
-      : "Take control to run local commands",
+      : "Enable editing to run local commands",
     "aria-label": "Terminal command",
     "data-focus-key": "ide-command",
     disabled: !state.writable || state.running,
@@ -592,7 +592,7 @@ export function renderIde(
         doc,
         "div",
         { class: "ide-title" },
-        "IDE",
+        "Editor",
         h(doc, "span", {}, state.workspace?.label ?? "No project open"),
       ),
       button(doc, "⌕  Go to file", "quick-open", () => actions.quick(true), {
@@ -620,7 +620,7 @@ export function renderIde(
         }),
         button(
           doc,
-          state.writable ? "Release control" : "Take control",
+          state.writable ? "Read only" : "Edit files",
           "control",
           actions.writable,
           {
@@ -645,7 +645,7 @@ export function renderIde(
     h(
       doc,
       "nav",
-      { class: "ide-activity", "aria-label": "IDE tools" },
+      { class: "ide-activity", "aria-label": "Editor tools" },
       ...(
         [
           ["explorer", "▱", "Explorer"],
