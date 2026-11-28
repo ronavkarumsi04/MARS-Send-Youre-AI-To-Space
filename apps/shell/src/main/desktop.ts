@@ -575,13 +575,19 @@ export async function createDesktop(
           {
             label: "Undo",
             accelerator: "CmdOrCtrl+Z",
-            click: () => window.webContents.send(IDE_EDIT_CHANNEL, "undo"),
+            click: (_item, focused) => {
+              if (focused === window) window.webContents.send(IDE_EDIT_CHANNEL, "undo");
+              else focused?.webContents.undo();
+            },
           },
           {
             label: "Redo",
             accelerator:
               process.platform === "darwin" ? "Shift+Cmd+Z" : "Ctrl+Y",
-            click: () => window.webContents.send(IDE_EDIT_CHANNEL, "redo"),
+            click: (_item, focused) => {
+              if (focused === window) window.webContents.send(IDE_EDIT_CHANNEL, "redo");
+              else focused?.webContents.redo();
+            },
           },
           { type: "separator" },
           { role: "cut" },
