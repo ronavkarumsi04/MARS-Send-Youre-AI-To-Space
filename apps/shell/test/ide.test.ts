@@ -36,6 +36,13 @@ async function workspace(ide: IdeApi) {
 }
 async function git(root: string, ...args: string[]) {
   const child = Bun.spawn(["git", "-C", root, ...args], {
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: "IDE test fixture",
+      GIT_AUTHOR_EMAIL: "ide-test@example.test",
+      GIT_COMMITTER_NAME: "IDE test fixture",
+      GIT_COMMITTER_EMAIL: "ide-test@example.test",
+    },
     stdout: "pipe",
     stderr: "pipe",
   });
