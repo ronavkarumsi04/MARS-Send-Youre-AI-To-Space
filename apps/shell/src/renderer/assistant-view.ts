@@ -45,6 +45,7 @@ function action(
 export function renderAssistant(
   doc: ShellDocument,
   state: AssistantViewState,
+  homeContent?: ShellElement,
 ): ShellElement {
   const validation =
     state.validation === "key" && !state.configured
@@ -296,6 +297,7 @@ export function renderAssistant(
                 ),
               ),
             ),
+            ...(homeContent ? [homeContent] : []),
           ]
         : messages.map((message) =>
             h(
