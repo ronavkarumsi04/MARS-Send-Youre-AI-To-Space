@@ -578,7 +578,8 @@ export async function createDesktop(
             click: (_item, focused) => {
               if (focused === window)
                 window.webContents.send(IDE_EDIT_CHANNEL, "undo");
-              else focused?.webContents.undo();
+              else if (focused)
+                BrowserWindow.fromId(focused.id)?.webContents.undo();
             },
           },
           {
@@ -588,7 +589,8 @@ export async function createDesktop(
             click: (_item, focused) => {
               if (focused === window)
                 window.webContents.send(IDE_EDIT_CHANNEL, "redo");
-              else focused?.webContents.redo();
+              else if (focused)
+                BrowserWindow.fromId(focused.id)?.webContents.redo();
             },
           },
           { type: "separator" },
