@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import type { SendMessageInput } from "@mars/team-chat";
+import {
+  MAX_REFERENCES_PER_MESSAGE,
+  type SendMessageInput,
+} from "@mars/team-chat";
 import { createTeamChatBridge } from "../src/main/team-chat-bridge";
 import { createController } from "../src/renderer/controller";
 import {
@@ -7,6 +10,7 @@ import {
   teamAgentsFromContext,
 } from "../src/renderer/reference-composer";
 import {
+  TEAM_CHAT_MAX_REFERENCES_PER_MESSAGE,
   TEAM_CHAT_METHODS,
   type TeamChatBridgeApi,
 } from "../src/shared/team-chat";
@@ -14,6 +18,9 @@ import { findAll, MiniDocument, type MiniElement } from "./mini-dom";
 import { fakeBridge, loadFixtureData } from "./test-utils";
 
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+test("desktop code reference limit matches the service contract", () => {
+  expect(TEAM_CHAT_MAX_REFERENCES_PER_MESSAGE).toBe(MAX_REFERENCES_PER_MESSAGE);
+});
 function node(doc: MiniDocument, attr: string, value: string): MiniElement {
   const found = findAll(doc.root, (el) => el.getAttribute(attr) === value)[0];
   if (!found) throw new Error(`Missing ${attr}=${value}`);

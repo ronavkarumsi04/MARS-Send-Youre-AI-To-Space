@@ -1,10 +1,9 @@
+import type { MentionIndex, ReferenceInput } from "@mars/team-chat";
 import {
   chipLabel,
-  MAX_REFERENCES_PER_MESSAGE,
-  type MentionIndex,
   mentionCandidates,
-  type ReferenceInput,
-} from "@mars/team-chat";
+} from "../../../../packages/team-chat/src/mentions";
+import { TEAM_CHAT_MAX_REFERENCES_PER_MESSAGE } from "../shared/team-chat";
 import { h, type ShellDocument, type ShellElement } from "./dom";
 
 /** Only records supplied by the workbench; never infer agents from messages. */
@@ -83,7 +82,7 @@ export function renderReferenceComposer(
             "aria-label": `Remove ${label}`,
             "data-focus-key": `team-reference-${index}`,
           },
-          `${label} @ ${ref.commit_sha.slice(0, 7)} ×`,
+          `${label} ×`,
         );
         remove.addEventListener("click", () => {
           references = references.filter((_, i) => i !== index);
@@ -154,8 +153,11 @@ export function renderReferenceComposer(
             (ref) =>
               JSON.stringify(ref) === JSON.stringify(candidate.reference),
           );
-          if (!duplicate && references.length >= MAX_REFERENCES_PER_MESSAGE) {
-            status.textContent = `A message can quote at most ${MAX_REFERENCES_PER_MESSAGE} code references. Remove one first.`;
+          if (
+            !duplicate &&
+            references.length >= TEAM_CHAT_MAX_REFERENCES_PER_MESSAGE
+          ) {
+            status.textContent = `A message can quote at most ${TEAM_CHAT_MAX_REFERENCES_PER_MESSAGE} code references. Remove one first.`;
             return;
           }
           if (!duplicate) {
