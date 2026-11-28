@@ -63,3 +63,24 @@ test("the MARS desktop palette maintains WCAG 1.4.3 contrast", async () => {
   }
   expect(failures).toEqual([]);
 });
+
+test("selected session and action hover text remain readable after the MARS reskin", async () => {
+  const css = await readFile(CSS_PATH, "utf8");
+  const palette = tokens(css.match(/^:root\s*\{([\s\S]*?)^\}/m)?.[1] ?? "");
+  const color = (block: string, property: string) => {
+    const value = block
+      .match(new RegExp(`(?:^|\\n)\\s*${property}:\\s*([^;]+);`))?.[1]
+      ?.trim();
+    return value?.startsWith("var(--")
+      ? palette.get(value.slice(6, -1))
+      : value;
+  };
+  for (const selector of [".next-shell .session.selected"]) {
+    const block = css.split(`${selector} {`).at(-1)?.split("}")[0] ?? "";
+    const fg = color(block, "color");
+    const bg = color(block, "background");
+    expect(fg, `${selector} foreground`).toBeDefined();
+    expect(bg, `${selector} background`).toBeDefined();
+    expect(contrast(fg ?? "", bg ?? ""), selector).toBeGreaterThanOrEqual(4.5);
+  }
+});

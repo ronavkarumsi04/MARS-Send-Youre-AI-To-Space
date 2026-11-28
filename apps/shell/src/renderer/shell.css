@@ -2266,6 +2266,10 @@ p {
   padding: 0;
   gap: 3px;
 }
+.next-shell .session.selected {
+  background: var(--selectedBg);
+  color: var(--fg);
+}
 .next-shell .task-list button {
   border: 0;
   background: transparent;
