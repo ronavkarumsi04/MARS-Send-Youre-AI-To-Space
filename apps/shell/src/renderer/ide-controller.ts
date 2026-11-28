@@ -50,14 +50,28 @@ type DraftStorage = {
 type UnloadEvent = { preventDefault(): void; returnValue?: string };
 type DraftWindow = {
   sessionStorage?: DraftStorage;
-  addEventListener?(type: "beforeunload", listener: (event: UnloadEvent) => void): void;
-  removeEventListener?(type: "beforeunload", listener: (event: UnloadEvent) => void): void;
+  addEventListener?(
+    type: "beforeunload",
+    listener: (event: UnloadEvent) => void,
+  ): void;
+  removeEventListener?(
+    type: "beforeunload",
+    listener: (event: UnloadEvent) => void,
+  ): void;
 };
 
 /** Owns a stable subtree, so background task refreshes don't destroy editor undo. */
-export function createIdeController(doc: ShellDocument, api?: IdeApi, storage?: DraftStorage) {
+export function createIdeController(
+  doc: ShellDocument,
+  api?: IdeApi,
+  storage?: DraftStorage,
+) {
   const lifecycle = globalThis as unknown as DraftWindow;
-  if (!storage) { try { storage = lifecycle.sessionStorage; } catch {} }
+  if (!storage) {
+    try {
+      storage = lifecycle.sessionStorage;
+    } catch {}
+  }
   const element = h(doc, "main", {
     class: "main ide-main",
     "aria-label": "IDE workspace",
@@ -88,27 +102,50 @@ export function createIdeController(doc: ShellDocument, api?: IdeApi, storage?: 
       else storage.removeItem(key);
       return true;
     } catch {
-      state.error = "Draft recovery storage is full or unavailable. Save or copy your edits before closing this window.";
+      state.error =
+        "Draft recovery storage is full or unavailable. Save or copy your edits before closing this window.";
       return false;
     }
   }
   function restore(workspace: string) {
     if (state.tabs.length || !storage) return;
     try {
-      const value: unknown = JSON.parse(storage.getItem(`mars-ide-drafts:${workspace}`) ?? "[]");
+      const value: unknown = JSON.parse(
+        storage.getItem(`mars-ide-drafts:${workspace}`) ?? "[]",
+      );
       if (!Array.isArray(value)) return;
       for (const tab of value) {
-        if (!tab || typeof tab.path !== "string" || typeof tab.text !== "string" || typeof tab.saved !== "string" || !/^[a-f0-9]{64}$/.test(tab.hash) || !["\n", "\r\n"].includes(tab.eol)) continue;
-        state.tabs.push({ ...tab, line: 1, column: 1, selectionStart: 0, selectionEnd: 0 });
+        if (
+          !tab ||
+          typeof tab.path !== "string" ||
+          typeof tab.text !== "string" ||
+          typeof tab.saved !== "string" ||
+          !/^[a-f0-9]{64}$/.test(tab.hash) ||
+          !["\n", "\r\n"].includes(tab.eol)
+        )
+          continue;
+        state.tabs.push({
+          ...tab,
+          line: 1,
+          column: 1,
+          selectionStart: 0,
+          selectionEnd: 0,
+        });
       }
       if (state.tabs.length) {
         state.active = state.tabs[0]?.path ?? "";
-        state.notice = "Recovered unsaved edits from before the project reload. Review or save them before closing.";
+        state.notice =
+          "Recovered unsaved edits from before the project reload. Review or save them before closing.";
       }
-    } catch { state.error = "Unsaved draft recovery was unavailable."; }
+    } catch {
+      state.error = "Unsaved draft recovery was unavailable.";
+    }
   }
   const beforeUnload = (event: UnloadEvent) => {
-    if (!persist()) { event.preventDefault(); event.returnValue = ""; }
+    if (!persist()) {
+      event.preventDefault();
+      event.returnValue = "";
+    }
   };
   lifecycle.addEventListener?.("beforeunload", beforeUnload);
   const focus = (key: string) =>
@@ -226,7 +263,10 @@ export function createIdeController(doc: ShellDocument, api?: IdeApi, storage?: 
       state.changes = result.changes;
       state.branch = result.branch;
       state.changesLoaded = true;
-      if (result.capped) show("Untracked files were truncated at the output limit. Tracked edits are still shown; use Explorer or Quick Open for other files.");
+      if (result.capped)
+        show(
+          "Untracked files were truncated at the output limit. Tracked edits are still shown; use Explorer or Quick Open for other files.",
+        );
     } else if (!result.ok) {
       state.changesLoaded = false;
       show(result.error, true);

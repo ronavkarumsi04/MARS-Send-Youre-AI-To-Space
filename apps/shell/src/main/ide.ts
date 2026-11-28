@@ -265,14 +265,27 @@ export function createIde(options: {
     ];
     // A clean/process driver is project code. Never silently execute it, but
     // also never disable it and show a raw-vs-filtered diff as accurate.
-    const config = await processRun("git", [...base, "config", "--null", "--get-regexp", "^filter\\."], context, false);
-    if (config.stopped || (config.exitCode !== 0 && config.exitCode !== 1)) throw new Error("Git configuration could not be safely inspected.");
+    const config = await processRun(
+      "git",
+      [...base, "config", "--null", "--get-regexp", "^filter\\."],
+      context,
+      false,
+    );
+    if (config.stopped || (config.exitCode !== 0 && config.exitCode !== 1))
+      throw new Error("Git configuration could not be safely inspected.");
     if (config.output) {
       const approval = digest(context.id + "\0" + config.output);
       if (!approvedGitFilters.has(approval)) {
-        const accepted = await options.confirmCommand("Git status and diff may execute these configured content filters:\n" + config.output.replace(/\0/g, "\n"), basename(context.root));
+        const accepted = await options.confirmCommand(
+          "Git status and diff may execute these configured content filters:\n" +
+            config.output.replace(/\0/g, "\n"),
+          basename(context.root),
+        );
         context.assertCurrent();
-        if (!accepted) throw new Error("Git inspection cancelled. Configured content filters were not run.");
+        if (!accepted)
+          throw new Error(
+            "Git inspection cancelled. Configured content filters were not run.",
+          );
         approvedGitFilters.add(approval);
       }
     }
@@ -326,7 +339,10 @@ export function createIde(options: {
           if (status.exitCode !== 0 || status.stopped)
             return failure("Git changes are unavailable for this project.");
           const records = status.output.split("\0");
-          const untracked = await git(["ls-files", "--others", "--exclude-standard", "-z", "--", "."], context);
+          const untracked = await git(
+            ["ls-files", "--others", "--exclude-standard", "-z", "--", "."],
+            context,
+          );
           const prefixResult = await git(
             ["rev-parse", "--show-prefix"],
             context,

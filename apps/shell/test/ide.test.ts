@@ -164,28 +164,54 @@ test("swapping an ancestor for an outside symlink cannot redirect a file open", 
   });
 });
 
-test.skipIf(process.platform !== "linux")("atomic saves preserve explicit POSIX ACL entries", async () => {
-  const root = await directory();
-  const file = join(root, "shared.txt");
-  await writeFile(file, "original\n");
-  const script = `import os,struct,sys\np=sys.argv[1]\nif sys.argv[2]=='set':\n entries=[(1,6,4294967295),(2,4,65534),(4,4,4294967295),(16,4,4294967295),(32,0,4294967295)]\n os.setxattr(p,'system.posix_acl_access',struct.pack('<I',2)+b''.join(struct.pack('<HHI',*e) for e in entries))\nprint(os.getxattr(p,'system.posix_acl_access').hex())`;
-  const acl = async (action: string) => {
-    const child = Bun.spawn(["python3", "-c", script, file, action], { stdout: "pipe", stderr: "pipe" });
-    const output = await new Response(child.stdout).text();
-    expect(await child.exited).toBe(0);
-    return output;
-  };
-  const before = await acl("set");
-  const ide = createIde({ context: () => ({ root }), confirmCommand: async () => false, copy() {} });
-  try {
-    const id = await workspace(ide);
-    const result = await ide.call({ action: "read", workspace: id, path: "shared.txt" });
-    if (!result.ok || result.kind !== "file") throw Error("read failed");
-    expect((await ide.call({ action: "save", workspace: id, path: "shared.txt", hash: result.file.hash, text: "updated\n" })).ok).toBe(true);
-    expect(await acl("get")).toBe(before);
-    expect(await readFile(file, "utf8")).toBe("updated\n");
-  } finally { ide.dispose(); }
-});
+test.skipIf(process.platform !== "linux")(
+  "atomic saves preserve explicit POSIX ACL entries",
+  async () => {
+    const root = await directory();
+    const file = join(root, "shared.txt");
+    await writeFile(file, "original\n");
+    const script = `import os,struct,sys\np=sys.argv[1]\nif sys.argv[2]=='set':\n entries=[(1,6,4294967295),(2,4,65534),(4,4,4294967295),(16,4,4294967295),(32,0,4294967295)]\n os.setxattr(p,'system.posix_acl_access',struct.pack('<I',2)+b''.join(struct.pack('<HHI',*e) for e in entries))\nprint(os.getxattr(p,'system.posix_acl_access').hex())`;
+    const acl = async (action: string) => {
+      const child = Bun.spawn(["python3", "-c", script, file, action], {
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const output = await new Response(child.stdout).text();
+      expect(await child.exited).toBe(0);
+      return output;
+    };
+    const before = await acl("set");
+    const ide = createIde({
+      context: () => ({ root }),
+      confirmCommand: async () => false,
+      copy() {},
+    });
+    try {
+      const id = await workspace(ide);
+      const result = await ide.call({
+        action: "read",
+        workspace: id,
+        path: "shared.txt",
+      });
+      if (!result.ok || result.kind !== "file") throw Error("read failed");
+      expect(
+        (
+          await ide.call({
+            action: "save",
+            workspace: id,
+            path: "shared.txt",
+            hash: result.file.hash,
+            text: "updated\n",
+          })
+        ).ok,
+      ).toBe(true);
+      expect(await acl("get")).toBe(before);
+      expect(await readFile(file, "utf8")).toBe("updated\n");
+    } finally {
+      ide.dispose();
+    }
+  },
+);
 
 test("Git inspection requires consent for execution filters and scopes subfolder changes and literal paths", async () => {
   const root = await directory(),
@@ -209,12 +235,15 @@ test("Git inspection requires consent for execution filters and scopes subfolder
   let approve = false;
   const ide = createIde({
     context: () => ({ root: project }),
-    confirmCommand: async (command) => approve && command.startsWith("Git status and diff"),
+    confirmCommand: async (command) =>
+      approve && command.startsWith("Git status and diff"),
     copy() {},
   });
   try {
     const id = await workspace(ide);
-    expect((await ide.call({ action: "changes", workspace: id })).ok).toBe(false);
+    expect((await ide.call({ action: "changes", workspace: id })).ok).toBe(
+      false,
+    );
     expect(await Bun.file(marker).exists()).toBe(false);
     approve = true;
     const changes = await ide.call({ action: "changes", workspace: id });
@@ -261,7 +290,8 @@ test("a tracked file whose staged and unstaged edits cancel is not presented as 
   await writeFile(join(root, "main.txt"), "original\n");
   const ide = createIde({
     context: () => ({ root }),
-    confirmCommand: async (command) => command.startsWith("Git status and diff"),
+    confirmCommand: async (command) =>
+      command.startsWith("Git status and diff"),
     copy() {},
   });
   try {

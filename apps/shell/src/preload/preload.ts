@@ -45,14 +45,6 @@ if (typeof contextBridge?.exposeInMainWorld === "function") {
     ipcRenderer.invoke(channel, payload);
   contextBridge.exposeInMainWorld(BRIDGE_GLOBAL, createPreloadApi(invoke));
   contextBridge.exposeInMainWorld(
-    "marsIde",
-    Object.freeze({
-      call: (request) => invoke(IDE_CHANNEL, request),
-    } satisfies {
-      call: (request: Parameters<IdeApi["call"]>[0]) => Promise<unknown>;
-    }),
-  );
-  contextBridge.exposeInMainWorld(
     "marsAssistant",
     createAssistantPreloadApi(ipcRenderer),
   );
@@ -65,6 +57,14 @@ if (typeof contextBridge?.exposeInMainWorld === "function") {
     Object.freeze({
       save: (params: Parameters<PatchHandoffApi["save"]>[0]) =>
         invoke(PATCH_HANDOFF_CHANNEL, params),
+    }),
+  );
+  contextBridge.exposeInMainWorld(
+    "marsIde",
+    Object.freeze({
+      call: (request) => invoke(IDE_CHANNEL, request),
+    } satisfies {
+      call: (request: Parameters<IdeApi["call"]>[0]) => Promise<unknown>;
     }),
   );
 }
