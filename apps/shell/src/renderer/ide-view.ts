@@ -624,7 +624,9 @@ export function renderIde(
           "control",
           actions.writable,
           {
-            "aria-pressed": String(state.writable),
+            title: state.writable
+              ? "Switch to read only"
+              : "Enable editing for this project",
             disabled: !state.workspace,
             class: "ide-button ide-take-control",
           },
