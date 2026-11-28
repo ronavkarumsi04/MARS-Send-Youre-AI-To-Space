@@ -94,11 +94,21 @@ export function mountWelcomeIntro(
     const attach = () => {
       if (popup) {
         const brand = doc.querySelector(".brand-row");
-        if (!brand) {
+        const bounds = brand?.getBoundingClientRect();
+        const sidebar = brand?.closest(".sidebar")?.getBoundingClientRect();
+        const anchor =
+          bounds &&
+          bounds.height > 0 &&
+          bounds.top >= Math.max(0, sidebar?.top ?? 0) &&
+          bounds.bottom <=
+            Math.min(win.innerHeight, sidebar?.bottom ?? win.innerHeight)
+            ? brand
+            : doc.querySelector(".status-bar");
+        if (!anchor) {
           cleanup();
           return;
         }
-        if (popup.parentElement !== brand) brand.append(popup);
+        if (popup.parentElement !== anchor) anchor.append(popup);
       }
       const next = popup ? host : slot();
       if (!next) {
