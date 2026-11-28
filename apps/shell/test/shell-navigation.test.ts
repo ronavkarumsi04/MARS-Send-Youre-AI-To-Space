@@ -36,6 +36,13 @@ test("shell navigation preserves the chat draft and selects real session views",
     key("nav-ide")?.click();
     expect(doc.root.textContent).toContain("No project editor connected");
     expect(key("nav-ide")?.getAttribute("aria-pressed")).toBe("true");
+    expect(
+      findAll(
+        doc.root,
+        (el) =>
+          el.getAttribute("data-task-id") !== null && el.tagName === "BUTTON",
+      ),
+    ).toHaveLength(0);
     key("nav-tasks")?.click();
     expect(key("nav-tasks")?.textContent).toBe("Sessions");
     expect(doc.root.textContent).not.toContain("No project editor connected");

@@ -1578,7 +1578,7 @@ export function renderShell(
               ),
             ),
           ]
-        : !state.teamChat?.open
+        : (!state.page || state.page === "tasks") && !state.teamChat?.open
           ? [
               h(doc, "h2", { class: "sidebar-label" }, "Agent sessions"),
               ...taskList(doc, state.tasks, task?.task_id, state.onSelect),
