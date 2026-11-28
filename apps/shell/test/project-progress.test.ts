@@ -359,3 +359,47 @@ test("the first task discovered by home polling opens without a manual refresh",
     controller.dispose();
   }
 });
+
+test("active chat keeps its distinct inner transcript scroll on a composer rerender", async () => {
+  const doc = new MiniDocument();
+  const controller = createController(
+    fakeBridge(await loadFixtureData()),
+    doc,
+    doc.root,
+    undefined,
+    {
+      request: async () => ({
+        ok: true,
+        workspace: "progress-test",
+        sessions: [
+          {
+            id: "saved",
+            title: "Saved conversation",
+            messages: [{ role: "user", content: "Earlier message" }],
+          },
+        ],
+        configured: true,
+        canConfigure: false,
+      }),
+    },
+  );
+  await controller.load();
+  const transcript = () =>
+    findAll(
+      doc.root,
+      (el) => el.getAttribute("class") === "assistant-scroll",
+    )[0];
+  const pane = transcript();
+  if (!pane) throw new Error("Expected saved chat transcript.");
+  pane.scrollTop = 240;
+  const consent = findAll(
+    doc.root,
+    (el) => el.getAttribute("data-focus-key") === "chat-consent",
+  )[0];
+  if (!consent) throw new Error("Expected chat consent control.");
+  consent.checked = true;
+  consent.dispatch("change");
+  expect(transcript()?.scrollTop).toBe(240);
+  expect(serialize(doc.root)).not.toContain('class="project-progress"');
+  controller.dispose();
+});
