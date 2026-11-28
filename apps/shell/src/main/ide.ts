@@ -54,15 +54,6 @@ const Request = z.discriminatedUnion("action", [
     .strict(),
 ]);
 
-const ignored = new Set([
-  ".git",
-  "node_modules",
-  ".venv",
-  "__pycache__",
-  "dist",
-  "build",
-  ".next",
-]);
 const digest = (text: string | Uint8Array) =>
   createHash("sha256").update(text).digest("hex");
 const failure = (error: string): IdeResult => ({ ok: false, error });
@@ -224,13 +215,18 @@ export function createIde(options: {
     });
   }
 
-  const git = (args: string[], context: Awaited<ReturnType<typeof current>>) =>
-    processRun(
-      "git",
-      ["-c", "core.fsmonitor=false", "-c", "core.quotePath=false", ...args],
-      context,
-      false,
-    );
+  async function git(args: string[], context: Awaited<ReturnType<typeof current>>) {
+    const base = ["--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "core.quotePath=false", "-c", "core.hooksPath=/dev/null"];
+    // Status/diff can run clean/process filters even with --no-ext-diff. Read
+    // configuration names without loading worktree contents, then disable every
+    // configured filter driver before any operation that scans project files.
+    const config = await processRun("git", [...base, "config", "--null", "--name-only", "--get-regexp", "^filter\\."], context, false);
+    if (config.stopped || (config.exitCode !== 0 && config.exitCode !== 1)) throw new Error("Git configuration could not be safely inspected.");
+    const drivers = new Set(config.output.split("\0").filter(Boolean).map((key) => key.replace(/^filter\./i, "").replace(/\.[^.]+$/, "")));
+    if (drivers.size > 64) throw new Error("This repository has too many Git content filters to inspect safely.");
+    for (const driver of drivers) for (const [setting, value] of [["clean", ""], ["smudge", ""], ["process", ""], ["required", "false"]]) base.push("-c", `filter.${driver}.${setting}=${value}`);
+    return processRun("git", [...base, ...args], context, false);
+  }
 
   async function call(payload: unknown): Promise<IdeResult> {
     const parsed = Request.safeParse(payload);
