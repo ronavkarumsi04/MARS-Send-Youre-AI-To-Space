@@ -95,7 +95,12 @@ export function createIdeController(
     const workspace = state.workspace?.id;
     if (!workspace) return true;
     const drafts = state.tabs.filter((tab) => tab.text !== tab.saved);
-    if (!storage) return drafts.length === 0;
+    if (!storage) {
+      if (drafts.length)
+        state.error =
+          "Draft recovery storage is unavailable. Save or copy your edits before closing this window.";
+      return drafts.length === 0;
+    }
     try {
       const key = `mars-ide-drafts:${workspace}`;
       if (drafts.length) storage.setItem(key, JSON.stringify(drafts));
@@ -145,6 +150,7 @@ export function createIdeController(
     if (!persist()) {
       event.preventDefault();
       event.returnValue = "";
+      render();
     }
   };
   lifecycle.addEventListener?.("beforeunload", beforeUnload);

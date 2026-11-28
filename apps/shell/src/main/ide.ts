@@ -219,10 +219,11 @@ export function createIde(options: {
       const collect = (chunk: Buffer, include = true) => {
         const remaining = IDE_MAX_OUTPUT_BYTES - receivedBytes;
         receivedBytes += chunk.byteLength;
-        if (include) output = Buffer.concat([
-          output,
-          chunk.subarray(0, Math.max(remaining, 0)),
-        ]);
+        if (include)
+          output = Buffer.concat([
+            output,
+            chunk.subarray(0, Math.max(remaining, 0)),
+          ]);
         if (chunk.length > remaining) stop();
       };
       child.stdout.on("data", collect);
@@ -280,7 +281,8 @@ export function createIde(options: {
       if (!approvedGitFilters.has(approval)) {
         const accepted = await options.confirmCommand(
           "Git status and diff can execute local commands through project and initialized submodule content filters. Continue only if you trust this project and its submodules.\n\nParent filter configuration:\n" +
-            (config.output.replace(/\0/g, "\n") || "None configured in the parent repository."),
+            (config.output.replace(/\0/g, "\n") ||
+              "None configured in the parent repository."),
           basename(context.root),
         );
         context.assertCurrent();

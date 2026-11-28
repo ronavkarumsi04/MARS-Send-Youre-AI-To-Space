@@ -24,6 +24,7 @@ import {
   registerTeamChatBridge,
 } from "./ipc";
 import { createPatchHandoff } from "./patch-handoff";
+import { createQuitGuard } from "./quit-guard";
 import {
   appResponseHeaders,
   resolveAppAsset,
@@ -254,6 +255,9 @@ function installRendererRecovery(window: BrowserWindow) {
     closing = true;
     dismissPrompt();
   });
+  contents.on("will-prevent-unload", () => {
+    closing = false;
+  });
   window.on("responsive", dismissPrompt);
   window.on("unresponsive", async () => {
     if (isClosing() || stopped || hangPrompt) return;
@@ -311,15 +315,22 @@ function showDesktopStartupError() {
   app.quit();
 }
 
+const quitDesktop = createQuitGuard({
+  window: () => mainWindow,
+  onShutdown: () => {
+    shuttingDown = true;
+  },
+  shutdown: async () => {
+    try {
+      await desktop?.close();
+    } finally {
+      desktop = undefined;
+    }
+  },
+  quit: () => app.quit(),
+});
 app.on("before-quit", (event) => {
-  if (!desktop) return;
-  event.preventDefault();
-  if (shuttingDown) return;
-  shuttingDown = true;
-  void desktop.close().finally(() => {
-    desktop = undefined;
-    app.quit();
-  });
+  if (desktop) quitDesktop(event);
 });
 
 app.on("window-all-closed", () => app.quit());
