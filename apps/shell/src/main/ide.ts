@@ -1,17 +1,16 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { constants } from "node:fs";
-import { lstat, open, readdir, realpath } from "node:fs/promises";
-import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { lstat, realpath } from "node:fs/promises";
+import { basename, isAbsolute } from "node:path";
 import { z } from "zod";
 import {
   IDE_MAX_FILE_BYTES,
   IDE_MAX_OUTPUT_BYTES,
   type IdeApi,
   type IdeChange,
-  type IdeMatch,
   type IdeResult,
 } from "../shared/ide";
+import { IDE_FILE_HELPER } from "./ide-files";
 
 const scope = { workspace: z.string().regex(/^[a-f0-9]{64}$/) };
 const path = z.string().max(4096);
@@ -93,7 +92,8 @@ export function createIde(options: {
         "Open a local project from the Project menu to use the IDE.",
       );
     const root = await realpath(context.root);
-    if (!(await lstat(root)).isDirectory())
+    const identity = await lstat(root);
+    if (!identity.isDirectory() || (await lstat(context.root)).isSymbolicLink())
       throw new Error("The project folder is unavailable.");
     const id = digest(root);
     const assertCurrent = () => {
@@ -110,64 +110,39 @@ export function createIde(options: {
         );
     };
     assertCurrent();
-    return { root, id, signal: context.signal, assertCurrent };
+    return { root, id, signal: context.signal, assertCurrent, identity: { dev: String(identity.dev), ino: String(identity.ino) } };
   }
 
-  async function safePath(root: string, input: string, directory = false) {
-    if (
-      input.includes("\0") ||
-      input.includes("\\") ||
-      isAbsolute(input) ||
-      input.split("/").some((part) => part === ".." || part === ".git")
-    )
-      throw new Error("That path is outside the editable project.");
-    const target = resolve(root, input || ".");
-    if (target !== root && !target.startsWith(root + sep))
-      throw new Error("That path is outside the editable project.");
-    let walked = root;
-    for (const part of relative(root, target).split(sep).filter(Boolean)) {
-      walked = join(walked, part);
-      if ((await lstat(walked)).isSymbolicLink())
-        throw new Error("Symbolic links cannot be opened in the IDE.");
-    }
-    const canonical = await realpath(target);
-    if (canonical !== root && !canonical.startsWith(root + sep))
-      throw new Error("That path is outside the editable project.");
-    if (!directory && target === root) throw new Error("Choose a text file.");
-    return target;
-  }
-
-  async function read(root: string, input: string) {
-    const target = await safePath(root, input);
-    const handle = await open(
-      target,
-      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-    );
-    try {
-      const info = await handle.stat();
-      if (!info.isFile() || info.nlink !== 1)
-        throw new Error("Only regular, non-linked text files can be opened.");
-      if (info.size > IDE_MAX_FILE_BYTES)
-        throw new Error("This file exceeds the 512 KB editor limit.");
-      const buffer = Buffer.alloc(IDE_MAX_FILE_BYTES + 1);
-      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-      if (bytesRead > IDE_MAX_FILE_BYTES)
-        throw new Error("This file exceeds the 512 KB editor limit.");
-      const bytes = buffer.subarray(0, bytesRead);
-      if (bytes.includes(0)) throw new Error("Binary files cannot be edited.");
-      let text: string;
-      try {
-        text = new TextDecoder("utf-8", {
-          fatal: true,
-          ignoreBOM: true,
-        }).decode(bytes);
-      } catch {
-        throw new Error("Only UTF-8 text files can be edited.");
-      }
-      return { path: input, text, hash: digest(bytes) };
-    } finally {
-      await handle.close();
-    }
+  async function files(request: Record<string, unknown>, context: Awaited<ReturnType<typeof current>>): Promise<IdeResult> {
+    return new Promise((accept) => {
+      const child = spawn(process.execPath, ["--eval", IDE_FILE_HELPER], {
+        cwd: context.root,
+        env: { ELECTRON_RUN_AS_NODE: "1", SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMPDIR: process.env.TMPDIR },
+        stdio: ["pipe", "pipe", "ignore"], windowsHide: true,
+      });
+      let output = "";
+      let done = false;
+      const stop = () => child.kill("SIGKILL");
+      const timer = setTimeout(stop, 15_000);
+      const finish = (result: IdeResult) => {
+        if (done) return;
+        done = true; clearTimeout(timer);
+        context.signal?.removeEventListener("abort", stop);
+        accept(result);
+      };
+      child.stdout.setEncoding("utf8");
+      child.stdout.on("data", (chunk: string) => { output += chunk; if (output.length > 4 * 1024 * 1024) stop(); });
+      child.on("error", () => finish(failure("The local file service could not be started.")));
+      child.stdin.on("error", () => {});
+      child.on("close", (code) => {
+        if (code !== 0) return finish(failure("The file operation stopped. Refresh and try again."));
+        try { context.assertCurrent(); finish(JSON.parse(output) as IdeResult); }
+        catch { finish(failure("The project changed or its file service is unavailable. Refresh and try again.")); }
+      });
+      context.signal?.addEventListener("abort", stop, { once: true });
+      child.stdin.end(JSON.stringify({ ...request, identity: context.identity }));
+      if (context.signal?.aborted) stop();
+    });
   }
 
   function processRun(
@@ -275,158 +250,19 @@ export function createIde(options: {
           "The project changed. Refresh the IDE before continuing.",
         );
       switch (request.action) {
-        case "list": {
-          const directory = await safePath(root, request.path, true);
-          const entries = (await readdir(directory, { withFileTypes: true }))
-            .filter(
-              (entry) =>
-                !entry.isSymbolicLink() &&
-                !ignored.has(entry.name) &&
-                (entry.isDirectory() || entry.isFile()),
-            )
-            .sort(
-              (a, b) =>
-                Number(b.isDirectory()) - Number(a.isDirectory()) ||
-                a.name.localeCompare(b.name),
-            );
-          assertCurrent();
-          return {
-            ok: true,
-            kind: "list",
-            capped: entries.length > 2000,
-            entries: entries.slice(0, 2000).map((entry) => ({
-              name: entry.name,
-              path: [request.path, entry.name].filter(Boolean).join("/"),
-              directory: entry.isDirectory(),
-            })),
-          };
-        }
-        case "read": {
-          const file = await read(root, request.path);
-          assertCurrent();
-          return { ok: true, kind: "file", file };
-        }
+        case "list":
+        case "read":
+        case "find":
+          return files(request, context);
         case "save": {
           let result: IdeResult = failure("Could not save this file.");
-          const save = async () => {
+          const pending = writes.then(async () => {
             assertCurrent();
-            const target = await safePath(root, request.path);
-            const bytes = Buffer.from(request.text, "utf8");
-            if (
-              bytes.length > IDE_MAX_FILE_BYTES ||
-              request.text.includes("\0")
-            )
-              throw new Error("Save requires a UTF-8 text file under 512 KB.");
-            const handle = await open(
-              target,
-              constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-            );
-            try {
-              const info = await handle.stat();
-              if (
-                !info.isFile() ||
-                info.nlink !== 1 ||
-                info.size > IDE_MAX_FILE_BYTES
-              )
-                throw new Error("This file cannot be safely edited.");
-              const previous = await handle.readFile();
-              if (digest(previous) !== request.hash)
-                throw new Error(
-                  "This file changed on disk. Copy your edits, then close and reopen the file before saving.",
-                );
-              assertCurrent();
-              await handle.write(bytes, 0, bytes.length, 0);
-              await handle.truncate(bytes.length);
-              await handle.sync();
-              result = {
-                ok: true,
-                kind: "file",
-                file: {
-                  path: request.path,
-                  text: request.text,
-                  hash: digest(bytes),
-                },
-              };
-            } finally {
-              await handle.close();
-            }
-          };
-          const pending = writes.then(save);
+            result = await files(request, context);
+          });
           writes = pending.catch(() => {});
           await pending;
           return result;
-        }
-        case "find": {
-          const matches: IdeMatch[] = [];
-          const queue = [""];
-          const needle = request.query.toLocaleLowerCase();
-          let visited = 0;
-          let scanned = 0;
-          let capped = false;
-          while (
-            queue.length &&
-            matches.length < 100 &&
-            visited < 10_000 &&
-            scanned < 8 * 1024 * 1024
-          ) {
-            const directory = queue.shift() ?? "";
-            const entries = await readdir(
-              await safePath(root, directory, true),
-              { withFileTypes: true },
-            ).catch(() => []);
-            for (const entry of entries) {
-              assertCurrent();
-              if (++visited > 10_000) {
-                capped = true;
-                break;
-              }
-              if (entry.isSymbolicLink() || ignored.has(entry.name)) continue;
-              const filePath = [directory, entry.name]
-                .filter(Boolean)
-                .join("/");
-              if (entry.isDirectory()) {
-                queue.push(filePath);
-                continue;
-              }
-              if (!entry.isFile()) continue;
-              if (!request.contents) {
-                if (filePath.toLocaleLowerCase().includes(needle))
-                  matches.push({ path: filePath, line: 1, text: "" });
-              } else {
-                try {
-                  const file = await read(root, filePath);
-                  scanned += Buffer.byteLength(file.text);
-                  const lines = file.text.split(/\r?\n/);
-                  for (
-                    let index = 0;
-                    index < lines.length && matches.length < 100;
-                    index++
-                  ) {
-                    const line = lines[index] ?? "";
-                    if (line.toLocaleLowerCase().includes(needle))
-                      matches.push({
-                        path: filePath,
-                        line: index + 1,
-                        text: line.slice(0, 300),
-                      });
-                  }
-                } catch {
-                  /* Skip files that cannot be displayed as editable text. */
-                }
-              }
-              if (matches.length >= 100 || scanned >= 8 * 1024 * 1024) {
-                capped = true;
-                break;
-              }
-            }
-          }
-          assertCurrent();
-          return {
-            ok: true,
-            kind: "find",
-            matches,
-            capped: capped || queue.length > 0,
-          };
         }
         case "changes": {
           const status = await git(
@@ -494,7 +330,9 @@ export function createIde(options: {
             return failure("This diff exceeds the command or output limit.");
           assertCurrent();
           if (diff.output) return { ok: true, kind: "diff", text: diff.output };
-          const file = await read(root, request.path);
+          const result = await files({ action: "read", path: request.path }, context);
+          if (!result.ok || result.kind !== "file") return result;
+          const file = result.file;
           return {
             ok: true,
             kind: "diff",
