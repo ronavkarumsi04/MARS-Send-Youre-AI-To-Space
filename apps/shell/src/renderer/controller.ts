@@ -297,7 +297,13 @@ export function createController(
       knowledge,
       onInspectContext: (taskId) => {
         selectTask(taskId);
-        void load();
+        knowledge.pendingTaskId = taskId;
+        render();
+        void load().finally(() => {
+          if (knowledge.pendingTaskId !== taskId) return;
+          delete knowledge.pendingTaskId;
+          render();
+        });
       },
       settingsError,
       inspectorOpen,

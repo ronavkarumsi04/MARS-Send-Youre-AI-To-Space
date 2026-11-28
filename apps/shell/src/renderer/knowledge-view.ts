@@ -16,6 +16,7 @@ export type KnowledgeViewState = {
   kind: string;
   selectedId?: string | undefined;
   zoom?: number;
+  pendingTaskId?: string;
 };
 
 /** Project source data into a display graph without inferring semantic links. */
@@ -23,6 +24,7 @@ export function knowledgeData(state: ShellState): {
   nodes: Node[];
   edges: Edge[];
 } {
+  if (state.knowledge?.pendingTaskId) return { nodes: [], edges: [] };
   const map = state.selectedTask?.context_map;
   const graph = map?.graph.state === "ready" ? map.graph : undefined;
   const nodes: Node[] = (graph?.nodes ?? []).map((node) => ({
@@ -99,13 +101,16 @@ function selectTask(doc: ShellDocument, state: ShellState): ShellElement {
         "option",
         {
           value: task.task_id,
-          selected: task.task_id === state.selectedTask?.task_id,
+          selected:
+            task.task_id ===
+            (state.knowledge?.pendingTaskId ?? state.selectedTask?.task_id),
         },
         task.request.slice(0, 80),
       ),
     ),
   );
-  select.value = state.selectedTask?.task_id ?? "";
+  select.value =
+    state.knowledge?.pendingTaskId ?? state.selectedTask?.task_id ?? "";
   select.addEventListener("change", () =>
     state.onInspectContext?.(select.value ?? ""),
   );
@@ -387,7 +392,11 @@ export function renderKnowledge(
   return h(
     doc,
     "main",
-    { class: "main knowledge-main", "data-scroll-key": "knowledge" },
+    {
+      class: "main knowledge-main",
+      "data-scroll-key": "knowledge",
+      "aria-busy": view.pendingTaskId ? "true" : "false",
+    },
     h(
       doc,
       "header",
@@ -419,37 +428,41 @@ export function renderKnowledge(
       doc,
       "p",
       { class: "source-note" },
-      `Code graph: ${map?.graph.state.replaceAll("_", " ") ?? "unavailable"} · Memory: ${map?.memory ? `frozen at launch revision ${map.memory.revision}` : "not loaded at launch"}${map?.graph.truncated ? " · graph is bounded; search applies to loaded nodes" : ""}${map?.memory?.omitted_entries ? ` · ${map.memory.omitted_entries} memory entries omitted at launch` : ""}. This is a read-only view; a graph is not a memory writer.`,
+      view.pendingTaskId
+        ? "Waiting for the selected session’s knowledge."
+        : `Code graph: ${map?.graph.state.replaceAll("_", " ") ?? "unavailable"} · Memory: ${map?.memory ? `frozen at launch revision ${map.memory.revision}` : "not loaded at launch"}${map?.graph.truncated ? " · graph is bounded; search applies to loaded nodes" : ""}${map?.memory?.omitted_entries ? ` · ${map.memory.omitted_entries} memory entries omitted at launch` : ""}. This is a read-only view; a graph is not a memory writer.`,
     ),
     state.eventsError
       ? h(doc, "p", { role: "alert" }, state.eventsError)
       : null,
-    data.nodes.length
-      ? h(
-          doc,
-          "div",
-          {},
-          h(doc, "div", { class: "knowledge-statusbar" }, summary, controls),
-          h(
+    view.pendingTaskId
+      ? h(doc, "p", { role: "status" }, "Loading selected session…")
+      : data.nodes.length
+        ? h(
             doc,
             "div",
-            { class: "knowledge-layout surface-card" },
-            canvas,
-            inspector,
-          ),
-          list,
-        )
-      : h(
-          doc,
-          "section",
-          { class: "knowledge-empty", "data-knowledge-empty": "true" },
-          h(doc, "h2", {}, "Knowledge starts with real work."),
-          h(
+            {},
+            h(doc, "div", { class: "knowledge-statusbar" }, summary, controls),
+            h(
+              doc,
+              "div",
+              { class: "knowledge-layout surface-card" },
+              canvas,
+              inspector,
+            ),
+            list,
+          )
+        : h(
             doc,
-            "p",
-            { class: "muted" },
-            "Select a session launched with read access and saved memory, or ask MARS to build its code graph. Unbuilt and stale graphs are never replaced with sample nodes.",
+            "section",
+            { class: "knowledge-empty", "data-knowledge-empty": "true" },
+            h(doc, "h2", {}, "Knowledge starts with real work."),
+            h(
+              doc,
+              "p",
+              { class: "muted" },
+              "Select a session launched with read access and saved memory, or ask MARS to build its code graph. Unbuilt and stale graphs are never replaced with sample nodes.",
+            ),
           ),
-        ),
   );
 }

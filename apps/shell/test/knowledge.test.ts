@@ -170,7 +170,13 @@ test("knowledge navigation and session selection stay in the knowledge section",
   if (!next) throw new Error("Expected another fixture session");
   select.value = next.task_id;
   select.dispatch("change");
+  expect(doc.root.textContent).toContain("Loading selected session…");
+  expect(find(doc.root, "aria-label", "Knowledge session").value).toBe(
+    next.task_id,
+  );
+  expect(findAll(doc.root, (node) => node.tagName === "SVG")).toHaveLength(0);
   await controller.settled();
+  expect(doc.root.textContent).not.toContain("Loading selected session…");
   expect(
     find(doc.root, "data-page", "knowledge").getAttribute("aria-pressed"),
   ).toBe("true");
@@ -186,4 +192,21 @@ test("knowledge navigation and session selection stay in the knowledge section",
     inspectorOpen: true,
   }) as MiniElement;
   expect(shell.getAttribute("class")).toContain("inspector-hidden");
+});
+
+test("pending session selection immediately hides the previous graph and memory provenance", async () => {
+  const state = await populated();
+  state.knowledge = {
+    query: "",
+    kind: "all",
+    pendingTaskId: "another-session",
+  };
+  expect(knowledgeData(state)).toEqual({ nodes: [], edges: [] });
+  const doc = new MiniDocument();
+  const view = renderKnowledge(doc, state) as MiniElement;
+  expect(view.getAttribute("aria-busy")).toBe("true");
+  expect(view.textContent).toContain("Loading selected session…");
+  expect(view.textContent).not.toContain("Run the protected checks");
+  expect(view.textContent).not.toContain("frozen at launch revision");
+  expect(findAll(view, (node) => node.tagName === "SVG")).toHaveLength(0);
 });
