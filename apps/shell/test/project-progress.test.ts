@@ -217,10 +217,34 @@ test("idle home detects disconnects and reconnects automatically, including proj
         doc.root,
         (el) => el.getAttribute("data-project-progress") !== null,
       )[0];
+    const homePane = () =>
+      findAll(
+        doc.root,
+        (el) => el.getAttribute("class") === "assistant-scroll",
+      )[0];
+    const draft = () =>
+      findAll(
+        doc.root,
+        (el) => el.getAttribute("data-focus-key") === "assistant-input",
+      )[0];
+    const pane = homePane();
+    const input = draft();
+    if (!pane || !input) throw new Error("Expected home and chat composer.");
+    pane.scrollTop = 180;
+    input.focus();
+    input.value = "Keep this unsent draft";
+    input.dispatch("input");
+    input.setSelectionRange(3, 9, "backward");
     const poll = async () => {
       if (!tick) throw new Error("Expected an automatic home refresh");
       tick();
       await controller.settled();
+      expect(homePane()?.scrollTop).toBe(180);
+      expect(draft()?.value).toBe("Keep this unsent draft");
+      expect(doc.activeElement).toBe(draft() ?? null);
+      expect(draft()?.selectionStart).toBe(3);
+      expect(draft()?.selectionEnd).toBe(9);
+      expect(draft()?.selectionDirection).toBe("backward");
     };
 
     offline = true;

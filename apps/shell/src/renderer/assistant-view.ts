@@ -242,6 +242,7 @@ export function renderAssistant(
       "section",
       {
         class: "assistant-scroll",
+        "data-scroll-key": `assistant:${state.activeId}`,
         role: "log",
         "aria-label": "Assistant conversation",
         "aria-live": "polite",
