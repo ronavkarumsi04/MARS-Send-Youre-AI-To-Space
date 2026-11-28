@@ -67,7 +67,20 @@ function fixture(storage?: {
     },
   };
   const doc = new MiniDocument(),
-    controller = createIdeController(doc, api, storage);
+    values = new Map<string, string>(),
+    controller = createIdeController(
+      doc,
+      api,
+      storage ?? {
+        getItem: (key) => values.get(key) ?? null,
+        setItem: (key, value) => {
+          values.set(key, value);
+        },
+        removeItem: (key) => {
+          values.delete(key);
+        },
+      },
+    );
   doc.root.append(controller.element);
   const key = (name: string): MiniElement => {
     const element = findAll(

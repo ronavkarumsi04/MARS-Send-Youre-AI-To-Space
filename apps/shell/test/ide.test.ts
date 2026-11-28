@@ -312,3 +312,66 @@ test("a tracked file whose staged and unstaged edits cancel is not presented as 
     ide.dispose();
   }
 });
+
+test("new-file-only submodule dirtiness is visible and submodule filters require explicit consent", async () => {
+  const root = await directory(),
+    vendor = join(root, "vendor");
+  await mkdir(vendor);
+  await git(vendor, "init", "--initial-branch=main");
+  await writeFile(join(vendor, "main.txt"), "original\n");
+  await writeFile(join(vendor, ".gitattributes"), "*.txt filter=probe\n");
+  await git(vendor, "add", ".");
+  await git(vendor, "commit", "-m", "vendor fixture");
+  const head = (await git(vendor, "rev-parse", "HEAD")).trim();
+  await git(root, "init", "--initial-branch=main");
+  await writeFile(
+    join(root, ".gitmodules"),
+    '[submodule "vendor"]\n path = vendor\n url = fixture\n',
+  );
+  await git(root, "add", ".gitmodules");
+  await git(
+    root,
+    "update-index",
+    "--add",
+    "--cacheinfo",
+    `160000,${head},vendor`,
+  );
+  await git(root, "commit", "-m", "parent fixture");
+  await writeFile(join(vendor, "new.txt"), "new\n");
+  const marker = join(root, "filter-ran");
+  await appendFile(
+    join(vendor, ".git", "config"),
+    `\n[filter "probe"]\n clean = "touch '${marker}'; cat"\n`,
+  );
+  let approve = false;
+  const prompts: string[] = [];
+  const ide = createIde({
+    context: () => ({ root }),
+    confirmCommand: async (command) => {
+      prompts.push(command);
+      return approve;
+    },
+    copy() {},
+  });
+  try {
+    const id = await workspace(ide);
+    expect((await ide.call({ action: "changes", workspace: id })).ok).toBe(
+      false,
+    );
+    expect(prompts[0]).toContain("submodules");
+    expect(await Bun.file(marker).exists()).toBe(false);
+    approve = true;
+    expect(await ide.call({ action: "changes", workspace: id })).toMatchObject({
+      ok: true,
+      kind: "changes",
+      changes: expect.arrayContaining([{ path: "vendor", status: " M" }]),
+    });
+    await writeFile(join(vendor, "main.txt"), "modified\n");
+    expect((await ide.call({ action: "changes", workspace: id })).ok).toBe(
+      true,
+    );
+    expect(await Bun.file(marker).exists()).toBe(true);
+  } finally {
+    ide.dispose();
+  }
+});
