@@ -31,7 +31,7 @@ export type IdeResult =
   | { ok: true; kind: "list"; entries: IdeEntry[]; capped: boolean }
   | { ok: true; kind: "file"; file: IdeFile }
   | { ok: true; kind: "find"; matches: IdeMatch[]; capped: boolean }
-  | { ok: true; kind: "changes"; branch: string; changes: IdeChange[] }
+  | { ok: true; kind: "changes"; branch: string; changes: IdeChange[]; capped?: boolean }
   | { ok: true; kind: "diff"; text: string }
   | {
       ok: true;

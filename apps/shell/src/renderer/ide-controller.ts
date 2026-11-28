@@ -178,6 +178,7 @@ export function createIdeController(doc: ShellDocument, api?: IdeApi) {
       state.changes = result.changes;
       state.branch = result.branch;
       state.changesLoaded = true;
+      if (result.capped) show("Untracked files were truncated at the output limit. Tracked edits are still shown; use Explorer or Quick Open for other files.");
     } else if (!result.ok) {
       state.changesLoaded = false;
       show(result.error, true);
