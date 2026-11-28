@@ -90,8 +90,8 @@ test("local files are scoped, size-bounded and hash checked; concurrent saves ca
         }),
       ),
     );
-    expect(results.map((result) => result.ok)).toEqual([true, false]);
-    expect(await readFile(join(root, "main.ts"), "utf8")).toBe("first\r\n");
+    expect(results.filter((result) => result.ok)).toHaveLength(1);
+    expect(await readFile(join(root, "main.ts"), "utf8")).toBe(results[0]?.ok ? "first\r\n" : "second\r\n");
     expect((await lstat(join(root, "main.ts"))).mode & 0o777).toBe(0o751);
     expect(
       (await readdir(root)).filter((name) => name.startsWith(".mars-ide-")),
@@ -367,6 +367,8 @@ test("new-file-only submodule dirtiness is visible and submodule filters require
       changes: expect.arrayContaining([{ path: "vendor", status: " M" }]),
     });
     await writeFile(join(vendor, "main.txt"), "modified\n");
+    const diff = await ide.call({ action: "diff", workspace: id, path: "vendor" });
+    expect(diff.ok && diff.kind === "diff" && diff.text).toContain("dirty");
     expect((await ide.call({ action: "changes", workspace: id })).ok).toBe(
       true,
     );

@@ -265,6 +265,8 @@ export function createIde(options: {
       "core.quotePath=false",
       "-c",
       "core.hooksPath=/dev/null",
+      "-c",
+      "diff.ignoreSubmodules=none",
     ];
     // A clean/process driver is project code. Never silently execute it, but
     // also never disable it and show a raw-vs-filtered diff as accurate.
