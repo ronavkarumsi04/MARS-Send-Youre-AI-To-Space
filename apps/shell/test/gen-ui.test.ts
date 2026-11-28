@@ -167,6 +167,25 @@ test("sorts and filters locally, then sends the original row index", () => {
   ]);
 });
 
+test("sorts negative and fractional numbers numerically in both directions", () => {
+  const { renderer, one, all } = harness();
+  renderer.append(
+    block("InteractiveTable", "numbers", {
+      columns: ["Value"],
+      rows: [[1.9], [-2], [1.25], [-10]],
+    }),
+    true,
+  );
+  const sorted = () =>
+    all("td")
+      .filter((_, i) => i % 2 === 0)
+      .map((el) => el.textContent);
+  one("button", "Value").click();
+  expect(sorted()).toEqual(["-10", "-2", "1.25", "1.9"]);
+  one("button", "Value").click();
+  expect(sorted()).toEqual(["1.9", "1.25", "-2", "-10"]);
+});
+
 test("inline cards leave surrounding prose and quoted closing tags intact", () => {
   const { renderer, root, all } = harness();
   const first =

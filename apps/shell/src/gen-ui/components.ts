@@ -62,15 +62,23 @@ function table(
       );
     const sort = draft.sort;
     if (sort)
-      rows.sort(
-        (a, b) =>
-          sort.direction *
-          String(a.row[sort.column] ?? "").localeCompare(
-            String(b.row[sort.column] ?? ""),
-            undefined,
-            { numeric: true },
-          ),
-      );
+      rows.sort((a, b) => {
+        const left = a.row[sort.column],
+          right = b.row[sort.column];
+        const order =
+          typeof left === "number"
+            ? typeof right === "number"
+              ? left - right
+              : -1
+            : typeof right === "number"
+              ? 1
+              : String(left ?? "").localeCompare(
+                  String(right ?? ""),
+                  undefined,
+                  { numeric: true },
+                );
+        return sort.direction * order;
+      });
     body.replaceChildren(
       ...rows.map(({ row, index }) => {
         const selected =
