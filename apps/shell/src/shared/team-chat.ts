@@ -42,6 +42,7 @@ export const TEAM_CHAT_MAX_SEARCH_CHARS = 200;
 export const TEAM_CHAT_GLOBAL = "marsTeamChat";
 
 export type TeamChatBootstrapState = {
+  connected?: boolean;
   label: TeamServiceLabel;
   capabilities: TeamCapabilities;
   viewer: string;
