@@ -51,6 +51,7 @@ export function createIdeController(doc: ShellDocument, api?: IdeApi) {
   });
   let state = initial();
   const workspaces = new Map<string, IdeViewState>();
+  const editors = new Map<string, { text: string; layout: ShellElement }>();
   let disposed = false;
   let generation = 0;
   let loadVersion = 0;
@@ -194,6 +195,7 @@ export function createIdeController(doc: ShellDocument, api?: IdeApi) {
     if (result.ok && result.kind === "workspace") {
       if (state.workspace?.id !== result.workspace.id) {
         ++generation;
+        editors.clear();
         if (state.workspace) {
           state.loading = false;
           state.saving = false;
@@ -223,6 +225,7 @@ export function createIdeController(doc: ShellDocument, api?: IdeApi) {
         if (file.kind !== "file" || file.file.hash === tab.hash) continue;
         if (tab.text !== tab.saved) { show(`${tab.path} changed on disk. Your unsaved buffer was retained; copy it before reopening the file.`, true); continue; }
         tab.text = file.file.text.replace(/\r\n/g, "\n");
+        editors.delete(tab.path);
         tab.saved = tab.text;
         tab.hash = file.file.hash;
         tab.eol = file.file.text.includes("\r\n") ? "\r\n" : "\n";
@@ -468,6 +471,13 @@ export function createIdeController(doc: ShellDocument, api?: IdeApi) {
   }
 
   const actions: IdeActions = {
+    editorLayout(path, create) {
+      const cached = editors.get(path);
+      if (cached) return cached.layout;
+      const layout = create();
+      editors.set(path, { text: "", layout });
+      return layout;
+    },
     refresh: () => void load(),
     mode(mode) {
       state.sidebar = state.mode !== mode || !state.sidebar;
@@ -504,6 +514,7 @@ export function createIdeController(doc: ShellDocument, api?: IdeApi) {
       }
       const index = state.tabs.findIndex((item) => item.path === path);
       state.tabs = state.tabs.filter((item) => item.path !== path);
+      editors.delete(path);
       if (state.active === path) {
         const next = state.tabs[Math.max(0, index - 1)];
         if (next) state.active = next.path;
