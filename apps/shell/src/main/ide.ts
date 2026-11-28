@@ -266,7 +266,7 @@ export function createIde(options: {
               "status",
               "--porcelain=v1",
               "-z",
-              "--untracked-files=normal",
+              "--untracked-files=all",
               "--",
               ".",
             ],
@@ -275,11 +275,15 @@ export function createIde(options: {
           if (status.exitCode !== 0 || status.stopped)
             return failure("Git changes are unavailable for this project.");
           const records = status.output.split("\0");
+          const prefixResult = await git(["rev-parse", "--show-prefix"], context);
+          if (prefixResult.exitCode !== 0) return failure("Git project scope is unavailable.");
+          const prefix = prefixResult.output.replace(/\r?\n$/, "");
           const changes: IdeChange[] = [];
           for (let index = 0; index < records.length; index++) {
             const record = records[index];
             if (!record) continue;
-            changes.push({ status: record.slice(0, 2), path: record.slice(3) });
+            const repoPath = record.slice(3);
+            if (repoPath.startsWith(prefix)) changes.push({ status: record.slice(0, 2), path: repoPath.slice(prefix.length) });
             if (/R|C/.test(record.slice(0, 2))) index++;
           }
           const branch = await git(
@@ -317,15 +321,17 @@ export function createIde(options: {
             ],
             context,
           );
-          if (diff.exitCode !== 0)
-            diff = await git(
-              ["diff", "--no-ext-diff", "--no-textconv", "--", request.path],
-              context,
-            );
+          if (diff.exitCode !== 0) {
+            const staged = await git(["diff", "--cached", "--no-ext-diff", "--no-textconv", "--", request.path], context);
+            const unstaged = await git(["diff", "--no-ext-diff", "--no-textconv", "--", request.path], context);
+            diff = { output: staged.output + unstaged.output, exitCode: staged.exitCode || unstaged.exitCode, stopped: staged.stopped || unstaged.stopped };
+          }
           if (diff.stopped)
             return failure("This diff exceeds the command or output limit.");
           assertCurrent();
           if (diff.output) return { ok: true, kind: "diff", text: diff.output };
+          const tracked = await git(["ls-files", "--error-unmatch", "--", request.path], context);
+          if (tracked.exitCode === 0) return { ok: true, kind: "diff", text: "No net changes against HEAD. Staged and working-tree changes may cancel each other." };
           const result = await files({ action: "read", path: request.path }, context);
           if (!result.ok || result.kind !== "file") return result;
           const file = result.file;
