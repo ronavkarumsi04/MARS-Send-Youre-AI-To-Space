@@ -192,6 +192,57 @@ test("controller streams in place and persists a diff decision and agent follow-
   }
 });
 
+test("reselecting the active conversation keeps unsubmitted form edits", async () => {
+  const doc = new MiniDocument();
+  const session: AssistantSession = {
+    id: randomUUID(),
+    title: "Form conversation",
+    messages: [
+      {
+        role: "assistant",
+        content:
+          '<gen-ui name="ParameterForm" id="form">{"fields":[{"id":"note","type":"text","label":"Note"}]}</gen-ui>',
+      },
+    ],
+  };
+  const controller = createController(
+    fakeBridge(await loadFixtureData()),
+    doc,
+    doc.root,
+    undefined,
+    {
+      request: async () => ({
+        ok: true,
+        workspace,
+        configured: true,
+        sessions: [session],
+        canConfigure: false,
+      }),
+    },
+  );
+  try {
+    await controller.load();
+    const field = () =>
+      findAll(
+        doc.root,
+        (el) => el.tagName === "INPUT" && el.getAttribute("type") === "text",
+      )[0];
+    const input = field();
+    if (!input) throw Error("Missing parameter input");
+    input.value = "keep this edit";
+    input.dispatch("input");
+    const selected = findAll(
+      doc.root,
+      (el) => el.tagName === "BUTTON" && el.textContent === session.title,
+    )[0];
+    if (!selected) throw Error("Missing conversation button");
+    selected.click();
+    expect(field()?.value).toBe("keep this edit");
+  } finally {
+    controller.dispose();
+  }
+});
+
 async function waitFor(check: () => boolean) {
   for (let i = 0; i < 100; ++i) {
     if (check()) return;

@@ -180,6 +180,7 @@ export function createController(
   let draftWorkspace: string | undefined;
   const selectChat = (id: string) => {
     if (assistantState.busy || assistantState.loading) return;
+    if (page === "chat" && assistantState.activeId === id) return;
     if (assistantState.draft)
       assistantDrafts.set(assistantState.activeId, assistantState.draft);
     const draft = assistantDrafts.get(id) ?? "";
