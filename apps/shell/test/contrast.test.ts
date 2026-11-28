@@ -75,7 +75,12 @@ test("selected session and action hover text remain readable after the MARS resk
       ? palette.get(value.slice(6, -1))
       : value;
   };
-  for (const selector of [".next-shell .session.selected"]) {
+  for (const selector of [
+    ".next-shell .session.selected",
+    ".assistant-send:hover:not(:disabled)",
+    ".extension-library .connect-action:hover:not(:disabled)",
+    ".settings-block:first-of-type .settings-action:hover",
+  ]) {
     const block = css.split(`${selector} {`).at(-1)?.split("}")[0] ?? "";
     const fg = color(block, "color");
     const bg = color(block, "background");

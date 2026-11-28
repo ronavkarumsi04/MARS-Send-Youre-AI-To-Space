@@ -740,7 +740,8 @@ p {
   font-size: 11px;
 }
 .assistant-send:hover:not(:disabled) {
-  background: #302c32;
+  background: var(--infoBg);
+  color: var(--fg);
 }
 .chat-cost {
   display: flex;
@@ -1188,7 +1189,8 @@ p {
   color: var(--paperInk);
 }
 .extension-library .connect-action:hover:not(:disabled) {
-  background: #ded7cb;
+  background: var(--infoBg);
+  color: var(--fg);
   border-color: var(--paperInk);
 }
 .library-item {
@@ -1346,7 +1348,8 @@ p {
   min-width: 135px;
 }
 .settings-block:first-of-type .settings-action:hover {
-  background: #302c32;
+  background: var(--infoBg);
+  color: var(--fg);
 }
 .settings-content .chat-error {
   color: #a1293c;
