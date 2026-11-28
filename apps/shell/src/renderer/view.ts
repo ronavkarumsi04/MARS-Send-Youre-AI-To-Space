@@ -1714,7 +1714,7 @@ export function renderShell(
       doc,
       "span",
       {},
-      state.describe ? "Workbench online" : "Workbench offline",
+      state.describe && !state.error ? "Workbench online" : "Workbench offline",
     ),
     h(doc, "span", {}, state.describe?.workspaceLabel ?? "No workspace"),
     h(doc, "span", {}, "loopback"),

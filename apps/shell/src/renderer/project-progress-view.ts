@@ -187,7 +187,7 @@ export function renderProjectProgress(
       "p",
       { class: "project-progress-source" },
       total > 0
-        ? "Current workbench snapshot · refresh to update"
+        ? "Current workbench snapshot · updates automatically"
         : "Real project data only. No sample activity.",
     ),
   );

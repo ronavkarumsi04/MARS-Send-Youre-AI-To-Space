@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
 import type { Task } from "@mars/contracts";
 import type { AssistantViewState } from "../src/renderer/assistant-view";
+import { createController } from "../src/renderer/controller";
 import { renderProjectProgress } from "../src/renderer/project-progress-view";
 import { renderShell } from "../src/renderer/view";
 import { findAll, MiniDocument, type MiniElement, serialize } from "./mini-dom";
-import { loadFixtureData } from "./test-utils";
+import { fakeBridge, loadFixtureData } from "./test-utils";
 
 const assistant: AssistantViewState = {
   activeId: "new",
@@ -154,4 +155,105 @@ test("workspace names stay inert and workbench errors hide stale progress", asyn
   expect(html).toContain("&lt;img");
   expect(findAll(view, (el) => el.tagName === "IMG")).toHaveLength(0);
   expect(html).not.toContain("100%");
+});
+
+test("idle home detects disconnects and reconnects automatically, including projects with no tasks", async () => {
+  for (const empty of [false, true]) {
+    const data = await loadFixtureData();
+    data.tasks = empty
+      ? []
+      : data.tasks.map((task) => ({ ...task, status: "completed" }));
+    const base = fakeBridge(data);
+    const doc = new MiniDocument();
+    let offline = false;
+    let tick: (() => void) | undefined;
+    let delay: number | undefined;
+    let inspections = 0;
+    let assistantLoads = 0;
+    const controller = createController(
+      {
+        ...base,
+        "workbench.describe": async (params) => {
+          if (offline) throw new Error("Workbench disconnected");
+          return base["workbench.describe"](params);
+        },
+        "tasks.inspect": async (params) => {
+          inspections++;
+          return base["tasks.inspect"](params);
+        },
+      },
+      doc,
+      doc.root,
+      undefined,
+      {
+        request: async () => {
+          assistantLoads++;
+          return {
+            ok: true,
+            workspace: "progress-test",
+            sessions: [],
+            configured: false,
+            canConfigure: false,
+          };
+        },
+      },
+      undefined,
+      (callback, ms) => {
+        tick = callback;
+        delay = ms;
+        return () => {
+          tick = undefined;
+          delay = undefined;
+        };
+      },
+    );
+    await controller.load();
+    const initialDelay = delay;
+    expect(initialDelay).toBe(2000);
+    const initialInspections = inspections;
+    const initialAssistantLoads = assistantLoads;
+    const graphs = () =>
+      findAll(
+        doc.root,
+        (el) => el.getAttribute("data-project-progress") !== null,
+      )[0];
+    const poll = async () => {
+      if (!tick) throw new Error("Expected an automatic home refresh");
+      tick();
+      await controller.settled();
+    };
+
+    offline = true;
+    await poll();
+    expect(graphs()?.getAttribute("data-project-progress")).toBe("unavailable");
+    expect(doc.root.textContent).toContain("Workbench offline");
+    expect(findAll(doc.root, (el) => el.tagName === "METER")).toHaveLength(0);
+    expect(delay).toBe(4000);
+    await poll();
+    expect(delay).toBe(8000);
+
+    offline = false;
+    await poll();
+    expect(graphs()?.getAttribute("data-project-progress")).toBe(
+      empty ? "empty" : "ready",
+    );
+    expect(doc.root.textContent).toContain("Workbench online");
+    expect(delay).toBe(initialDelay);
+    expect(inspections).toBe(initialInspections);
+    expect(assistantLoads).toBe(initialAssistantLoads);
+
+    // Polling resumes when returning home, even with no running task.
+    findAll(
+      doc.root,
+      (el) => el.getAttribute("data-page") === "tasks",
+    )[0]?.click();
+    expect(tick).toBeUndefined();
+    findAll(
+      doc.root,
+      (el) => el.getAttribute("data-page") === "chat",
+    )[0]?.click();
+    expect(delay).toBe(initialDelay);
+    controller.dispose();
+    expect(tick).toBeUndefined();
+  }
 });
