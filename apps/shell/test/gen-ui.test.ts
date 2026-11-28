@@ -123,6 +123,16 @@ test("Markdown examples and untrusted HTML produce text, not cards, navigation o
   expect(findComponent(input, "patch")).toBeUndefined();
 });
 
+test("a card interrupts a lazy list or quote continuation", () => {
+  for (const before of ["- item", "1. item", "> quote"]) {
+    const input = before + "\n" + diff;
+    const { renderer, one } = harness();
+    renderer.append(input, true);
+    expect(one("button", "Accept")).toBeDefined();
+    expect(findComponent(input, "patch")?.name).toBe("DiffViewer");
+  }
+});
+
 test("sorts and filters locally, then sends the original row index", () => {
   const { renderer, one, all, sent } = harness();
   renderer.append(table, true);

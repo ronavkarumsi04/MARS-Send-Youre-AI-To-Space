@@ -44,7 +44,7 @@ export const chatParser = parser.configure({
     {
       name: "GenUI",
       before: "HTMLBlock",
-      endLeaf: (cx, line) => cx.depth === 1 && startsCard.test(line.text),
+      endLeaf: (_cx, line) => line.basePos === 0 && startsCard.test(line.text),
       parse(cx, line) {
         if (cx.depth !== 1 || !startsCard.test(line.text)) return false;
         const from = cx.lineStart + line.pos;
