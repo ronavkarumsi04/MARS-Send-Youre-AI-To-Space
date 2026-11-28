@@ -661,10 +661,10 @@ export function createIdeController(
       render();
       focus("editor");
     },
-    edit(text) {
+    edit(text, typing = false) {
       const tab = current();
       if (tab && state.writable) {
-        history(tab).record(text);
+        history(tab).record(text, Date.now(), typing);
         tab.text = text;
         persist();
         updateDirty();
@@ -751,6 +751,7 @@ export function createIdeController(
   };
 
   function undo(redo = false) {
+    if (activeEditor?.getAttribute("data-ide-composing") === "true") return;
     const tab = current();
     if (
       !tab ||
@@ -778,6 +779,7 @@ export function createIdeController(
   });
 
   element.addEventListener("keydown", (raw) => {
+    if ((raw as unknown as { isComposing?: boolean }).isComposing) return;
     const event = raw as KeyEvent;
     if (event.key === "Tab" && (state.quick || state.closePending)) {
       const modal = element.querySelectorAll("[data-ide-modal]")[0];

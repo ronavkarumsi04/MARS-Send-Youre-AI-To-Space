@@ -255,3 +255,40 @@ test("menu undo and redo survive Save and tab reparenting without changing saved
     f.controller.dispose();
   }
 });
+
+test("IME candidates form one committed undo step; a one-character paste is separate from typing", async () => {
+  const f = fixture();
+  const command = () =>
+    (f.controller.element as MiniElement).dispatch("mars-ide-edit", {
+      detail: "undo",
+    });
+  try {
+    await f.open();
+    let input = f.key("editor");
+    input.dispatch("compositionstart");
+    input.value = "candidate";
+    input.dispatch("input", {
+      isComposing: true,
+      inputType: "insertCompositionText",
+    });
+    input.value = "世界";
+    input.dispatch("input", {
+      isComposing: true,
+      inputType: "insertCompositionText",
+    });
+    input.dispatch("compositionend");
+    command();
+    expect(f.key("editor").value).toBe("const value = 1;\n");
+    input = f.key("editor");
+    input.value = "const value = 1;\nx";
+    input.dispatch("input", { inputType: "insertFromPaste" });
+    input.value += "y";
+    input.dispatch("input", { inputType: "insertText" });
+    command();
+    expect(f.key("editor").value).toBe("const value = 1;\nx");
+    command();
+    expect(f.key("editor").value).toBe("const value = 1;\n");
+  } finally {
+    f.controller.dispose();
+  }
+});

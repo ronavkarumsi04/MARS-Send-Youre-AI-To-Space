@@ -17,7 +17,7 @@ export class IdeHistory {
     if (last) last.at = 0;
   }
 
-  record(next: string, at = Date.now()) {
+  record(next: string, at = Date.now(), typing = true) {
     if (next === this.text) return;
     let start = 0,
       end = this.text.length,
@@ -37,6 +37,7 @@ export class IdeHistory {
       last = this.past.at(-1);
     if (
       !this.future.length &&
+      typing &&
       last?.typing &&
       !removed &&
       inserted.length === 1 &&
@@ -52,7 +53,7 @@ export class IdeHistory {
         removed,
         inserted,
         at,
-        typing: !removed && inserted.length === 1,
+        typing: typing && !removed && inserted.length === 1,
       });
     this.future = [];
     this.text = next;

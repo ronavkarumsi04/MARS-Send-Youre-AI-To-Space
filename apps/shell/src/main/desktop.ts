@@ -576,7 +576,8 @@ export async function createDesktop(
             label: "Undo",
             accelerator: "CmdOrCtrl+Z",
             click: (_item, focused) => {
-              if (focused === window) window.webContents.send(IDE_EDIT_CHANNEL, "undo");
+              if (focused === window)
+                window.webContents.send(IDE_EDIT_CHANNEL, "undo");
               else focused?.webContents.undo();
             },
           },
@@ -585,7 +586,8 @@ export async function createDesktop(
             accelerator:
               process.platform === "darwin" ? "Shift+Cmd+Z" : "Ctrl+Y",
             click: (_item, focused) => {
-              if (focused === window) window.webContents.send(IDE_EDIT_CHANNEL, "redo");
+              if (focused === window)
+                window.webContents.send(IDE_EDIT_CHANNEL, "redo");
               else focused?.webContents.redo();
             },
           },

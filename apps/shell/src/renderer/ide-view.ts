@@ -64,7 +64,7 @@ export type IdeActions = {
   tab(path: string): void;
   close(path: string, discard?: boolean): void;
   keep(): void;
-  edit(text: string): void;
+  edit(text: string, typing?: boolean): void;
   selection(start: number, end: number): void;
   save(): void;
   writable(): void;
@@ -380,8 +380,25 @@ function editor(doc: ShellDocument, state: IdeViewState, actions: IdeActions) {
         String(index + 1),
       ).join("\n"),
     );
-    input.addEventListener("input", () => {
-      actions.edit(input.value ?? "");
+    let composing = false;
+    input.addEventListener("compositionstart", () => {
+      composing = true;
+      input.setAttribute("data-ide-composing", "true");
+    });
+    input.addEventListener("compositionend", () => {
+      composing = false;
+      input.removeAttribute("data-ide-composing");
+      actions.edit(input.value ?? "", false);
+      updateIdeEditor(doc, layout, input.value ?? "");
+    });
+    input.addEventListener("input", (raw) => {
+      const event = raw as unknown as {
+        isComposing?: boolean;
+        inputType?: string;
+      };
+      // Provisional IME candidates are paint-only; commit one atomic edit.
+      if (!composing && !event.isComposing)
+        actions.edit(input.value ?? "", event.inputType === "insertText");
       updateIdeEditor(doc, layout, input.value ?? "");
     });
     const selection = () =>
