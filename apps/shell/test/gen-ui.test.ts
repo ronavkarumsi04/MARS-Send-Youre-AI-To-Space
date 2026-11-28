@@ -172,7 +172,7 @@ test("sorts negative and fractional numbers numerically in both directions", () 
   renderer.append(
     block("InteractiveTable", "numbers", {
       columns: ["Value"],
-      rows: [[1.9], [-2], [1.25], [-10]],
+      rows: [[1.9], ["-2"], ["N/A"], ["1.25"], [-10]],
     }),
     true,
   );
@@ -181,9 +181,9 @@ test("sorts negative and fractional numbers numerically in both directions", () 
       .filter((_, i) => i % 2 === 0)
       .map((el) => el.textContent);
   one("button", "Value").click();
-  expect(sorted()).toEqual(["-10", "-2", "1.25", "1.9"]);
+  expect(sorted()).toEqual(["-10", "-2", "1.25", "1.9", "N/A"]);
   one("button", "Value").click();
-  expect(sorted()).toEqual(["1.9", "1.25", "-2", "-10"]);
+  expect(sorted()).toEqual(["N/A", "1.9", "1.25", "-2", "-10"]);
 });
 
 test("inline cards leave surrounding prose and quoted closing tags intact", () => {

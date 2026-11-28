@@ -33,6 +33,29 @@ function button(
   return el;
 }
 
+type Cell = Props<"InteractiveTable">["rows"][number][number];
+function numericCell(value: Cell | undefined) {
+  if (typeof value === "number") return value;
+  if (
+    typeof value !== "string" ||
+    !/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim())
+  )
+    return;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : undefined;
+}
+
+function compareCells(left: Cell | undefined, right: Cell | undefined) {
+  const a = numericCell(left),
+    b = numericCell(right);
+  if (a !== undefined && b !== undefined) return a - b;
+  if (a !== undefined) return -1;
+  if (b !== undefined) return 1;
+  return String(left ?? "").localeCompare(String(right ?? ""), undefined, {
+    numeric: true,
+  });
+}
+
 function table(
   doc: ShellDocument,
   props: Props<"InteractiveTable">,
@@ -62,23 +85,10 @@ function table(
       );
     const sort = draft.sort;
     if (sort)
-      rows.sort((a, b) => {
-        const left = a.row[sort.column],
-          right = b.row[sort.column];
-        const order =
-          typeof left === "number"
-            ? typeof right === "number"
-              ? left - right
-              : -1
-            : typeof right === "number"
-              ? 1
-              : String(left ?? "").localeCompare(
-                  String(right ?? ""),
-                  undefined,
-                  { numeric: true },
-                );
-        return sort.direction * order;
-      });
+      rows.sort(
+        (a, b) =>
+          sort.direction * compareCells(a.row[sort.column], b.row[sort.column]),
+      );
     body.replaceChildren(
       ...rows.map(({ row, index }) => {
         const selected =
