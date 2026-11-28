@@ -38,3 +38,17 @@ test("private paths are redacted within structured values and malformed snapshot
   expect(redactMemoryForDisplay("not json", (value) => value)).toBeNull();
   expect(redactMemoryForDisplay("", (value) => value)).toBe("");
 });
+
+test("a token assignment inside quoted prose cannot hide unrelated memories", () => {
+  const entries = [
+    { entry_id: "m1", fact: 'Never send "token=example-token"' },
+    { entry_id: "m2", fact: "Keep this unrelated memory" },
+  ];
+  const source = JSON.stringify(entries);
+  expect(() => JSON.parse(redact(source, []))).toThrow();
+  const output = redactMemoryForDisplay(source, (value) => redact(value, []));
+  expect(JSON.parse(output ?? "null")).toEqual([
+    { entry_id: "m1", fact: 'Never send "[redacted]"' },
+    entries[1],
+  ]);
+});

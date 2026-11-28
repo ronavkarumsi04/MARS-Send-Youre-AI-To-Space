@@ -362,8 +362,8 @@ export function renderKnowledge(
       focus?.startsWith("knowledge-list:")
     )
       [
-        ...canvas.querySelectorAll("[data-focus-key]"),
-        ...list.querySelectorAll("[data-focus-key]"),
+        ...Array.from(canvas.querySelectorAll("[data-focus-key]")),
+        ...Array.from(list.querySelectorAll("[data-focus-key]")),
       ]
         .find((element) => element.getAttribute("data-focus-key") === focus)
         ?.focus({ preventScroll: true });
