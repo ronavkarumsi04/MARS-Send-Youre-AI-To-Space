@@ -212,8 +212,10 @@ function form(
             ? f.options[0]
             : "") ??
       "";
-    values[f.id] = initial;
-    input.value = String(initial);
+    const displayed =
+      f.type === "text" ? String(initial).replace(/[\r\n]/g, "") : initial;
+    values[f.id] = displayed;
+    input.value = String(displayed);
     if (f.type === "toggle") input.checked = Boolean(initial);
     const readout =
       f.type === "slider"

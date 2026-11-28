@@ -260,6 +260,21 @@ test("all four input types and quick replies emit only typed chat actions", () =
   ]);
 });
 
+test("unedited text defaults submit only the displayed single-line value", () => {
+  const { renderer, one, sent } = harness();
+  renderer.append(
+    block("ParameterForm", "params", {
+      fields: [
+        { id: "caption", label: "Caption", type: "text", value: "a\r\nb\nc" },
+      ],
+    }),
+    true,
+  );
+  expect(one("input").value).toBe("abc");
+  one("form").dispatch("submit");
+  expect(sent[0]?.payload).toEqual({ values: { caption: "abc" } });
+});
+
 test("system prompt and validation come from the same bounded strict schemas", () => {
   const prompt = buildGenUISystemPrompt();
   for (const name of Object.keys(registry))
