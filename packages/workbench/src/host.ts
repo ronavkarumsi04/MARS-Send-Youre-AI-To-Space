@@ -94,6 +94,7 @@ import {
   type FrozenCollaboration,
   type WorkbenchCollaboration,
 } from "./collaboration-context";
+import { redactMemoryForDisplay } from "./context-map";
 import {
   type FrozenInstructions,
   freezeInstructions,
@@ -3028,10 +3029,13 @@ export async function createWorkbenchHost(
             ...patterns,
             ...patterns.map((pattern) => JSON.stringify(pattern).slice(1, -1)),
           ]);
-        if (launch.memory)
+        const memoryText = launch.memory
+          ? redactMemoryForDisplay(launch.memory.text, publicText)
+          : null;
+        if (launch.memory && memoryText !== null)
           contextMap.memory = {
             revision: launch.memory.revision,
-            text: publicText(launch.memory.text),
+            text: memoryText,
             omitted_entries: launch.memory.omitted_entries,
           };
         if (options.knowledgeGraph) {
