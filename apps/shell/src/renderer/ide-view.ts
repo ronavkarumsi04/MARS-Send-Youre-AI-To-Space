@@ -346,7 +346,11 @@ function editor(doc: ShellDocument, state: IdeViewState, actions: IdeActions) {
     const gutter = h(
       doc,
       "pre",
-      { class: "ide-line-numbers", "data-ide-gutter": "", "aria-hidden": "true" },
+      {
+        class: "ide-line-numbers",
+        "data-ide-gutter": "",
+        "aria-hidden": "true",
+      },
       Array.from({ length: tab.text.split("\n").length }, (_, index) =>
         String(index + 1),
       ).join("\n"),
@@ -377,9 +381,17 @@ function editor(doc: ShellDocument, state: IdeViewState, actions: IdeActions) {
         painted.scrollLeft = input.scrollLeft;
       }
     });
-    return h(doc, "div", { class: "ide-code-layout" }, gutter, h(doc, "div", { class: "ide-code-surface" }, paint, input));
+    return h(
+      doc,
+      "div",
+      { class: "ide-code-layout" },
+      gutter,
+      h(doc, "div", { class: "ide-code-surface" }, paint, input),
+    );
   });
-  const editor = layout.querySelectorAll('[data-focus-key="ide-editor"]')[0];
+  const editor = Array.from(layout.querySelectorAll("[data-focus-key]")).find(
+    (item) => item.getAttribute("data-focus-key") === "ide-editor",
+  );
   if (editor) {
     if (state.writable) editor.removeAttribute("readonly");
     else editor.setAttribute("readonly", "");

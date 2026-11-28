@@ -51,7 +51,7 @@ export function createIdeController(doc: ShellDocument, api?: IdeApi) {
   });
   let state = initial();
   const workspaces = new Map<string, IdeViewState>();
-  const editors = new Map<string, { text: string; layout: ShellElement }>();
+  const editors = new Map<string, ShellElement>();
   let disposed = false;
   let generation = 0;
   let loadVersion = 0;
@@ -205,7 +205,14 @@ export function createIdeController(doc: ShellDocument, api?: IdeApi) {
         }
         state = workspaces.get(result.workspace.id) ?? initial();
         workspaces.delete(result.workspace.id);
-        if ([...workspaces.values()].some((workspace) => workspace.tabs.some((tab) => tab.text !== tab.saved))) show("Unsaved edits in another project are kept in this window. Reopen that project to continue editing.");
+        if (
+          [...workspaces.values()].some((workspace) =>
+            workspace.tabs.some((tab) => tab.text !== tab.saved),
+          )
+        )
+          show(
+            "Unsaved edits in another project are kept in this window. Reopen that project to continue editing.",
+          );
       }
       state.workspace = result.workspace;
       state.loading = false;
@@ -221,9 +228,21 @@ export function createIdeController(doc: ShellDocument, api?: IdeApi) {
         const file = await call({ action: "read", workspace, path: tab.path });
         if (disposed || stamp !== generation || version !== loadVersion) return;
         if (!state.tabs.includes(tab) || tab.hash !== hash) continue;
-        if (!file.ok) { show(`${tab.path}: ${file.error} The open buffer was retained.`, true); continue; }
+        if (!file.ok) {
+          show(
+            `${tab.path}: ${file.error} The open buffer was retained.`,
+            true,
+          );
+          continue;
+        }
         if (file.kind !== "file" || file.file.hash === tab.hash) continue;
-        if (tab.text !== tab.saved) { show(`${tab.path} changed on disk. Your unsaved buffer was retained; copy it before reopening the file.`, true); continue; }
+        if (tab.text !== tab.saved) {
+          show(
+            `${tab.path} changed on disk. Your unsaved buffer was retained; copy it before reopening the file.`,
+            true,
+          );
+          continue;
+        }
         tab.text = file.file.text.replace(/\r\n/g, "\n");
         editors.delete(tab.path);
         tab.saved = tab.text;
@@ -241,7 +260,12 @@ export function createIdeController(doc: ShellDocument, api?: IdeApi) {
       state.writable = false;
       state.saving = false;
       state.running = false;
-      show(state.tabs.length ? `${result.error} Open buffers are retained read-only. Reopen their original project to save.` : result.error, true);
+      show(
+        state.tabs.length
+          ? `${result.error} Open buffers are retained read-only. Reopen their original project to save.`
+          : result.error,
+        true,
+      );
       render();
     }
   }
@@ -473,9 +497,9 @@ export function createIdeController(doc: ShellDocument, api?: IdeApi) {
   const actions: IdeActions = {
     editorLayout(path, create) {
       const cached = editors.get(path);
-      if (cached) return cached.layout;
+      if (cached) return cached;
       const layout = create();
-      editors.set(path, { text: "", layout });
+      editors.set(path, layout);
       return layout;
     },
     refresh: () => void load(),

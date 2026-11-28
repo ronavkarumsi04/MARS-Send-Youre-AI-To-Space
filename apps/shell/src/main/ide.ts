@@ -101,15 +101,30 @@ export function createIde(options: {
         );
     };
     assertCurrent();
-    return { root, id, signal: context.signal, assertCurrent, identity: { dev: String(identity.dev), ino: String(identity.ino) } };
+    return {
+      root,
+      id,
+      signal: context.signal,
+      assertCurrent,
+      identity: { dev: String(identity.dev), ino: String(identity.ino) },
+    };
   }
 
-  async function files(request: Record<string, unknown>, context: Awaited<ReturnType<typeof current>>): Promise<IdeResult> {
+  async function files(
+    request: Record<string, unknown>,
+    context: Awaited<ReturnType<typeof current>>,
+  ): Promise<IdeResult> {
     return new Promise((accept) => {
       const child = spawn(process.execPath, ["--eval", IDE_FILE_HELPER], {
         cwd: context.root,
-        env: { ELECTRON_RUN_AS_NODE: "1", SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMPDIR: process.env.TMPDIR },
-        stdio: ["pipe", "pipe", "ignore"], windowsHide: true,
+        env: {
+          ELECTRON_RUN_AS_NODE: "1",
+          SystemRoot: process.env.SystemRoot,
+          TEMP: process.env.TEMP,
+          TMPDIR: process.env.TMPDIR,
+        },
+        stdio: ["pipe", "pipe", "ignore"],
+        windowsHide: true,
       });
       let output = "";
       let done = false;
@@ -117,21 +132,40 @@ export function createIde(options: {
       const timer = setTimeout(stop, 15_000);
       const finish = (result: IdeResult) => {
         if (done) return;
-        done = true; clearTimeout(timer);
+        done = true;
+        clearTimeout(timer);
         context.signal?.removeEventListener("abort", stop);
         accept(result);
       };
       child.stdout.setEncoding("utf8");
-      child.stdout.on("data", (chunk: string) => { output += chunk; if (output.length > 4 * 1024 * 1024) stop(); });
-      child.on("error", () => finish(failure("The local file service could not be started.")));
+      child.stdout.on("data", (chunk: string) => {
+        output += chunk;
+        if (output.length > 4 * 1024 * 1024) stop();
+      });
+      child.on("error", () =>
+        finish(failure("The local file service could not be started.")),
+      );
       child.stdin.on("error", () => {});
       child.on("close", (code) => {
-        if (code !== 0) return finish(failure("The file operation stopped. Refresh and try again."));
-        try { context.assertCurrent(); finish(JSON.parse(output) as IdeResult); }
-        catch { finish(failure("The project changed or its file service is unavailable. Refresh and try again.")); }
+        if (code !== 0)
+          return finish(
+            failure("The file operation stopped. Refresh and try again."),
+          );
+        try {
+          context.assertCurrent();
+          finish(JSON.parse(output) as IdeResult);
+        } catch {
+          finish(
+            failure(
+              "The project changed or its file service is unavailable. Refresh and try again.",
+            ),
+          );
+        }
       });
       context.signal?.addEventListener("abort", stop, { once: true });
-      child.stdin.end(JSON.stringify({ ...request, identity: context.identity }));
+      child.stdin.end(
+        JSON.stringify({ ...request, identity: context.identity }),
+      );
       if (context.signal?.aborted) stop();
     });
   }
@@ -196,9 +230,9 @@ export function createIde(options: {
         clearTimeout(timer);
         context.signal?.removeEventListener("abort", stop);
         if (interactive) running = undefined;
-        // biome-ignore lint/suspicious/noControlCharactersInRegex: Strip ANSI terminal formatting before display.
         const plain = output
           .toString("utf8")
+          // biome-ignore lint/suspicious/noControlCharactersInRegex: Strip ANSI terminal formatting before display.
           .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "");
         accept({
           output: plain,
@@ -215,16 +249,55 @@ export function createIde(options: {
     });
   }
 
-  async function git(args: string[], context: Awaited<ReturnType<typeof current>>) {
-    const base = ["--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "core.quotePath=false", "-c", "core.hooksPath=/dev/null"];
+  async function git(
+    args: string[],
+    context: Awaited<ReturnType<typeof current>>,
+  ) {
+    const base = [
+      "--literal-pathspecs",
+      "-c",
+      "core.fsmonitor=false",
+      "-c",
+      "core.quotePath=false",
+      "-c",
+      "core.hooksPath=/dev/null",
+    ];
     // Status/diff can run clean/process filters even with --no-ext-diff. Read
     // configuration names without loading worktree contents, then disable every
     // configured filter driver before any operation that scans project files.
-    const config = await processRun("git", [...base, "config", "--null", "--name-only", "--get-regexp", "^filter\\."], context, false);
-    if (config.stopped || (config.exitCode !== 0 && config.exitCode !== 1)) throw new Error("Git configuration could not be safely inspected.");
-    const drivers = new Set(config.output.split("\0").filter(Boolean).map((key) => key.replace(/^filter\./i, "").replace(/\.[^.]+$/, "")));
-    if (drivers.size > 64) throw new Error("This repository has too many Git content filters to inspect safely.");
-    for (const driver of drivers) for (const [setting, value] of [["clean", ""], ["smudge", ""], ["process", ""], ["required", "false"]]) base.push("-c", `filter.${driver}.${setting}=${value}`);
+    const config = await processRun(
+      "git",
+      [
+        ...base,
+        "config",
+        "--null",
+        "--name-only",
+        "--get-regexp",
+        "^filter\\.",
+      ],
+      context,
+      false,
+    );
+    if (config.stopped || (config.exitCode !== 0 && config.exitCode !== 1))
+      throw new Error("Git configuration could not be safely inspected.");
+    const drivers = new Set(
+      config.output
+        .split("\0")
+        .filter(Boolean)
+        .map((key) => key.replace(/^filter\./i, "").replace(/\.[^.]+$/, "")),
+    );
+    if (drivers.size > 64)
+      throw new Error(
+        "This repository has too many Git content filters to inspect safely.",
+      );
+    for (const driver of drivers)
+      for (const [setting, value] of [
+        ["clean", ""],
+        ["smudge", ""],
+        ["process", ""],
+        ["required", "false"],
+      ])
+        base.push("-c", `filter.${driver}.${setting}=${value}`);
     return processRun("git", [...base, ...args], context, false);
   }
 
@@ -275,15 +348,23 @@ export function createIde(options: {
           if (status.exitCode !== 0 || status.stopped)
             return failure("Git changes are unavailable for this project.");
           const records = status.output.split("\0");
-          const prefixResult = await git(["rev-parse", "--show-prefix"], context);
-          if (prefixResult.exitCode !== 0) return failure("Git project scope is unavailable.");
+          const prefixResult = await git(
+            ["rev-parse", "--show-prefix"],
+            context,
+          );
+          if (prefixResult.exitCode !== 0)
+            return failure("Git project scope is unavailable.");
           const prefix = prefixResult.output.replace(/\r?\n$/, "");
           const changes: IdeChange[] = [];
           for (let index = 0; index < records.length; index++) {
             const record = records[index];
             if (!record) continue;
             const repoPath = record.slice(3);
-            if (repoPath.startsWith(prefix)) changes.push({ status: record.slice(0, 2), path: repoPath.slice(prefix.length) });
+            if (repoPath.startsWith(prefix))
+              changes.push({
+                status: record.slice(0, 2),
+                path: repoPath.slice(prefix.length),
+              });
             if (/R|C/.test(record.slice(0, 2))) index++;
           }
           const branch = await git(
@@ -322,17 +403,45 @@ export function createIde(options: {
             context,
           );
           if (diff.exitCode !== 0) {
-            const staged = await git(["diff", "--cached", "--no-ext-diff", "--no-textconv", "--", request.path], context);
-            const unstaged = await git(["diff", "--no-ext-diff", "--no-textconv", "--", request.path], context);
-            diff = { output: staged.output + unstaged.output, exitCode: staged.exitCode || unstaged.exitCode, stopped: staged.stopped || unstaged.stopped };
+            const staged = await git(
+              [
+                "diff",
+                "--cached",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--",
+                request.path,
+              ],
+              context,
+            );
+            const unstaged = await git(
+              ["diff", "--no-ext-diff", "--no-textconv", "--", request.path],
+              context,
+            );
+            diff = {
+              output: staged.output + unstaged.output,
+              exitCode: staged.exitCode || unstaged.exitCode,
+              stopped: staged.stopped || unstaged.stopped,
+            };
           }
           if (diff.stopped)
             return failure("This diff exceeds the command or output limit.");
           assertCurrent();
           if (diff.output) return { ok: true, kind: "diff", text: diff.output };
-          const tracked = await git(["ls-files", "--error-unmatch", "--", request.path], context);
-          if (tracked.exitCode === 0) return { ok: true, kind: "diff", text: "No net changes against HEAD. Staged and working-tree changes may cancel each other." };
-          const result = await files({ action: "read", path: request.path }, context);
+          const tracked = await git(
+            ["ls-files", "--error-unmatch", "--", request.path],
+            context,
+          );
+          if (tracked.exitCode === 0)
+            return {
+              ok: true,
+              kind: "diff",
+              text: "No net changes against HEAD. Staged and working-tree changes may cancel each other.",
+            };
+          const result = await files(
+            { action: "read", path: request.path },
+            context,
+          );
           if (!result.ok || result.kind !== "file") return result;
           const file = result.file;
           return {
