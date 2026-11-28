@@ -16,6 +16,7 @@ import type {
   safeStorage,
 } from "electron";
 import { DESKTOP_MODEL_CHANNEL } from "../shared/desktop-model";
+import { IDE_EDIT_CHANNEL } from "../shared/ide";
 import { resolveDockerHost } from "./docker-host";
 import { resolveDockerPath } from "./docker-path";
 import {
@@ -568,7 +569,27 @@ export async function createDesktop(
     Menu.buildFromTemplate([
       ...(process.platform === "darwin" ? [{ role: "appMenu" } as const] : []),
       projectMenu,
-      { role: "editMenu" },
+      {
+        label: "Edit",
+        submenu: [
+          {
+            label: "Undo",
+            accelerator: "CmdOrCtrl+Z",
+            click: () => window.webContents.send(IDE_EDIT_CHANNEL, "undo"),
+          },
+          {
+            label: "Redo",
+            accelerator:
+              process.platform === "darwin" ? "Shift+Cmd+Z" : "Ctrl+Y",
+            click: () => window.webContents.send(IDE_EDIT_CHANNEL, "redo"),
+          },
+          { type: "separator" },
+          { role: "cut" },
+          { role: "copy" },
+          { role: "paste" },
+          { role: "selectAll" },
+        ],
+      },
     ]),
   );
 

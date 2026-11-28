@@ -1,4 +1,5 @@
 export const IDE_CHANNEL = "mars-shell:ide";
+export const IDE_EDIT_CHANNEL = "mars-shell:ide-edit";
 export const IDE_MAX_FILE_BYTES = 512 * 1024;
 export const IDE_MAX_OUTPUT_BYTES = 128 * 1024;
 

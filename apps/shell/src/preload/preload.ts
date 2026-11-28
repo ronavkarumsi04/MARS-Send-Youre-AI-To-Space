@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import { IDE_CHANNEL, type IdeApi } from "../shared/ide";
+import { IDE_CHANNEL, IDE_EDIT_CHANNEL, type IdeApi } from "../shared/ide";
 import {
   BRIDGE_CHANNEL,
   BRIDGE_GLOBAL,
@@ -19,6 +19,18 @@ import {
 import { createAssistantPreloadApi } from "./assistant";
 
 export type Invoke = (channel: string, payload: unknown) => Promise<unknown>;
+
+// Native menu accelerators do not reach DOM keydown. Route only these two
+// fixed editing intents; other inputs retain the browser's native history.
+ipcRenderer.on(IDE_EDIT_CHANNEL, (_event, action: unknown) => {
+  if (action !== "undo" && action !== "redo") return;
+  const active = document.activeElement;
+  if (active?.getAttribute("data-focus-key") === "ide-editor") {
+    active.dispatchEvent(
+      new CustomEvent("mars-ide-edit", { bubbles: true, detail: action }),
+    );
+  } else document.execCommand(action);
+});
 
 export function createPreloadApi(invoke: Invoke): ShellBridge {
   const methods = Object.fromEntries(

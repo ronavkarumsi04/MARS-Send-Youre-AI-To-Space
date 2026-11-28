@@ -224,3 +224,34 @@ test("renderer reload recovers unsaved tabs from window session storage", async 
     next.dispose();
   }
 });
+
+test("menu undo and redo survive Save and tab reparenting without changing saved disk bytes", async () => {
+  const f = fixture();
+  const command = (detail: string) =>
+    (f.controller.element as MiniElement).dispatch("mars-ide-edit", { detail });
+  try {
+    await f.open();
+    f.edit("const value = 2;\n");
+    f.key("save").click();
+    await tick();
+    command("undo");
+    expect(f.key("editor").value).toBe("const value = 1;\n");
+    expect(f.files.get("src/main.ts")).toBe("const value = 2;\r\n");
+    expect(f.key("tab-src/main.ts").textContent).toContain("●");
+    command("redo");
+    expect(f.key("editor").value).toBe("const value = 2;\n");
+    f.edit("const value = 3;\n");
+    f.key("file-README.md").click();
+    await tick();
+    f.key("tab-src/main.ts").click();
+    command("undo");
+    expect(f.key("editor").value).toBe("const value = 2;\n");
+    command("redo");
+    expect(f.key("editor").value).toBe("const value = 3;\n");
+    f.key("control").click();
+    command("undo");
+    expect(f.key("editor").value).toBe("const value = 3;\n");
+  } finally {
+    f.controller.dispose();
+  }
+});

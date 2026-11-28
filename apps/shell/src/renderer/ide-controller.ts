@@ -1,10 +1,12 @@
 import type { IdeApi, IdeRequest, IdeResult } from "../shared/ide";
 import { h, type ShellDocument, type ShellElement } from "./dom";
+import { IdeHistory } from "./ide-history";
 import {
   type IdeActions,
   type IdeTab,
   type IdeViewState,
   renderIde,
+  updateIdeEditor,
 } from "./ide-view";
 
 function initial(): IdeViewState {
@@ -79,6 +81,15 @@ export function createIdeController(
   let state = initial();
   const workspaces = new Map<string, IdeViewState>();
   const editors = new Map<string, ShellElement>();
+  const histories = new WeakMap<IdeTab, IdeHistory>();
+  const history = (tab: IdeTab) => {
+    let value = histories.get(tab);
+    if (!value || value.text !== tab.text) {
+      value = new IdeHistory(tab.text);
+      histories.set(tab, value);
+    }
+    return value;
+  };
   let disposed = false;
   let generation = 0;
   let loadVersion = 0;
@@ -465,6 +476,7 @@ export function createIdeController(
     const stamp = generation;
     state.saving = true;
     const text = tab.text;
+    history(tab).boundary();
     updateDirty();
     const result = await call({
       action: "save",
@@ -652,6 +664,7 @@ export function createIdeController(
     edit(text) {
       const tab = current();
       if (tab && state.writable) {
+        history(tab).record(text);
         tab.text = text;
         persist();
         updateDirty();
@@ -737,6 +750,33 @@ export function createIdeController(
     },
   };
 
+  function undo(redo = false) {
+    const tab = current();
+    if (
+      !tab ||
+      !state.writable ||
+      state.diff ||
+      state.closePending ||
+      state.quick
+    )
+      return;
+    const result = history(tab).apply(redo);
+    if (!result) return;
+    tab.text = result.text;
+    tab.selectionStart = tab.selectionEnd = result.caret;
+    tab.line = tab.text.slice(0, result.caret).split("\n").length;
+    tab.column =
+      result.caret - tab.text.slice(0, result.caret).lastIndexOf("\n");
+    const layout = editors.get(tab.path);
+    if (layout) updateIdeEditor(doc, layout, tab.text);
+    render();
+    focus("editor");
+  }
+  element.addEventListener("mars-ide-edit", (event) => {
+    const action = (event as unknown as { detail?: unknown }).detail;
+    if (action === "undo" || action === "redo") undo(action === "redo");
+  });
+
   element.addEventListener("keydown", (raw) => {
     const event = raw as KeyEvent;
     if (event.key === "Tab" && (state.quick || state.closePending)) {
@@ -782,6 +822,14 @@ export function createIdeController(
     }
     if (!event.ctrlKey && !event.metaKey) return;
     const key = event.key?.toLowerCase();
+    if (
+      (key === "z" || key === "y") &&
+      doc.activeElement?.getAttribute("data-focus-key") === "ide-editor"
+    ) {
+      event.preventDefault?.();
+      undo(key === "y" || Boolean(event.shiftKey));
+      return;
+    }
     if (key === "s") {
       event.preventDefault?.();
       void save();

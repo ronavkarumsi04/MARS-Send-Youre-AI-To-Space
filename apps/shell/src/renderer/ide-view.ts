@@ -160,6 +160,28 @@ function highlighted(doc: ShellDocument, text: string): ShellElement {
   return pre;
 }
 
+export function updateIdeEditor(
+  doc: ShellDocument,
+  layout: ShellElement,
+  text: string,
+) {
+  const input = Array.from(layout.querySelectorAll("[data-focus-key]")).find(
+    (item) => item.getAttribute("data-focus-key") === "ide-editor",
+  );
+  const paint = layout.querySelectorAll("[data-ide-paint-container]")[0];
+  const gutter = layout.querySelectorAll("[data-ide-gutter]")[0];
+  if (input && input.value !== text) input.value = text;
+  const next = highlighted(doc, text);
+  paint?.replaceChildren(next);
+  next.scrollTop = input?.scrollTop ?? 0;
+  next.scrollLeft = input?.scrollLeft ?? 0;
+  if (gutter)
+    gutter.textContent = Array.from(
+      { length: text.split("\n").length },
+      (_, index) => String(index + 1),
+    ).join("\n");
+}
+
 function explorer(
   doc: ShellDocument,
   state: IdeViewState,
@@ -360,22 +382,19 @@ function editor(doc: ShellDocument, state: IdeViewState, actions: IdeActions) {
     );
     input.addEventListener("input", () => {
       actions.edit(input.value ?? "");
-      const next = highlighted(doc, input.value ?? "");
-      // Replace the paint layer, not the textarea: preserve native undo and selection.
-      paint.replaceChildren(next);
-      next.scrollTop = input.scrollTop;
-      next.scrollLeft = input.scrollLeft;
-      gutter.textContent = Array.from(
-        { length: (input.value ?? "").split("\n").length },
-        (_, index) => String(index + 1),
-      ).join("\n");
+      updateIdeEditor(doc, layout, input.value ?? "");
     });
     const selection = () =>
       actions.selection(input.selectionStart ?? 0, input.selectionEnd ?? 0);
     input.addEventListener("select", selection);
     input.addEventListener("keyup", selection);
     input.addEventListener("click", selection);
-    const paint = h(doc, "div", { class: "ide-code-paint" }, code);
+    const paint = h(
+      doc,
+      "div",
+      { class: "ide-code-paint", "data-ide-paint-container": "" },
+      code,
+    );
     input.addEventListener("scroll", () => {
       gutter.scrollTop = input.scrollTop;
       const painted = paint.querySelectorAll("[data-ide-paint]")[0];
@@ -384,13 +403,14 @@ function editor(doc: ShellDocument, state: IdeViewState, actions: IdeActions) {
         painted.scrollLeft = input.scrollLeft;
       }
     });
-    return h(
+    const layout = h(
       doc,
       "div",
       { class: "ide-code-layout" },
       gutter,
       h(doc, "div", { class: "ide-code-surface" }, paint, input),
     );
+    return layout;
   });
   const editor = Array.from(layout.querySelectorAll("[data-focus-key]")).find(
     (item) => item.getAttribute("data-focus-key") === "ide-editor",
