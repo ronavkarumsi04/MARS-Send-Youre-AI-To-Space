@@ -221,6 +221,7 @@ export function renderAssistant(
     {
       class: `main assistant-main${empty ? " is-empty" : ""}`,
       "data-panel": "assistant",
+      "data-scroll-key": `assistant:${state.activeId}`,
     },
     h(
       doc,
@@ -242,7 +243,6 @@ export function renderAssistant(
       "section",
       {
         class: "assistant-scroll",
-        "data-scroll-key": `assistant:${state.activeId}`,
         role: "log",
         "aria-label": "Assistant conversation",
         "aria-live": "polite",
