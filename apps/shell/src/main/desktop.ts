@@ -574,6 +574,10 @@ export async function createDesktop(
 
   return {
     isChanging: () => changing || closing,
+    ideContext() {
+      if (changing || closing || source === demo) return undefined;
+      return { root: source, signal: chatLifetime.signal };
+    },
     chatContext() {
       if (changing || closing) throw new Error("Workspace changing");
       return {

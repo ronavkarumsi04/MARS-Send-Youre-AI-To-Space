@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
+import { IDE_CHANNEL, type IdeApi } from "../shared/ide";
 import {
   BRIDGE_CHANNEL,
   BRIDGE_GLOBAL,
@@ -43,6 +44,14 @@ if (typeof contextBridge?.exposeInMainWorld === "function") {
   const invoke: Invoke = (channel, payload) =>
     ipcRenderer.invoke(channel, payload);
   contextBridge.exposeInMainWorld(BRIDGE_GLOBAL, createPreloadApi(invoke));
+  contextBridge.exposeInMainWorld(
+    "marsIde",
+    Object.freeze({
+      call: (request) => invoke(IDE_CHANNEL, request),
+    } satisfies {
+      call: (request: Parameters<IdeApi["call"]>[0]) => Promise<unknown>;
+    }),
+  );
   contextBridge.exposeInMainWorld(
     "marsAssistant",
     createAssistantPreloadApi(ipcRenderer),

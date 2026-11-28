@@ -3,6 +3,7 @@ import { join } from "node:path";
 import {
   app,
   BrowserWindow,
+  clipboard,
   dialog,
   ipcMain,
   Menu,
@@ -14,9 +15,11 @@ import {
 import { createAssistant } from "./assistant";
 import { explicitConnection, resolveConnection } from "./connection";
 import { createDesktop } from "./desktop";
+import { createIde } from "./ide";
 import {
   registerAssistantBridge,
   registerBridge,
+  registerIdeBridge,
   registerPatchHandoff,
   registerTeamChatBridge,
 } from "./ipc";
@@ -134,6 +137,23 @@ app.on("ready", async () => {
   mainWindow = window;
   const openRenderer = installRendererRecovery(window);
   const senderPolicy = { trustedOrigin, trustedContents: window.webContents };
+  const ide = createIde({
+    context: () => desktop?.ideContext(),
+    copy: (text) => clipboard.writeText(text),
+    confirmCommand: async (command, label) => {
+      const result = await dialog.showMessageBox(window, {
+        type: "question",
+        message: `Run this command in ${label}?`,
+        detail: `${command}\n\nThis runs on your computer in the source project, outside the agent sandbox. Interactive commands are not supported. Commands stop after 30 seconds or 128 KB of output.`,
+        buttons: ["Cancel", "Run command"],
+        defaultId: 0,
+        cancelId: 0,
+      });
+      return result.response === 1;
+    },
+  });
+  registerIdeBridge(ipcMain, ide, senderPolicy);
+  window.on("closed", ide.dispose);
   const newBridge = () =>
     createReconnectingBridge({
       resolve: () => (desktop ? desktop.resolve() : resolveConnection()),
