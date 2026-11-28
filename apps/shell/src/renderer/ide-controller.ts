@@ -42,9 +42,22 @@ type KeyEvent = {
   shiftKey?: boolean;
   preventDefault?(): void;
 };
+type DraftStorage = {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+};
+type UnloadEvent = { preventDefault(): void; returnValue?: string };
+type DraftWindow = {
+  sessionStorage?: DraftStorage;
+  addEventListener?(type: "beforeunload", listener: (event: UnloadEvent) => void): void;
+  removeEventListener?(type: "beforeunload", listener: (event: UnloadEvent) => void): void;
+};
 
 /** Owns a stable subtree, so background task refreshes don't destroy editor undo. */
-export function createIdeController(doc: ShellDocument, api?: IdeApi) {
+export function createIdeController(doc: ShellDocument, api?: IdeApi, storage?: DraftStorage) {
+  const lifecycle = globalThis as unknown as DraftWindow;
+  if (!storage) { try { storage = lifecycle.sessionStorage; } catch {} }
   const element = h(doc, "main", {
     class: "main ide-main",
     "aria-label": "IDE workspace",
@@ -64,6 +77,40 @@ export function createIdeController(doc: ShellDocument, api?: IdeApi) {
   let restoredEditor: string | undefined;
 
   const current = () => state.tabs.find((tab) => tab.path === state.active);
+  function persist() {
+    const workspace = state.workspace?.id;
+    if (!workspace) return true;
+    const drafts = state.tabs.filter((tab) => tab.text !== tab.saved);
+    if (!storage) return drafts.length === 0;
+    try {
+      const key = `mars-ide-drafts:${workspace}`;
+      if (drafts.length) storage.setItem(key, JSON.stringify(drafts));
+      else storage.removeItem(key);
+      return true;
+    } catch {
+      state.error = "Draft recovery storage is full or unavailable. Save or copy your edits before closing this window.";
+      return false;
+    }
+  }
+  function restore(workspace: string) {
+    if (state.tabs.length || !storage) return;
+    try {
+      const value: unknown = JSON.parse(storage.getItem(`mars-ide-drafts:${workspace}`) ?? "[]");
+      if (!Array.isArray(value)) return;
+      for (const tab of value) {
+        if (!tab || typeof tab.path !== "string" || typeof tab.text !== "string" || typeof tab.saved !== "string" || !/^[a-f0-9]{64}$/.test(tab.hash) || !["\n", "\r\n"].includes(tab.eol)) continue;
+        state.tabs.push({ ...tab, line: 1, column: 1, selectionStart: 0, selectionEnd: 0 });
+      }
+      if (state.tabs.length) {
+        state.active = state.tabs[0]?.path ?? "";
+        state.notice = "Recovered unsaved edits from before the project reload. Review or save them before closing.";
+      }
+    } catch { state.error = "Unsaved draft recovery was unavailable."; }
+  }
+  const beforeUnload = (event: UnloadEvent) => {
+    if (!persist()) { event.preventDefault(); event.returnValue = ""; }
+  };
+  lifecycle.addEventListener?.("beforeunload", beforeUnload);
   const focus = (key: string) =>
     Array.from(element.querySelectorAll("[data-focus-key]"))
       .find((item) => item.getAttribute("data-focus-key") === `ide-${key}`)
@@ -87,6 +134,7 @@ export function createIdeController(doc: ShellDocument, api?: IdeApi) {
 
   function render() {
     if (disposed) return;
+    persist();
     const active = doc.activeElement;
     const key = active?.getAttribute("data-focus-key");
     const start = active?.selectionStart;
@@ -216,6 +264,7 @@ export function createIdeController(doc: ShellDocument, api?: IdeApi) {
           );
       }
       state.workspace = result.workspace;
+      restore(result.workspace.id);
       state.loading = false;
       render();
       for (const path of [...state.expanded]) {
@@ -557,6 +606,7 @@ export function createIdeController(doc: ShellDocument, api?: IdeApi) {
       const tab = current();
       if (tab && state.writable) {
         tab.text = text;
+        persist();
         updateDirty();
       }
     },
@@ -709,6 +759,8 @@ export function createIdeController(doc: ShellDocument, api?: IdeApi) {
     element,
     load,
     dispose() {
+      persist();
+      lifecycle.removeEventListener?.("beforeunload", beforeUnload);
       disposed = true;
       ++generation;
       clearTimeout(searchTimer);

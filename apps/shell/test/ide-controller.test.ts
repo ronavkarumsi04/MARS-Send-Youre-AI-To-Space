@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { createIdeController } from "../src/renderer/ide-controller";
 import type { IdeApi, IdeRequest, IdeResult } from "../src/shared/ide";
 import { findAll, MiniDocument, type MiniElement } from "./mini-dom";
 
 const tick = () => Bun.sleep(10);
-function fixture() {
+function fixture(storage?: { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void }) {
   let project = "a".repeat(64),
     available = true;
   const files = new Map([
@@ -41,7 +42,7 @@ function fixture() {
           file: {
             path: request.path,
             text: files.get(request.path) ?? "",
-            hash: (files.get(request.path) ?? "").padEnd(64, "0").slice(0, 64),
+              hash: createHash("sha256").update(files.get(request.path) ?? "").digest("hex"),
           },
         };
       if (request.action === "save") {
@@ -60,7 +61,7 @@ function fixture() {
     },
   };
   const doc = new MiniDocument(),
-    controller = createIdeController(doc, api);
+    controller = createIdeController(doc, api, storage);
   doc.root.append(controller.element);
   const key = (name: string): MiniElement => {
     const element = findAll(
@@ -85,6 +86,7 @@ function fixture() {
   };
   return {
     controller,
+    api,
     doc,
     files,
     requests,
@@ -171,4 +173,20 @@ test("refresh reloads expanded folders and clean disk contents but retains dirty
   } finally {
     f.controller.dispose();
   }
+});
+
+test("renderer reload recovers unsaved tabs from window session storage", async () => {
+  const values = new Map<string, string>();
+  const storage = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value); }, removeItem: (key: string) => { values.delete(key); } };
+  const f = fixture(storage);
+  await f.open(); f.edit("draft surviving native project reload\n"); f.controller.dispose();
+  const next = createIdeController(f.doc, f.api, storage);
+  f.doc.root.replaceChildren(next.element);
+  try {
+    await next.load();
+    expect(f.key("editor").value).toBe("draft surviving native project reload\n");
+    expect(f.doc.root.textContent).toContain("Recovered unsaved edits");
+    f.key("close-src/main.ts").click(); f.key("discard").click();
+    expect(values.size).toBe(0);
+  } finally { next.dispose(); }
 });
