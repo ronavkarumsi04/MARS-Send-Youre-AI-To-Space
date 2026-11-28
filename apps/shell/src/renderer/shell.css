@@ -693,6 +693,10 @@ p {
   padding: 4px;
   border-color: currentColor;
 }
+.intro-preview .intro-skip:hover:not(:disabled) {
+  background: var(--paper);
+  color: var(--paperInk);
+}
 .sample-link {
   margin-left: 6px;
   border: 0;
