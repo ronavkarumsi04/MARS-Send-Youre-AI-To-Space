@@ -332,15 +332,17 @@ export function createIde(options: {
               "status",
               "--porcelain=v1",
               "-z",
-              "--untracked-files=no",
+              "--untracked-files=normal",
+              "--ignore-submodules=none",
               "--",
               ".",
             ],
             context,
           );
-          if (status.exitCode !== 0 || status.stopped)
+          if (status.exitCode !== 0 && !status.stopped)
             return failure("Git changes are unavailable for this project.");
           const records = status.output.split("\0");
+          records.pop(); // Ignore an incomplete final record if output was capped.
           const untracked = await git(
             ["ls-files", "--others", "--exclude-standard", "-z", "--", "."],
             context,
@@ -355,7 +357,7 @@ export function createIde(options: {
           const changes: IdeChange[] = [];
           for (let index = 0; index < records.length; index++) {
             const record = records[index];
-            if (!record) continue;
+            if (!record || record.startsWith("??")) continue;
             const repoPath = record.slice(3);
             if (repoPath.startsWith(prefix))
               changes.push({
@@ -378,7 +380,7 @@ export function createIde(options: {
             branch:
               branch.exitCode === 0 ? branch.output.trim() : "Detached HEAD",
             changes,
-            capped: untracked.stopped,
+            capped: status.stopped || untracked.stopped,
           };
         }
         case "diff": {
