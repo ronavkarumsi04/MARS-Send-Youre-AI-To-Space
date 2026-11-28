@@ -192,6 +192,24 @@ async function run() {
   await next();
   check(!canvas() && !s.finished(), "replay changed profile");
   s.dispose();
+  s = setup(false, false);
+  s.inspect("welcome");
+  await firstFrame();
+  s.replay();
+  await firstFrame();
+  const slowCanvas = canvas()!;
+  now += 201;
+  await next();
+  slowCanvas.dispatchEvent(new Event("webglcontextlost"));
+  s.inspect("welcome");
+  check(
+    !canvas() &&
+      document.querySelector(".intro-preview") &&
+      s.disposed() === 1 &&
+      !s.finished(),
+    "static replay closed or recreated its canvas after context disposal",
+  );
+  s.dispose();
 }
 run().then(
   () => {

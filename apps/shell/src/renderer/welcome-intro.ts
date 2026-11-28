@@ -57,6 +57,7 @@ export function mountWelcomeIntro(
       timer = 0,
       scene: IntroScene | undefined,
       done = false,
+      staticPreview = false,
       painted = false;
     let dock: Animation | undefined;
     const events = new AbortController();
@@ -102,7 +103,7 @@ export function mountWelcomeIntro(
       host = next;
       next.setAttribute("data-intro-active", "");
       if (painted) next.setAttribute("data-intro-frame", "");
-      if (canvas.parentElement !== next) next.append(canvas);
+      if (!staticPreview && canvas.parentElement !== next) next.append(canvas);
       const corner =
         popup ??
         next.closest(".assistant-main")?.querySelector(".workspace-toolbar");
@@ -146,9 +147,6 @@ export function mountWelcomeIntro(
       signal: events.signal,
     });
     motion.addEventListener("change", cleanup, { signal: events.signal });
-    canvas.addEventListener("webglcontextlost", cleanup, {
-      signal: events.signal,
-    });
     skip.addEventListener(
       "click",
       () => {
@@ -162,21 +160,30 @@ export function mountWelcomeIntro(
       cleanup,
       Math.max(0, started + DURATION - performance.now()),
     );
-    if (still) {
-      skip.textContent = "Close preview";
-      return;
-    }
     const fallback = () => {
       if (!popup) {
         cleanup();
         return;
       }
+      staticPreview = true;
+      painted = false;
+      canvas.removeEventListener("webglcontextlost", fallback);
+      win.cancelAnimationFrame(raf);
+      dock?.cancel();
       scene?.dispose();
       scene = undefined;
       canvas.remove();
       host?.removeAttribute("data-intro-frame");
+      host?.removeAttribute("data-intro-dock");
       skip.textContent = "Close preview";
     };
+    if (still) {
+      fallback();
+      return;
+    }
+    canvas.addEventListener("webglcontextlost", fallback, {
+      signal: events.signal,
+    });
     const frame = () => {
       const t = performance.now() - started;
       if (t >= DURATION || !visible()) {
