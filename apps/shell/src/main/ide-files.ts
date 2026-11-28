@@ -8,6 +8,7 @@ export const IDE_FILE_HELPER = String.raw`
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
+const childProcess = require("node:child_process");
 const MAX = 512 * 1024;
 const ignored = new Set([".git", "node_modules", ".venv", "__pycache__", "dist", "build", ".next"]);
 const hash = data => crypto.createHash("sha256").update(data).digest("hex");
@@ -81,8 +82,24 @@ process.stdin.on("end", () => {
         let fd;
         try {
           fd = fs.openSync(temporary, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW || 0), before.info.mode & 0o777);
-          fs.writeFileSync(fd, bytes);
-          fs.fchmodSync(fd, before.info.mode & 0o777);
+          // Preserve explicit ACLs/xattrs, not just Unix permission bits. Only
+          // trusted system cp is executed, with already-open source/target fds.
+          const metadata = fs.openSync(name, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+          try {
+            if (!same(fs.fstatSync(metadata), before.info)) throw Error("The file changed during save.");
+            const args = process.platform === "darwin"
+              ? ["-p", "/dev/fd/3", "/dev/fd/4"]
+              : ["--attributes-only", "--preserve=mode,ownership,xattr", "--dereference", "--", "/dev/fd/3", "/dev/fd/4"];
+            const copy = childProcess.spawnSync("/bin/cp", args, { stdio: ["ignore", "ignore", "pipe", metadata, fd], timeout: 5000, maxBuffer: 8192, env: { PATH: "/usr/bin:/bin", LANG: "C" } });
+            if (copy.status !== 0) throw Error("File permissions or extended attributes could not be preserved. The original was not changed.");
+          } finally { fs.closeSync(metadata); }
+          let offset = 0;
+          while (offset < bytes.length) {
+            const count = fs.writeSync(fd, bytes, offset, bytes.length - offset, offset);
+            if (!count) throw Error("The save could not complete. The original was not changed.");
+            offset += count;
+          }
+          fs.ftruncateSync(fd, bytes.length);
           fs.fsyncSync(fd);
           fs.closeSync(fd); fd = undefined;
           const latest = opened(name);

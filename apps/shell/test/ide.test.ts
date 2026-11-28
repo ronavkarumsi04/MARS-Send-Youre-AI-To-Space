@@ -138,7 +138,7 @@ test("partial-write failure leaves original bytes intact and removes only its te
       text: "replacement",
       hash: createHash("sha256").update(original).digest("hex"),
     },
-    `const fakeFs = require("node:fs"); fakeFs.writeFileSync = (fd) => { fakeFs.writeSync(fd, Buffer.from("partial")); throw Error("ENOSPC: fixture disk full"); };`,
+    `const fakeFs = require("node:fs"); const realWrite = fakeFs.writeSync; fakeFs.writeSync = (fd) => { realWrite(fd, Buffer.from("partial")); throw Error("ENOSPC: fixture disk full"); };`,
   );
   expect(result.ok).toBe(false);
   expect(await readFile(join(root, "main.txt"), "utf8")).toBe(original);
@@ -162,6 +162,29 @@ test("swapping an ancestor for an outside symlink cannot redirect a file open", 
     kind: "file",
     file: { text: "inside" },
   });
+});
+
+test.skipIf(process.platform !== "linux")("atomic saves preserve explicit POSIX ACL entries", async () => {
+  const root = await directory();
+  const file = join(root, "shared.txt");
+  await writeFile(file, "original\n");
+  const script = `import os,struct,sys\np=sys.argv[1]\nif sys.argv[2]=='set':\n entries=[(1,6,4294967295),(2,4,65534),(4,4,4294967295),(16,4,4294967295),(32,0,4294967295)]\n os.setxattr(p,'system.posix_acl_access',struct.pack('<I',2)+b''.join(struct.pack('<HHI',*e) for e in entries))\nprint(os.getxattr(p,'system.posix_acl_access').hex())`;
+  const acl = async (action: string) => {
+    const child = Bun.spawn(["python3", "-c", script, file, action], { stdout: "pipe", stderr: "pipe" });
+    const output = await new Response(child.stdout).text();
+    expect(await child.exited).toBe(0);
+    return output;
+  };
+  const before = await acl("set");
+  const ide = createIde({ context: () => ({ root }), confirmCommand: async () => false, copy() {} });
+  try {
+    const id = await workspace(ide);
+    const result = await ide.call({ action: "read", workspace: id, path: "shared.txt" });
+    if (!result.ok || result.kind !== "file") throw Error("read failed");
+    expect((await ide.call({ action: "save", workspace: id, path: "shared.txt", hash: result.file.hash, text: "updated\n" })).ok).toBe(true);
+    expect(await acl("get")).toBe(before);
+    expect(await readFile(file, "utf8")).toBe("updated\n");
+  } finally { ide.dispose(); }
 });
 
 test("Git inspection requires consent for execution filters and scopes subfolder changes and literal paths", async () => {
