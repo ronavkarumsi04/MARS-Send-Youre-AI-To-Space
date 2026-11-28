@@ -39,16 +39,13 @@ export function mountWelcomeIntro(
       popup = doc.createElement("aside");
       popup.className = "intro-preview";
       popup.setAttribute("aria-label", "Intro preview");
-      const title = doc.createElement("strong");
-      title.textContent = "Intro preview";
       host = doc.createElement("div");
       host.className = "intro-slot";
       host.setAttribute("aria-hidden", "true");
       const mark = doc.createElement("div");
       mark.className = "orbit-mark";
       host.append(mark);
-      popup.append(title, host);
-      doc.body.append(popup);
+      popup.append(host);
     }
     const started = preview
       ? performance.now()
@@ -95,6 +92,14 @@ export function mountWelcomeIntro(
       if (!preview) void api.finish().catch(() => {});
     };
     const attach = () => {
+      if (popup) {
+        const brand = doc.querySelector(".brand-row");
+        if (!brand) {
+          cleanup();
+          return;
+        }
+        if (popup.parentElement !== brand) brand.append(popup);
+      }
       const next = popup ? host : slot();
       if (!next) {
         cleanup();

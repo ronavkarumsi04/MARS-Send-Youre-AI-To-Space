@@ -49,7 +49,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
       );
       await writeFile(
         join(dir, "index.html"),
-        `<!doctype html><link rel="stylesheet" href="./shell.css"><main class="assistant-main"><header class="workspace-toolbar"></header><div class="intro-slot" data-welcome-mark aria-hidden="true"></div><h1 id="welcome-heading" tabindex="-1">Welcome</h1><button class="task">Start</button><textarea>my draft</textarea></main><script type="module" src="./intro-lifecycle.js"></script>`,
+        `<!doctype html><link rel="stylesheet" href="./shell.css"><div class="brand-row"><strong class="brand">MARS</strong></div><main class="assistant-main"><header class="workspace-toolbar"></header><div class="intro-slot" data-welcome-mark aria-hidden="true"></div><h1 id="welcome-heading" tabindex="-1">Welcome</h1><button class="task">Start</button><textarea>my draft</textarea></main><script type="module" src="./intro-lifecycle.js"></script>`,
       );
       await writeFile(
         join(dir, "test.cjs"),

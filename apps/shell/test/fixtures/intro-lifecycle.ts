@@ -182,6 +182,7 @@ async function run() {
   s.inspect("welcome");
   await firstFrame();
   check(!canvas(), "returned profile played");
+  const beforeReplay = button.getBoundingClientRect().toJSON();
   s.replay();
   await firstFrame();
   check(
@@ -192,6 +193,11 @@ async function run() {
     document.querySelector(".intro-preview")!.getBoundingClientRect().bottom <=
       button.getBoundingClientRect().top,
     "replay obscures workspace controls",
+  );
+  check(
+    JSON.stringify(beforeReplay) ===
+      JSON.stringify(button.getBoundingClientRect().toJSON()),
+    "replay moved a workspace click target",
   );
   now += 1800;
   await next();
