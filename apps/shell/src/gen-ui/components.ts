@@ -35,20 +35,38 @@ function button(
 
 type Cell = Props<"InteractiveTable">["rows"][number][number];
 function numericCell(value: Cell | undefined) {
-  if (typeof value === "number") return value;
-  if (
-    typeof value !== "string" ||
-    !/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim())
-  )
-    return;
-  const number = Number(value);
-  return Number.isFinite(number) ? number : undefined;
+  if (typeof value !== "number" && typeof value !== "string") return;
+  const match = /^([+-]?)(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(
+    String(value).trim(),
+  );
+  if (!match || (!match[2] && !match[3])) return;
+  const fraction = match[3] ?? "";
+  const digits = ((match[2] ?? "") + fraction).replace(/^0+/, "");
+  // Compare the written decimal, without rounding long IDs or expanding exponents.
+  return {
+    sign: !digits ? 0 : match[1] === "-" ? -1 : 1,
+    order: BigInt(digits.length - fraction.length) + BigInt(match[4] ?? 0),
+    digits: digits.replace(/0+$/, ""),
+  };
 }
 
 function compareCells(left: Cell | undefined, right: Cell | undefined) {
   const a = numericCell(left),
     b = numericCell(right);
-  if (a !== undefined && b !== undefined) return a - b;
+  if (a && b) {
+    if (a.sign !== b.sign) return a.sign - b.sign;
+    const order =
+      a.order < b.order
+        ? -1
+        : a.order > b.order
+          ? 1
+          : a.digits < b.digits
+            ? -1
+            : a.digits > b.digits
+              ? 1
+              : 0;
+    return a.sign * order;
+  }
   if (a !== undefined) return -1;
   if (b !== undefined) return 1;
   return String(left ?? "").localeCompare(String(right ?? ""), undefined, {

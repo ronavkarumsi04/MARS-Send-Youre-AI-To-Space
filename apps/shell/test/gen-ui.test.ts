@@ -186,6 +186,32 @@ test("sorts negative and fractional numbers numerically in both directions", () 
   expect(sorted()).toEqual(["N/A", "1.9", "1.25", "-2", "-10"]);
 });
 
+test("sorts displayed decimal strings without rounding 64-bit timestamps", () => {
+  const { renderer, one, all } = harness();
+  const ordered = [
+    "-9.1e40",
+    "-0",
+    "1.00000000000000001",
+    "10e-0",
+    "9223372036854775808",
+    "9223372036854775809",
+    "1e9999",
+  ];
+  renderer.append(
+    block("InteractiveTable", "precise", {
+      columns: ["Timestamp"],
+      rows: ordered.map((s) => [s]).reverse(),
+    }),
+    true,
+  );
+  one("button", "Timestamp").click();
+  expect(
+    all("td")
+      .filter((_, i) => i % 2 === 0)
+      .map((el) => el.textContent),
+  ).toEqual(ordered);
+});
+
 test("inline cards leave surrounding prose and quoted closing tags intact", () => {
   const { renderer, root, all } = harness();
   const first =
