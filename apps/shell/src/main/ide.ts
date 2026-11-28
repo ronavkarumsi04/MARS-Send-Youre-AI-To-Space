@@ -273,12 +273,12 @@ export function createIde(options: {
     );
     if (config.stopped || (config.exitCode !== 0 && config.exitCode !== 1))
       throw new Error("Git configuration could not be safely inspected.");
-    if (config.output) {
+    {
       const approval = digest(context.id + "\0" + config.output);
       if (!approvedGitFilters.has(approval)) {
         const accepted = await options.confirmCommand(
-          "Git status and diff may execute these configured content filters:\n" +
-            config.output.replace(/\0/g, "\n"),
+          "Git status and diff can execute local commands through project and initialized submodule content filters. Continue only if you trust this project and its submodules.\n\nParent filter configuration:\n" +
+            (config.output.replace(/\0/g, "\n") || "None configured in the parent repository."),
           basename(context.root),
         );
         context.assertCurrent();
