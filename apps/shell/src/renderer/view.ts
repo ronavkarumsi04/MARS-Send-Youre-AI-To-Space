@@ -76,7 +76,12 @@ export type ExportViewState = {
   handoff?: PatchHandoffResult;
 };
 
-export type WorkspacePage = "chat" | "tasks" | "extensions" | "settings";
+export type WorkspacePage =
+  | "chat"
+  | "ide"
+  | "tasks"
+  | "extensions"
+  | "settings";
 export type ShellState = {
   page?: WorkspacePage;
   settingsError?: string | undefined;
@@ -84,6 +89,8 @@ export type ShellState = {
   extensions?: ExtensionState;
   inspectorOpen?: boolean;
   onPage?: (page: WorkspacePage) => void;
+  /** The editor package supplies this view without changing shell navigation. */
+  renderIde?: (doc: ShellDocument) => ShellElement;
   onToggleInspector?: () => void;
   describe?: DescribeResult;
   tasks: Task[];
@@ -1524,7 +1531,7 @@ export function renderShell(
       { class: "brand-row" },
       h(doc, "span", { class: "brand-orbit", "aria-hidden": "true" }),
       h(doc, "h1", { class: "brand" }, "MARS"),
-      h(doc, "span", { class: "brand-tag" }, "YOUR IDEAS. IN ORBIT."),
+      h(doc, "span", { class: "brand-tag" }, "Workspace"),
     ),
     h(
       doc,
@@ -1534,7 +1541,8 @@ export function renderShell(
       h(doc, "strong", {}, state.describe?.workspaceLabel ?? "Local workspace"),
     ),
     state.assistant ? destination("chat", "Chat") : null,
-    destination("tasks", "Tasks"),
+    destination("ide", "IDE"),
+    destination("tasks", "Sessions"),
     state.assistant ? destination("extensions", "Extensions") : null,
     state.assistant ? destination("settings", "Settings") : null,
     h(
@@ -1570,7 +1578,7 @@ export function renderShell(
               ),
             ),
           ]
-        : (!state.page || state.page === "tasks") && !state.teamChat?.open
+        : !state.teamChat?.open
           ? [
               h(doc, "h2", { class: "sidebar-label" }, "Agent sessions"),
               ...taskList(doc, state.tasks, task?.task_id, state.onSelect),
@@ -1581,7 +1589,7 @@ export function renderShell(
       doc,
       "section",
       { class: "team-chat sidebar-bottom" },
-      h(doc, "span", { class: "sidebar-label" }, "BETTER TOGETHER"),
+      h(doc, "span", { class: "sidebar-label" }, "COLLABORATE"),
       teamChatBtn,
       h(
         doc,
@@ -1602,75 +1610,89 @@ export function renderShell(
           { class: "main", "data-scroll-key": "team-main" },
           renderTeamChatPane(doc, state.teamChat),
         )
-      : state.page === "settings" && state.assistant
-        ? renderSettings(
+      : state.page === "ide"
+        ? (state.renderIde?.(doc) ??
+          h(
             doc,
-            state.assistant,
-            state.settingsError,
-            () => state.onPage?.("extensions"),
-            () => state.onRefresh?.(),
-            state.describe
-              ? {
-                  checks: state.describe.checks?.length ?? 0,
-                  readiness: state.describe.verification_readiness,
-                }
-              : undefined,
-          )
-        : state.page === "extensions"
-          ? renderExtensions(doc, state.extensions)
-          : isChat && state.assistant
-            ? renderAssistant(doc, state.assistant)
-            : h(
-                doc,
-                "main",
-                {
-                  class: "main",
-                  "data-scroll-key": `main:${task?.task_id ?? ""}`,
-                },
-                h(
+            "main",
+            { class: "main ide-unavailable", "data-panel": "ide" },
+            h(doc, "h2", {}, "No project editor connected"),
+            h(
+              doc,
+              "p",
+              { class: "muted" },
+              "The project editor is not connected in this build. Your sessions and chat are still available from the sidebar.",
+            ),
+          ))
+        : state.page === "settings" && state.assistant
+          ? renderSettings(
+              doc,
+              state.assistant,
+              state.settingsError,
+              () => state.onPage?.("extensions"),
+              () => state.onRefresh?.(),
+              state.describe
+                ? {
+                    checks: state.describe.checks?.length ?? 0,
+                    readiness: state.describe.verification_readiness,
+                  }
+                : undefined,
+            )
+          : state.page === "extensions"
+            ? renderExtensions(doc, state.extensions)
+            : isChat && state.assistant
+              ? renderAssistant(doc, state.assistant)
+              : h(
                   doc,
-                  "div",
-                  { class: "main-toolbar" },
-                  taskHeader(
-                    doc,
-                    task,
-                    state.verification,
-                    state.verificationError,
-                  ),
-                  refresh,
-                  navButton(
-                    state.inspectorOpen ? "Hide details" : "Task details",
-                    Boolean(state.inspectorOpen),
-                    () => state.onToggleInspector?.(),
-                    "details-toggle",
-                  ),
-                ),
-                approvalAndLifecycleCard(doc, state),
-                h(
-                  doc,
-                  "section",
+                  "main",
                   {
-                    class: "transcript",
-                    "data-scroll-key": `transcript:${task?.task_id ?? ""}`,
-                    role: "log",
-                    "aria-live": "polite",
+                    class: "main",
+                    "data-scroll-key": `main:${task?.task_id ?? ""}`,
                   },
-                  state.eventsError
-                    ? unavailable(doc, state.eventsError)
-                    : h(
-                        doc,
-                        "div",
-                        { class: "transcript-entries" },
-                        ...renderTranscript(
+                  h(
+                    doc,
+                    "div",
+                    { class: "main-toolbar" },
+                    taskHeader(
+                      doc,
+                      task,
+                      state.verification,
+                      state.verificationError,
+                    ),
+                    refresh,
+                    navButton(
+                      state.inspectorOpen ? "Hide details" : "Task details",
+                      Boolean(state.inspectorOpen),
+                      () => state.onToggleInspector?.(),
+                      "details-toggle",
+                    ),
+                  ),
+                  approvalAndLifecycleCard(doc, state),
+                  h(
+                    doc,
+                    "section",
+                    {
+                      class: "transcript",
+                      "data-scroll-key": `transcript:${task?.task_id ?? ""}`,
+                      role: "log",
+                      "aria-live": "polite",
+                    },
+                    state.eventsError
+                      ? unavailable(doc, state.eventsError)
+                      : h(
                           doc,
-                          state.transcript,
-                          state.events.length,
-                          state.eventsCapped,
+                          "div",
+                          { class: "transcript-entries" },
+                          ...renderTranscript(
+                            doc,
+                            state.transcript,
+                            state.events.length,
+                            state.eventsCapped,
+                          ),
                         ),
-                      ),
-                ),
-                promptComposer(doc, state),
-              );
+                  ),
+                  promptComposer(doc, state),
+                );
 
   const inspector = h(
     doc,
@@ -1702,7 +1724,7 @@ export function renderShell(
       doc,
       "span",
       {},
-      state.describe ? "Workbench online" : "Workbench offline",
+      state.describe && !state.error ? "Workbench online" : "Workbench offline",
     ),
     h(doc, "span", {}, state.describe?.workspaceLabel ?? "No workspace"),
     h(doc, "span", {}, "loopback"),
@@ -1722,7 +1744,7 @@ export function renderShell(
     doc,
     "div",
     {
-      class: `app-shell${!state.error ? " clean-chrome" : ""}${isChat || state.page === "extensions" || state.page === "settings" || state.teamChat?.open || !state.inspectorOpen ? " inspector-hidden" : ""}`,
+      class: `app-shell next-shell${!state.error ? " clean-chrome" : ""}${isChat || ["ide", "extensions", "settings"].includes(state.page ?? "") || state.teamChat?.open || !state.inspectorOpen ? " inspector-hidden" : ""}`,
     },
     masthead,
     sidebar,
@@ -1730,6 +1752,44 @@ export function renderShell(
       doc,
       "div",
       { class: "workspace-panels", "data-scroll-key": "workspace" },
+      h(
+        doc,
+        "div",
+        { class: "workspace-tabs", "aria-label": "Current workspace view" },
+        h(
+          doc,
+          "span",
+          { class: "workspace-breadcrumb" },
+          state.describe?.workspaceLabel ?? "MARS",
+        ),
+        h(doc, "span", { "aria-hidden": "true" }, "/"),
+        h(
+          doc,
+          "strong",
+          {},
+          state.teamChat?.open
+            ? "Team chat"
+            : (
+                {
+                  chat: "Conversation",
+                  ide: "IDE",
+                  tasks: "Sessions",
+                  extensions: "Extensions",
+                  settings: "Settings",
+                } as const
+              )[state.page ?? "tasks"],
+        ),
+        h(
+          doc,
+          "span",
+          { class: `workspace-connection${state.error ? " is-offline" : ""}` },
+          state.error
+            ? "○ Offline"
+            : state.describe
+              ? "● Connected"
+              : "○ Connecting",
+        ),
+      ),
       main,
       inspector,
     ),

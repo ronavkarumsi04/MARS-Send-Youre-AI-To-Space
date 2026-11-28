@@ -229,7 +229,7 @@ export function renderAssistant(
         doc,
         "div",
         { class: "breadcrumb" },
-        "Workspace",
+        "Chat",
         h(doc, "span", {}, "/"),
         h(doc, "strong", {}, session?.title ?? "New conversation"),
       ),
@@ -257,7 +257,7 @@ export function renderAssistant(
                 { class: "orbit-mark", "aria-hidden": "true" },
                 "✳",
               ),
-              h(doc, "p", { class: "eyebrow" }, "MARS  /  ASSISTANT"),
+              h(doc, "p", { class: "eyebrow" }, "MARS"),
               h(doc, "h1", {}, "Where should we start?"),
               h(
                 doc,
