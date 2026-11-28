@@ -160,7 +160,10 @@ export function createIdeController(doc: ShellDocument, api?: IdeApi) {
         show(
           "This folder has more than 2,000 entries. Use quick open to find files.",
         );
-    } else if (!result.ok) show(result.error, true);
+    } else if (!result.ok) {
+      state.entries.delete(path);
+      show(result.error, true);
+    }
     render();
   }
 
@@ -205,7 +208,28 @@ export function createIdeController(doc: ShellDocument, api?: IdeApi) {
       state.workspace = result.workspace;
       state.loading = false;
       render();
-      await list("");
+      for (const path of [...state.expanded]) {
+        if (disposed || version !== loadVersion) return;
+        await list(path);
+      }
+      const workspace = result.workspace.id;
+      const stamp = generation;
+      for (const tab of [...state.tabs]) {
+        const hash = tab.hash;
+        const file = await call({ action: "read", workspace, path: tab.path });
+        if (disposed || stamp !== generation || version !== loadVersion) return;
+        if (!state.tabs.includes(tab) || tab.hash !== hash) continue;
+        if (!file.ok) { show(`${tab.path}: ${file.error} The open buffer was retained.`, true); continue; }
+        if (file.kind !== "file" || file.file.hash === tab.hash) continue;
+        if (tab.text !== tab.saved) { show(`${tab.path} changed on disk. Your unsaved buffer was retained; copy it before reopening the file.`, true); continue; }
+        tab.text = file.file.text.replace(/\r\n/g, "\n");
+        tab.saved = tab.text;
+        tab.hash = file.file.hash;
+        tab.eol = file.file.text.includes("\r\n") ? "\r\n" : "\n";
+        tab.selectionStart = Math.min(tab.selectionStart, tab.text.length);
+        tab.selectionEnd = Math.min(tab.selectionEnd, tab.text.length);
+      }
+      render();
       if (state.mode === "changes") await refreshChanges();
     } else if (!result.ok) {
       // A transient failure must not destroy the only copy of unsaved edits.
