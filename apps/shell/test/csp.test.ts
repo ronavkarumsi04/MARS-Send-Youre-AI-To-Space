@@ -53,7 +53,9 @@ test("only exact same-origin assets resolve and preferences stay sandboxed", asy
   expect(
     resolveAppAsset("mars-shell://app/shell.css", rendererDir)?.mediaType,
   ).toBe("text/css; charset=utf-8");
-  expect(resolveAppAsset("mars-shell://app/team-chat.css", rendererDir)).toEqual({
+  expect(
+    resolveAppAsset("mars-shell://app/team-chat.css", rendererDir),
+  ).toEqual({
     file: `${rendererDir}/team-chat.css`,
     mediaType: "text/css; charset=utf-8",
   });
