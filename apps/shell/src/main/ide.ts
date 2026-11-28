@@ -179,6 +179,7 @@ export function createIde(options: {
   ): Promise<ProcessResult> {
     return new Promise((accept) => {
       let output = Buffer.alloc(0);
+      let receivedBytes = 0;
       let stopped = false;
       let done = false;
       const child = spawn(executable, args, {
@@ -215,16 +216,17 @@ export function createIde(options: {
       if (interactive) running = { workspace: context.id, stop };
       const timer = setTimeout(stop, interactive ? 30_000 : 10_000);
       context.signal?.addEventListener("abort", stop, { once: true });
-      const collect = (chunk: Buffer) => {
-        const remaining = IDE_MAX_OUTPUT_BYTES - output.byteLength;
-        output = Buffer.concat([
+      const collect = (chunk: Buffer, include = true) => {
+        const remaining = IDE_MAX_OUTPUT_BYTES - receivedBytes;
+        receivedBytes += chunk.byteLength;
+        if (include) output = Buffer.concat([
           output,
           chunk.subarray(0, Math.max(remaining, 0)),
         ]);
         if (chunk.length > remaining) stop();
       };
       child.stdout.on("data", collect);
-      child.stderr.on("data", collect);
+      child.stderr.on("data", (chunk: Buffer) => collect(chunk, interactive));
       const finish = (exitCode: number | null) => {
         if (done) return;
         done = true;

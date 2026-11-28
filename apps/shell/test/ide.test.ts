@@ -230,7 +230,7 @@ test("Git inspection requires consent for execution filters and scopes subfolder
   const marker = join(root, "filter-ran");
   await appendFile(
     join(root, ".git", "config"),
-    `\n[filter "probe"]\n\tclean = "touch '${marker}'; cat"\n\trequired = true\n`,
+    `\n[filter "probe"]\n\tclean = "echo FILTER_DIAGNOSTIC >&2; touch '${marker}'; cat"\n\trequired = true\n`,
   );
   let approve = false;
   const ide = createIde({
@@ -261,6 +261,8 @@ test("Git inspection requires consent for execution filters and scopes subfolder
       path: "main.txt",
     });
     expect(diff.ok && diff.kind === "diff" && diff.text).toContain("+updated");
+    expect(JSON.stringify(changes)).not.toContain("FILTER_DIAGNOSTIC");
+    expect(JSON.stringify(diff)).not.toContain("FILTER_DIAGNOSTIC");
     const outsideDiff = await ide.call({
       action: "diff",
       workspace: id,
