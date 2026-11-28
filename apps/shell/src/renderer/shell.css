@@ -664,22 +664,37 @@ p {
   padding: 5px 9px;
   font-size: 11px;
 }
+body:has(> .intro-preview) {
+  display: flex;
+  flex-direction: column;
+}
+body:has(> .intro-preview) > #app {
+  min-height: 0;
+  flex: 1;
+}
 .intro-preview {
-  position: fixed;
-  top: 20px;
-  right: 20px;
-  z-index: 5;
+  order: -1;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
   background: var(--cardBg);
   color: var(--fg);
-  border: 1px solid var(--borderMuted);
-  border-radius: 12px;
-  padding: 14px 22px;
+  border-bottom: 1px solid var(--borderMuted);
+  padding: 4px 16px;
   font-size: 12px;
+}
+.intro-preview .intro-slot {
+  width: 60px;
+  height: 60px;
+  margin: 0;
+}
+.intro-preview .orbit-mark {
+  width: 100%;
 }
 .intro-preview .intro-skip {
   position: static;
-  display: block;
-  margin: auto;
 }
 .sample-link {
   margin-left: 6px;

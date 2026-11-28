@@ -188,6 +188,11 @@ async function run() {
     canvas() && document.querySelector(".intro-preview"),
     "replay unavailable",
   );
+  check(
+    document.querySelector(".intro-preview")!.getBoundingClientRect().bottom <=
+      button.getBoundingClientRect().top,
+    "replay obscures workspace controls",
+  );
   now += 1800;
   await next();
   check(!canvas() && !s.finished(), "replay changed profile");
