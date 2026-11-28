@@ -1861,6 +1861,13 @@ export function createController(
     return payloads;
   };
 
+  const openTask = (taskId: string) => {
+    page = "tasks";
+    selectTask(taskId);
+    closeTeamChat();
+    void load();
+  };
+
   const loadOnce = async (background: boolean) => {
     try {
       const described = await value(bridge["workbench.describe"]({}));
@@ -1870,7 +1877,7 @@ export function createController(
       if (background && homeProgressVisible()) {
         // The overview needs only authoritative counts and connectivity, not
         // every selected task's transcript, artifacts, and verification data.
-        state = { ...state, describe: described, tasks };
+        state = { ...state, describe: described, tasks, onSelect: openTask };
         delete state.error;
         refreshDelay = TASK_REFRESH_MS;
         render();
@@ -1892,6 +1899,7 @@ export function createController(
           tasks,
           events: [],
           artifacts: [],
+          onSelect: openTask,
           onRefresh: () => void load(),
         };
         render();
@@ -2059,12 +2067,7 @@ export function createController(
         eventsCapped,
         transcript,
         artifacts,
-        onSelect: (taskId) => {
-          page = "tasks";
-          selectTask(taskId);
-          closeTeamChat();
-          void load();
-        },
+        onSelect: openTask,
         onRefresh: () => void load(),
       };
       if (verification.ok) nextState.verification = verification.value;

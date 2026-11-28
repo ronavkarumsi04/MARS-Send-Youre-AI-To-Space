@@ -257,3 +257,75 @@ test("idle home detects disconnects and reconnects automatically, including proj
     expect(tick).toBeUndefined();
   }
 });
+
+test("the first task discovered by home polling opens without a manual refresh", async () => {
+  for (const initiallyOffline of [false, true]) {
+    const data = await loadFixtureData();
+    const fixture = data.tasks[0];
+    if (!fixture) throw new Error("Task fixture missing.");
+    const first = { ...fixture, status: "completed" as const };
+    data.tasks = [];
+    const base = fakeBridge(data);
+    const doc = new MiniDocument();
+    let offline = initiallyOffline;
+    let tick: (() => void) | undefined;
+    let inspections = 0;
+    const controller = createController(
+      {
+        ...base,
+        "workbench.describe": async (params) => {
+          if (offline) throw new Error("Workbench disconnected");
+          return base["workbench.describe"](params);
+        },
+        "tasks.inspect": async (params) => {
+          inspections++;
+          return base["tasks.inspect"](params);
+        },
+      },
+      doc,
+      doc.root,
+      undefined,
+      {
+        request: async () => ({
+          ok: true,
+          workspace: "progress-test",
+          sessions: [],
+          configured: false,
+          canConfigure: false,
+        }),
+      },
+      undefined,
+      (callback) => {
+        tick = callback;
+        return () => {
+          tick = undefined;
+        };
+      },
+    );
+    await controller.load();
+    offline = false;
+    data.tasks = [first];
+    expect(tick).toBeDefined();
+    tick?.();
+    await controller.settled();
+    expect(doc.root.textContent).toContain("100%");
+    expect(inspections).toBe(0);
+    findAll(
+      doc.root,
+      (el) => el.getAttribute("data-focus-key") === "project-progress-tasks",
+    )[0]?.click();
+    findAll(
+      doc.root,
+      (el) => el.getAttribute("data-task-id") === first.task_id,
+    )[0]?.click();
+    await controller.settled();
+    expect(inspections).toBe(1);
+    expect(
+      findAll(
+        doc.root,
+        (el) => el.getAttribute("data-task-id") === first.task_id,
+      )[0]?.getAttribute("aria-pressed"),
+    ).toBe("true");
+    controller.dispose();
+  }
+});
