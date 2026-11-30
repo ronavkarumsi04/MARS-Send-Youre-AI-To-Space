@@ -235,6 +235,7 @@ export function createDesktopUI(host: DesktopHost) {
     sessionId = id;
     const s = localSession();
     botId = s?.botId ?? "mars";
+    mode = chat() ? "chat" : (s?.mode ?? "task");
     draft = s?.draft ?? "";
     page = "home";
     notice = "";
@@ -412,6 +413,7 @@ export function createDesktopUI(host: DesktopHost) {
       title: draft.trim().slice(0, 80) || "Untitled session",
       draft,
       updatedAt: Date.now(),
+      mode,
     };
     data.sessions.unshift(s);
     sessionId = s.id;
@@ -1071,9 +1073,14 @@ export function createDesktopUI(host: DesktopHost) {
       el("option", { value: "chat" }, "Chat"),
     );
     select.value = mode;
-    select.disabled = busy;
+    select.disabled = busy || Boolean(chat() || localSession()?.taskId);
     select.addEventListener("change", () => {
       mode = select.value as typeof mode;
+      const s = localSession();
+      if (s) {
+        s.mode = mode;
+        save();
+      }
       render();
     });
     const submit = iconButton(
