@@ -356,18 +356,44 @@ export function createDesktopUI(host: DesktopHost) {
     const id = t.task_id;
     try {
       const bridge = host.marsWorkbench;
-      const [v, d, e] = await Promise.all([
+      const [v, d] = await Promise.all([
         bridge["tasks.verification"]({ task_id: id, include_check_logs: true }),
         bridge["tasks.diff"]({ task_id: id }),
-        bridge["tasks.events"]({ task_id: id }),
       ]);
       if (disposed || generation !== detailGeneration || task()?.task_id !== id)
         return;
       verification = v.ok ? v.result : undefined;
       diff = d.ok ? d.result : undefined;
       detailError = !v.ok ? v.error.message : !d.ok ? d.error.message : "";
-      if (e.ok) {
-        const rows = e.result.slice(-100);
+      const freshEvents: (typeof events)[number]["event"][] = [];
+      let after = events.at(-1)?.event.event_id;
+      // Advance the host cursor rather than repeatedly requesting its first page.
+      // Bound each refresh; long histories continue from the last cursor next time.
+      for (let page = 0; page < 100; page++) {
+        const result = await bridge["tasks.events"]({
+          task_id: id,
+          ...(after ? { after_event_id: after } : {}),
+        });
+        if (
+          disposed ||
+          generation !== detailGeneration ||
+          task()?.task_id !== id
+        )
+          return;
+        if (!result.ok) {
+          detailError = result.error.message;
+          break;
+        }
+        freshEvents.push(...result.result);
+        const next = result.result.at(-1)?.event_id;
+        if (!next || next === after) break;
+        after = next;
+        if (result.result.length < 100) break;
+      }
+      {
+        const rows = [...events.map((row) => row.event), ...freshEvents].slice(
+          -100,
+        );
         let totalBytes = 0;
         const hydrated: ProjectionEvent[] = [];
         for (const event of rows) {
