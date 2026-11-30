@@ -6,7 +6,7 @@ import { buildShell } from "./build";
 const output = resolve(import.meta.dir, "../dist");
 await buildShell(output);
 const server = Bun.serve({
-  hostname: "0.0.0.0",
+  hostname: "127.0.0.1",
   port: Number(process.env.PORT ?? 4173),
   fetch(request) {
     const path = new URL(request.url).pathname;
