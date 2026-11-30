@@ -408,7 +408,7 @@ export function createDesktopUI(host: DesktopHost) {
         "Your local session library is full. Remove a draft to make room.",
       );
     const s: LocalSession = {
-      id: globalThis.crypto.randomUUID(),
+      id: chat()?.id ?? globalThis.crypto.randomUUID(),
       botId,
       title: draft.trim().slice(0, 80) || "Untitled session",
       draft,
