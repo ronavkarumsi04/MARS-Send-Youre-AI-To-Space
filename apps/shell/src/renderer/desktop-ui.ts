@@ -102,6 +102,7 @@ export function createDesktopUI(host: DesktopHost) {
   let diff: DiffResult | undefined;
   let detailError = "";
   let events: ProjectionEvent[] = [];
+  const payloadCache = new Map<string, unknown>();
   let steerDraft = "";
   let detailGeneration = 0;
   let disposed = false;
@@ -109,6 +110,10 @@ export function createDesktopUI(host: DesktopHost) {
   let initialLoad = true;
   let workspaceGeneration = 0;
   let connectedScope: string | undefined;
+  let detailsNeedRefresh = false;
+  let modelChoice: "default" | "paid" = "default";
+  let paidModelId = "";
+  let paidModelConsent = false;
   const approvals = { read: true, write: false, execute: false };
   const native = Boolean(host.marsWorkbench);
   let chatConsent = false;
@@ -138,6 +143,7 @@ export function createDesktopUI(host: DesktopHost) {
     action: () => void,
     className = "button",
     glyph?: string,
+    disabled = false,
   ) {
     const b = el(
       "button",
@@ -145,6 +151,7 @@ export function createDesktopUI(host: DesktopHost) {
       glyph ? icon(glyph) : null,
       label,
     );
+    b.disabled = disabled;
     b.addEventListener("click", action);
     return b;
   }
@@ -223,6 +230,9 @@ export function createDesktopUI(host: DesktopHost) {
     sessionId = undefined;
     draft = "";
     events = [];
+    payloadCache.clear();
+    modelChoice = "default";
+    paidModelConsent = false;
     steerDraft = "";
     verification = undefined;
     diff = undefined;
@@ -246,6 +256,9 @@ export function createDesktopUI(host: DesktopHost) {
     notice = "";
     detailTab = "overview";
     events = [];
+    payloadCache.clear();
+    modelChoice = "default";
+    paidModelConsent = false;
     steerDraft = "";
     verification = undefined;
     diff = undefined;
@@ -322,6 +335,9 @@ export function createDesktopUI(host: DesktopHost) {
             draft = "";
             mode = "task";
             selectedCheckIds = [];
+            modelChoice = "default";
+            paidModelConsent = false;
+            payloadCache.clear();
           }
           connectedScope = scope;
           description = d.result;
@@ -359,6 +375,10 @@ export function createDesktopUI(host: DesktopHost) {
           !["profile", "customize", "mods", "bots", "help"].includes(page)
         )
           render();
+        if (!disposed && detailsNeedRefresh && (!sessionId || task())) {
+          detailsNeedRefresh = false;
+          void loadDetails();
+        }
       }
     }
   }
@@ -397,11 +417,10 @@ export function createDesktopUI(host: DesktopHost) {
           detailError = result.error.message;
           break;
         }
-        freshEvents.push(...result.result);
         const next = result.result.at(-1)?.event_id;
         if (!next || next === after) break;
+        freshEvents.push(...result.result);
         after = next;
-        if (result.result.length < 100) break;
       }
       {
         const rows = [...events.map((row) => row.event), ...freshEvents].slice(
@@ -409,6 +428,7 @@ export function createDesktopUI(host: DesktopHost) {
         );
         let totalBytes = 0;
         const hydrated: ProjectionEvent[] = [];
+        const activePayloads = new Set<string>();
         for (const event of rows) {
           if (
             event.payload.byte_length > 128 * 1024 ||
@@ -418,6 +438,19 @@ export function createDesktopUI(host: DesktopHost) {
             continue;
           }
           totalBytes += event.payload.byte_length;
+          const ref = event.payload;
+          const key = JSON.stringify([
+            id,
+            ref.artifact_id,
+            ref.sha256,
+            ref.byte_length,
+            ref.media_type,
+          ]);
+          activePayloads.add(key);
+          if (payloadCache.has(key)) {
+            hydrated.push({ event, payload: payloadCache.get(key) });
+            continue;
+          }
           try {
             const payload = await bridge["tasks.artifact"]({
               task_id: id,
@@ -435,16 +468,25 @@ export function createDesktopUI(host: DesktopHost) {
                 atob(payload.result.data_base64),
                 (c) => c.charCodeAt(0),
               );
-              hydrated.push({
-                event,
-                payload: JSON.parse(new TextDecoder().decode(bytes)),
-              });
+              if (
+                disposed ||
+                generation !== detailGeneration ||
+                task()?.task_id !== id
+              )
+                return;
+              const parsed: unknown = JSON.parse(
+                new TextDecoder().decode(bytes),
+              );
+              payloadCache.set(key, parsed);
+              hydrated.push({ event, payload: parsed });
             } else hydrated.push({ event });
           } catch {
             hydrated.push({ event });
           }
         }
         if (generation !== detailGeneration || task()?.task_id !== id) return;
+        for (const key of payloadCache.keys())
+          if (!activePayloads.has(key)) payloadCache.delete(key);
         events = hydrated;
       }
     } catch {
@@ -536,6 +578,7 @@ export function createDesktopUI(host: DesktopHost) {
     notice = "";
     render();
     try {
+      if (mode === "task") validateModel();
       const s = makeLocal();
       if (mode === "chat" && host.marsAssistant && chatWorkspace) {
         const prompt = taskPrompt(activeBot(), text);
@@ -616,10 +659,12 @@ export function createDesktopUI(host: DesktopHost) {
       throw new Error(
         "This session is not in the current project. Open its project or start a new session.",
       );
+    validateModel();
     const r = await host.marsWorkbench["tasks.start"]({
       task_id: t.task_id,
       expected_revision: t.revision,
       approvals: { ...approvals },
+      ...(modelChoice === "paid" ? { model_id: paidModelId.trim() } : {}),
       required_checks: approvals.execute
         ? selectedCheckIds.map((id) => ({
             kind: "host_test" as const,
@@ -1149,6 +1194,83 @@ export function createDesktopUI(host: DesktopHost) {
         : null,
     );
   }
+  function paidLaunchBlocked() {
+    return (
+      modelChoice === "paid" &&
+      (!description?.policy?.allow_paid ||
+        !paidModelId.trim() ||
+        !paidModelConsent)
+    );
+  }
+  function validateModel() {
+    if (modelChoice !== "paid") return;
+    if (!description?.policy?.allow_paid)
+      throw new Error("Paid models are not enabled by this workbench.");
+    if (!paidModelId.trim())
+      throw new Error("Enter a host-configured paid model ID.");
+    if (!paidModelConsent)
+      throw new Error("Approve paid model usage before starting this session.");
+  }
+  function modelControls() {
+    const select = el(
+      "select",
+      {
+        class: "mode-select",
+        "aria-label": "Task model",
+        "data-model-choice": "",
+      },
+      el("option", { value: "default" }, "Host default model"),
+      el(
+        "option",
+        {
+          value: "paid",
+          ...(!description?.policy?.allow_paid ? { disabled: "" } : {}),
+        },
+        "Host-configured paid model",
+      ),
+    );
+    select.value = modelChoice;
+    select.disabled = busy;
+    select.addEventListener("change", () => {
+      modelChoice = select.value === "paid" ? "paid" : "default";
+      paidModelConsent = false;
+      render();
+    });
+    const controls = el("div", { class: "model-launch" }, select);
+    if (modelChoice === "paid") {
+      const input = el("input", {
+        type: "text",
+        maxlength: "200",
+        placeholder: "Host-configured paid model ID",
+        "aria-label": "Paid model ID",
+        "data-focus": "paid-model-id",
+      });
+      input.value = paidModelId;
+      input.disabled = busy;
+      input.addEventListener("input", () => {
+        paidModelId = input.value;
+        paidModelConsent = false;
+        render();
+      });
+      controls.append(
+        el("label", { class: "field" }, "Paid model ID", input),
+        el(
+          "p",
+          { class: "muted" },
+          `Paid model usage may incur charges within this session's $${task()?.budget.max_usd ?? 5} budget.`,
+        ),
+        checkbox(
+          "I approve paid model usage for this session",
+          paidModelConsent,
+          (value) => {
+            paidModelConsent = value;
+            render();
+          },
+        ),
+      );
+    }
+    return controls;
+  }
   function composer() {
     const input = el("textarea", {
       class: "composer-input",
@@ -1168,7 +1290,9 @@ export function createDesktopUI(host: DesktopHost) {
         save();
       }
       const submit = doc.querySelector<HTMLButtonElement>("[data-send]");
-      if (submit) submit.disabled = busy || !draft.trim();
+      if (submit)
+        submit.disabled =
+          busy || !draft.trim() || (mode === "task" && paidLaunchBlocked());
     });
     input.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
@@ -1200,7 +1324,8 @@ export function createDesktopUI(host: DesktopHost) {
       "send-button",
     );
     submit.setAttribute("data-send", "true");
-    submit.disabled = busy || !draft.trim();
+    submit.disabled =
+      busy || !draft.trim() || (mode === "task" && paidLaunchBlocked());
     return el(
       "div",
       { class: "composer-wrap" },
@@ -1231,7 +1356,7 @@ export function createDesktopUI(host: DesktopHost) {
         ),
       ),
       mode === "task"
-        ? permissions()
+        ? el("div", {}, permissions(), modelControls())
         : checkbox(
             "Send this message and chat history to my model",
             chatConsent,
@@ -1452,6 +1577,7 @@ export function createDesktopUI(host: DesktopHost) {
                       () => void taskAction("start"),
                       "button primary",
                       "send",
+                      busy || paidLaunchBlocked(),
                     )
                   : null,
                 ["pending", "running", "paused"].includes(status)
@@ -1469,7 +1595,9 @@ export function createDesktopUI(host: DesktopHost) {
                     )
                   : null,
               ),
-              status === "pending" ? permissions() : null,
+              status === "pending"
+                ? el("div", {}, permissions(), modelControls())
+                : null,
             ),
           ),
         ),
@@ -2497,6 +2625,9 @@ export function createDesktopUI(host: DesktopHost) {
     stash();
     workspaceGeneration++;
     events = [];
+    payloadCache.clear();
+    detailsNeedRefresh = true;
+    paidModelConsent = false;
     verification = undefined;
     diff = undefined;
     detailGeneration++;

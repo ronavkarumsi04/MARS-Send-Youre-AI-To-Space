@@ -897,6 +897,15 @@ pre {
   align-items: center;
   flex-wrap: wrap;
 }
+.model-launch {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+.model-launch p {
+  margin: 0;
+  font-size: 11px;
+}
 .composer-hint {
   font-size: 9px;
   color: var(--muted);

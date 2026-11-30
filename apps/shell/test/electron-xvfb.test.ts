@@ -7,7 +7,9 @@ import {
   copyFile,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
+  realpath,
   rm,
   writeFile,
 } from "node:fs/promises";
@@ -17,8 +19,10 @@ import { join } from "node:path";
 import { serveWorkbench } from "@mars/workbench";
 import { buildShell } from "../scripts/build";
 import {
+  canonicalPatchBytes,
   createFixtureOperations,
   type FixtureData,
+  sha256Hex,
 } from "../scripts/fixture-workbench";
 import { BRIDGE_METHODS } from "../src/shared/methods";
 import { TEAM_CHAT_METHODS } from "../src/shared/team-chat";
@@ -197,6 +201,7 @@ class CdpClient {
 async function waitForPageTarget(
   port: number,
   timeoutMs = 15_000,
+  targetType: "page" | "node" = "page",
 ): Promise<string> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -206,8 +211,9 @@ async function waitForPageTarget(
         const targets = (await response.json()) as CdpTarget[];
         const page = targets.find(
           (target) =>
-            target.type === "page" &&
-            target.url?.startsWith("mars-shell://app/") &&
+            target.type === targetType &&
+            (targetType === "node" ||
+              target.url?.startsWith("mars-shell://app/")) &&
             typeof target.webSocketDebuggerUrl === "string",
         );
         if (page?.webSocketDebuggerUrl) return page.webSocketDebuggerUrl;
@@ -377,6 +383,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
     const connectionPath = join(stateDir, "connection.json");
     let workbench: Awaited<ReturnType<typeof serveWorkbench>> | undefined;
     let cdp: CdpClient | undefined;
+    let mainCdp: CdpClient | undefined;
     let electronProc: ReturnType<typeof spawn> | undefined;
 
     try {
@@ -385,11 +392,48 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
       const fixture = JSON.parse(
         await readFile(fixtureUrl, "utf8"),
       ) as FixtureData;
+      const verifiedId = "fixture-completed-verified";
+      const detail = fixture.details[verifiedId];
+      const record = detail?.verification.record;
+      if (!detail?.diff || !record?.candidate || !record.checks[0])
+        throw new Error("Missing verified patch fixture");
+      detail.diff.files = detail.diff.files.map((file) => ({
+        ...file,
+        patch: `${file.patch.trimEnd()}\n`,
+      }));
+      const expectedPatch = canonicalPatchBytes(detail.diff);
+      record.patch_sha256 = sha256Hex(expectedPatch);
+      detail.verification.patch_sha256 = record.patch_sha256;
+      Object.assign(record.checks[0], {
+        kind: "host_test",
+        check_id: "fixture-check",
+        exit_code: 0,
+      });
+      detail.verification.records = [record];
+      const exportDirectory = join(workDir, "exports");
+      await mkdir(exportDirectory);
+      const api = createFixtureOperations(fixture);
+      const fixtureExport = api.export;
+      let exportCalls = 0;
+      api.export = async (context, params) => {
+        exportCalls++;
+        expect(params.review_handoff).toBe(true);
+        expect(params.review_destination).toBe(await realpath(exportDirectory));
+        const result = await fixtureExport(context, params);
+        return {
+          ...result,
+          handoff: {
+            source_baseline: "matches",
+            destination: "outside_source",
+            verdict: record,
+          },
+        };
+      };
       const token = "xvfb-fixture-token-0123456789abcdefghijklmnop";
       await mkdir(stateDir, { recursive: true, mode: 0o700 });
       await chmod(stateDir, 0o700);
       workbench = serveWorkbench({
-        api: createFixtureOperations(fixture),
+        api,
         token,
         port: 0,
       });
@@ -409,12 +453,19 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
       await chmod(connectionPath, 0o600);
 
       const cdpPort = await freePort();
+      const mainPort = await freePort();
+      // Replace only the native folder picker, not the preload, IPC, exporter or file writes.
+      const testMain = join(buildDir, "export-smoke.cjs");
+      await writeFile(
+        testMain,
+        `const {dialog}=require("electron"); dialog.showOpenDialog=async()=>({canceled:false,filePaths:[${JSON.stringify(exportDirectory)}]}); require("./main.cjs");`,
+      );
       electronProc = spawn(
         "xvfb-run",
         [
           "-a",
-          ELECTRON_BIN,
-          join(buildDir, "main.cjs"),
+          PACKAGED_ELECTRON ?? ELECTRON_BIN,
+          ...(PACKAGED_ELECTRON ? [`--inspect=${mainPort}`] : [testMain]),
           `--connection=${connectionPath}`,
           `--remote-debugging-port=${cdpPort}`,
           "--disable-gpu",
@@ -427,6 +478,14 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
           },
         },
       );
+      if (PACKAGED_ELECTRON) {
+        mainCdp = await CdpClient.connect(
+          await waitForPageTarget(mainPort, 15_000, "node"),
+        );
+        await mainCdp.evaluate(
+          `process.getBuiltinModule("module").createRequire(process.resourcesPath+"/app/main.cjs")("electron").dialog.showOpenDialog=async()=>({canceled:false,filePaths:[${JSON.stringify(exportDirectory)}]}); undefined`,
+        );
+      }
 
       const wsUrl = await waitForPageTarget(cdpPort);
       cdp = await CdpClient.connect(wsUrl);
@@ -527,6 +586,26 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
           "document.body.textContent.includes('Save verified patch')",
         ),
       ).toBe(true);
+      await click("Save verified patch");
+      await waitForCondition(
+        cdp,
+        "document.body.textContent.includes('Verified patch saved to mars-review-')",
+        "native verified patch export",
+      );
+      const folders = await readdir(exportDirectory);
+      expect(folders).toHaveLength(1);
+      const saved = join(exportDirectory, folders[0] ?? "missing");
+      expect(
+        (await readFile(join(saved, "candidate.patch"))).equals(expectedPatch),
+      ).toBe(true);
+      const receipt = JSON.parse(
+        await readFile(join(saved, "check-receipt.json"), "utf8"),
+      );
+      expect(receipt.patch_sha256).toBe(sha256Hex(expectedPatch));
+      expect(receipt.verdict).toEqual(record);
+      expect(receipt.source_baseline).toBe("matches");
+      expect(receipt.round_trip).toBe("passed");
+      expect(exportCalls).toBe(1);
       await open("fixture-completed-unverified");
       await click("Checks");
       await waitForCondition(
@@ -539,6 +618,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
           "document.body.textContent.includes('Save verified patch')",
         ),
       ).toBe(false);
+      expect(await readdir(exportDirectory)).toEqual(folders);
 
       // Native task lifecycle, with default-deny write and execute approvals.
       await open("fixture-pending");
@@ -610,6 +690,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
       );
       expect(finalScriptCount).toBe(1);
     } finally {
+      mainCdp?.close();
       cdp?.close();
       if (electronProc && !electronProc.killed) {
         electronProc.kill("SIGTERM");
@@ -624,7 +705,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
 );
 
 test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
-  "desktop chat identity and unsaved prompts survive same-project model reconnects",
+  "desktop reconnects restore completed reviews and preserve session and model state",
   async () => {
     const directory = await mkdtemp(
       join(tmpdir(), "mars-desktop-regressions-"),
@@ -724,6 +805,125 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
           "JSON.parse(localStorage.getItem('mars.desktop.v1')).sessions[0].mode",
         ),
       ).toBe("chat");
+
+      await cdp.evaluate(
+        `document.querySelector('[data-session-id="fixture-completed-verified"]').click()`,
+      );
+      await waitForCondition(
+        cdp,
+        "document.body.textContent.includes('Paged activity 2')",
+        "all byte-limited event pages",
+      );
+      expect(
+        await cdp.evaluate("window.marsUITest.eventCursors.slice(-4)"),
+      ).toEqual([null, "paged-event-0", "paged-event-1", "paged-event-2"]);
+      expect(
+        await cdp.evaluate("Object.values(window.marsUITest.artifactCalls)"),
+      ).toEqual([1, 1, 1]);
+      await cdp.evaluate(
+        "Array.from(document.querySelectorAll('button')).find(b=>b.textContent.includes('Review changes')).click()",
+      );
+      await waitForCondition(
+        cdp,
+        "window.marsUITest.eventCursors.length >= 5",
+        "review details refresh",
+      );
+      await cdp.evaluate(
+        "Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Refresh details').click()",
+      );
+      await waitForCondition(
+        cdp,
+        "window.marsUITest.eventCursors.length >= 6",
+        "unchanged detail refresh",
+      );
+      expect(
+        await cdp.evaluate("Object.values(window.marsUITest.artifactCalls)"),
+      ).toEqual([1, 1, 1]);
+
+      await cdp.evaluate("window.marsUITest.changeProject('second-project')");
+      await waitForCondition(
+        cdp,
+        "document.body.textContent.includes('Paged activity 2')",
+        "completed task activity after reconnect",
+      );
+      expect(
+        await cdp.evaluate("Object.values(window.marsUITest.artifactCalls)"),
+      ).toEqual([2, 2, 2]);
+      await cdp.evaluate(
+        "Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Changes').click()",
+      );
+      expect(
+        await cdp.evaluate(
+          "document.querySelector('.diff-file')?.textContent.includes('README.md')",
+        ),
+      ).toBe(true);
+      await cdp.evaluate(
+        "Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Checks').click()",
+      );
+      expect(
+        await cdp.evaluate(
+          "document.querySelector('.verification-state')?.textContent",
+        ),
+      ).toBe("verified");
+
+      await cdp.evaluate(
+        `document.querySelector('[data-session-id="fixture-pending"]').click()`,
+      );
+      await waitForCondition(
+        cdp,
+        "!!document.querySelector('[data-model-choice]')",
+        "pending model controls",
+      );
+      await cdp.evaluate(
+        "(()=>{const s=document.querySelector('[data-model-choice]');s.value='paid';s.dispatchEvent(new Event('change',{bubbles:true}));})()",
+      );
+      expect(
+        await cdp.evaluate(
+          "Array.from(document.querySelectorAll('button')).find(b=>b.textContent.includes('Start session')).disabled",
+        ),
+      ).toBe(true);
+      await cdp.evaluate(
+        "(()=>{const i=document.querySelector('[aria-label=\"Paid model ID\"]');i.value='host-paid-model';i.dispatchEvent(new Event('input',{bubbles:true}));})()",
+      );
+      expect(
+        await cdp.evaluate(
+          "Array.from(document.querySelectorAll('button')).find(b=>b.textContent.includes('Start session')).disabled",
+        ),
+      ).toBe(true);
+      expect(
+        await cdp.evaluate("document.body.textContent.includes('$5 budget')"),
+      ).toBe(true);
+      await cdp.evaluate(
+        "(()=>{const i=document.querySelector('.model-launch .check-label input');i.checked=true;i.dispatchEvent(new Event('change',{bubbles:true}));Array.from(document.querySelectorAll('button')).find(b=>b.textContent.includes('Start session')).click();})()",
+      );
+      await waitForCondition(
+        cdp,
+        "window.marsUITest.starts.length === 1 && document.querySelector('.status-pill.running')",
+        "paid task launch",
+      );
+      expect(await cdp.evaluate("window.marsUITest.starts[0].model_id")).toBe(
+        "host-paid-model",
+      );
+
+      await cdp.evaluate(
+        "document.querySelector('[aria-label=\"New session\"]').click()",
+      );
+      expect(
+        await cdp.evaluate(
+          "document.querySelector('[data-model-choice]').value",
+        ),
+      ).toBe("default");
+      await cdp.evaluate(
+        "(()=>{const i=document.querySelector('.composer-input');i.value='Use the host default model';i.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('[data-send]').click();})()",
+      );
+      await waitForCondition(
+        cdp,
+        "window.marsUITest.starts.length === 2",
+        "default task launch",
+      );
+      expect(
+        await cdp.evaluate("'model_id' in window.marsUITest.starts[1]"),
+      ).toBe(false);
     } finally {
       cdp?.close();
       if (child && child.exitCode === null) child.kill("SIGTERM");
