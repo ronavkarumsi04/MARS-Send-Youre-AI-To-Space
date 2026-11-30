@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import {
@@ -620,4 +621,114 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
     }
   },
   60_000,
+);
+
+test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
+  "desktop chat identity and unsaved prompts survive same-project model reconnects",
+  async () => {
+    const directory = await mkdtemp(
+      join(tmpdir(), "mars-desktop-regressions-"),
+    );
+    let child: ReturnType<typeof spawn> | undefined;
+    let cdp: CdpClient | undefined;
+    try {
+      const dist = join(directory, "dist");
+      await buildShell(dist);
+      const built = await Bun.build({
+        entrypoints: [
+          new URL("./fixtures/desktop-harness.ts", import.meta.url).pathname,
+        ],
+        outdir: join(dist, "renderer"),
+        naming: "renderer.js",
+        target: "browser",
+        format: "esm",
+        plugins: [
+          {
+            name: "projection-only",
+            setup(build) {
+              build.onResolve({ filter: /^@mars\/ui-core$/ }, () => ({
+                path: new URL(
+                  "../../../packages/ui-core/src/projection.ts",
+                  import.meta.url,
+                ).pathname,
+              }));
+            },
+          },
+        ],
+      });
+      if (!built.success) throw new Error(built.logs.join("\n"));
+      const port = await freePort();
+      child = spawn(
+        "xvfb-run",
+        [
+          "-a",
+          ELECTRON_BIN,
+          join(dist, "main.cjs"),
+          `--remote-debugging-port=${port}`,
+          "--disable-gpu",
+        ],
+        {
+          stdio: "ignore",
+          env: {
+            ...process.env,
+            HOME: directory,
+            MARS_SHELL_CONNECTION: join(directory, "not-connected"),
+          },
+        },
+      );
+      cdp = await CdpClient.connect(await waitForPageTarget(port));
+      await waitForCondition(cdp, "!!window.marsUITest", "test renderer");
+      await cdp.evaluate("window.marsUITest.ready");
+      await cdp.evaluate(
+        `(()=>{const i=document.querySelector('.composer-input');i.value='Keep this unsaved prompt';i.dispatchEvent(new Event('input',{bubbles:true}));window.marsUITest.changeProject('first-project');})()`,
+      );
+      await waitForCondition(
+        cdp,
+        "document.querySelector('.sidebar-footer').textContent.includes('first-project')",
+        "same-project reconnect",
+      );
+      expect(
+        await cdp.evaluate("document.querySelector('.composer-input').value"),
+      ).toBe("Keep this unsaved prompt");
+      await cdp.evaluate("window.marsUITest.changeProject('second-project')");
+      await waitForCondition(
+        cdp,
+        "document.querySelector('.sidebar-footer').textContent.includes('second-project')",
+        "project switch",
+      );
+      expect(
+        await cdp.evaluate("document.querySelector('.composer-input').value"),
+      ).toBe("");
+      await cdp.evaluate(
+        `document.querySelector('[data-session-id="01234567-89ab-4cde-8fab-0123456789ab"]').click()`,
+      );
+      expect(
+        await cdp.evaluate("document.querySelector('.mode-select').value"),
+      ).toBe("chat");
+      await cdp.evaluate(
+        `(()=>{const i=document.querySelector('.composer-input');i.value='Continue the earlier request';i.dispatchEvent(new Event('input',{bubbles:true}));const c=document.querySelector('.composer-wrap .check-label input');c.checked=true;c.dispatchEvent(new Event('change',{bubbles:true}));document.querySelector('[data-send]').click();})()`,
+      );
+      await waitForCondition(
+        cdp,
+        "document.body.textContent.includes('Continued the existing conversation')",
+        "continued host conversation",
+      );
+      expect(await cdp.evaluate("window.marsUITest.sent[0].id")).toBe(
+        "01234567-89ab-4cde-8fab-0123456789ab",
+      );
+      expect(await cdp.evaluate("window.marsUITest.sent[0].seenMessages")).toBe(
+        2,
+      );
+      expect(
+        await cdp.evaluate(
+          "JSON.parse(localStorage.getItem('mars.desktop.v1')).sessions[0].mode",
+        ),
+      ).toBe("chat");
+    } finally {
+      cdp?.close();
+      if (child && child.exitCode === null) child.kill("SIGTERM");
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+  30_000,
 );
