@@ -742,7 +742,7 @@ export function createDesktopUI(host: DesktopHost) {
       const b = iconButton(
         label,
         glyph,
-        () => navigate(id),
+        () => (id === "home" ? newSession() : navigate(id)),
         page === id || (id === "bots" && page === "home") ? "selected" : "",
       );
       if (page === id) b.setAttribute("aria-current", "page");
@@ -1344,7 +1344,7 @@ export function createDesktopUI(host: DesktopHost) {
                       "send",
                     )
                   : null,
-                status === "running"
+                ["pending", "running", "paused"].includes(status)
                   ? button(
                       "Cancel session",
                       () => void taskAction("cancel"),
