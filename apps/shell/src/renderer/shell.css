@@ -1255,6 +1255,15 @@ pre {
   font-size: 12px;
   padding: 9px 11px;
 }
+.local-session-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.local-session-row .session-table-row {
+  flex: 1;
+  min-width: 0;
+}
 .session-table {
   border-top: 1px solid var(--border);
 }

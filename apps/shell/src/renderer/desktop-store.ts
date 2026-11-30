@@ -13,6 +13,7 @@ export type LocalSession = {
   updatedAt: number;
   taskId?: string;
   mode?: "task" | "chat";
+  workspace?: string;
 };
 export type DesktopData = {
   version: 1;
@@ -85,6 +86,7 @@ export function parseDesktopData(raw: string | null): DesktopData {
         if (s.taskId !== undefined && !str(s.taskId, 256)) continue;
         if (s.mode !== undefined && s.mode !== "task" && s.mode !== "chat")
           continue;
+        if (s.workspace !== undefined && !str(s.workspace, 2000)) continue;
         ids.add(s.id);
         base.sessions.push(s as LocalSession);
       }

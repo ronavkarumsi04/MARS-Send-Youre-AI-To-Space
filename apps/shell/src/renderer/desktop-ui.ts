@@ -107,6 +107,7 @@ export function createDesktopUI(host: DesktopHost) {
   let disposed = false;
   let refreshing = false;
   let initialLoad = true;
+  let workspaceGeneration = 0;
   const approvals = { read: true, write: false, execute: false };
   const native = Boolean(host.marsWorkbench);
   let chatConsent = false;
@@ -189,6 +190,9 @@ export function createDesktopUI(host: DesktopHost) {
   function localSession() {
     return data.sessions.find((s) => s.id === sessionId);
   }
+  function workspaceKey() {
+    return description ? JSON.stringify(description.scope) : undefined;
+  }
   function task() {
     const id = localSession()?.taskId ?? sessionId;
     return tasks.find((t) => t.task_id === id);
@@ -255,7 +259,10 @@ export function createDesktopUI(host: DesktopHost) {
       string,
       { id: string; title: string; status: string; bot: string; time: number }
     >();
-    for (const s of data.sessions)
+    for (const s of data.sessions) {
+      if (native && s.workspace && s.workspace !== workspaceKey()) continue;
+      if (native && s.taskId && !tasks.some((t) => t.task_id === s.taskId))
+        continue;
       map.set(s.id, {
         id: s.id,
         title: s.title,
@@ -265,6 +272,7 @@ export function createDesktopUI(host: DesktopHost) {
         bot: s.botId,
         time: s.updatedAt,
       });
+    }
     for (const t of tasks)
       if (!data.sessions.some((s) => s.taskId === t.task_id))
         map.set(t.task_id, {
@@ -289,6 +297,7 @@ export function createDesktopUI(host: DesktopHost) {
   async function refresh() {
     if (refreshing || disposed) return;
     refreshing = true;
+    const generation = workspaceGeneration;
     const before = JSON.stringify([
       description,
       tasks,
@@ -302,7 +311,7 @@ export function createDesktopUI(host: DesktopHost) {
           host.marsWorkbench["workbench.describe"]({}),
           host.marsWorkbench["tasks.list"]({}),
         ]);
-        if (disposed) return;
+        if (disposed || generation !== workspaceGeneration) return;
         if (d.ok) description = d.result;
         if (t.ok) tasks = t.result;
         if (!d.ok) notice = d.error.message;
@@ -310,7 +319,7 @@ export function createDesktopUI(host: DesktopHost) {
       }
       if (host.marsAssistant && !busy) {
         const r = await host.marsAssistant.request({ action: "load" });
-        if (disposed) return;
+        if (disposed || generation !== workspaceGeneration) return;
         if (r.ok) {
           configured = r.configured;
           chats = r.sessions;
@@ -323,17 +332,21 @@ export function createDesktopUI(host: DesktopHost) {
           "The local workbench is not ready. You can still save drafts and set up your bots.";
     } finally {
       refreshing = false;
-      const changed =
-        before !==
-        JSON.stringify([description, tasks, chats, configured, notice]);
-      const wasInitial = initialLoad;
-      initialLoad = false;
-      if (
-        !disposed &&
-        (wasInitial || changed) &&
-        !["profile", "customize", "mods", "bots", "help"].includes(page)
-      )
-        render();
+      if (generation !== workspaceGeneration) {
+        if (!disposed) void refresh();
+      } else {
+        const changed =
+          before !==
+          JSON.stringify([description, tasks, chats, configured, notice]);
+        const wasInitial = initialLoad;
+        initialLoad = false;
+        if (
+          !disposed &&
+          (wasInitial || changed) &&
+          !["profile", "customize", "mods", "bots", "help"].includes(page)
+        )
+          render();
+      }
     }
   }
   async function loadDetails() {
@@ -405,7 +418,7 @@ export function createDesktopUI(host: DesktopHost) {
     if (existing) return existing;
     if (data.sessions.length >= 200)
       throw new Error(
-        "Your local session library is full. Remove a draft to make room.",
+        "Your local session library is full. Remove a local copy from Sessions to make room.",
       );
     const s: LocalSession = {
       id: chat()?.id ?? globalThis.crypto.randomUUID(),
@@ -414,6 +427,7 @@ export function createDesktopUI(host: DesktopHost) {
       draft,
       updatedAt: Date.now(),
       mode,
+      ...(workspaceKey() ? { workspace: workspaceKey() } : {}),
     };
     data.sessions.unshift(s);
     sessionId = s.id;
@@ -558,7 +572,10 @@ export function createDesktopUI(host: DesktopHost) {
   }
   async function startTask() {
     const t = task();
-    if (!t || !host.marsWorkbench) return;
+    if (!t || !host.marsWorkbench)
+      throw new Error(
+        "This session is not in the current project. Open its project or start a new session.",
+      );
     const r = await host.marsWorkbench["tasks.start"]({
       task_id: t.task_id,
       expected_revision: t.revision,
@@ -625,6 +642,58 @@ export function createDesktopUI(host: DesktopHost) {
       event.preventDefault();
       action();
     });
+  }
+  function modal(title: string, body: HTMLElement, action: HTMLButtonElement) {
+    const previousFocus = doc.activeElement;
+    const overlay = el("div", { class: "modal-overlay" });
+    const panel = el("section", {
+      class: "modal",
+      role: "dialog",
+      "aria-modal": "true",
+      "aria-label": title,
+    });
+    const close = () => {
+      overlay.remove();
+      if (previousFocus instanceof HTMLElement) previousFocus.focus();
+    };
+    const cancel = button("Keep local copy", close, "button");
+    panel.append(
+      el(
+        "header",
+        { class: "modal-header" },
+        el("h2", {}, title),
+        iconButton("Close", "close", close),
+      ),
+      body,
+      el("div", { class: "session-actions" }, cancel, action),
+    );
+    overlay.append(panel);
+    doc.body.append(overlay);
+    cancel.focus();
+    overlay.addEventListener("click", (e) => {
+      if (e.target === overlay) close();
+    });
+    panel.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        close();
+      }
+      if (e.key === "Tab") {
+        const buttons = Array.from(
+          panel.querySelectorAll<HTMLButtonElement>("button"),
+        );
+        const first = buttons[0],
+          last = buttons.at(-1);
+        if (e.shiftKey && doc.activeElement === first) {
+          e.preventDefault();
+          last?.focus();
+        } else if (!e.shiftKey && doc.activeElement === last) {
+          e.preventDefault();
+          first?.focus();
+        }
+      }
+    });
+    return close;
   }
   function botEditor(edit?: Bot) {
     if (busy) return;
@@ -1703,7 +1772,42 @@ export function createDesktopUI(host: DesktopHost) {
                   s.status,
                 ),
               );
-              return b;
+              const local = data.sessions.find((local) => local.id === s.id);
+              return local
+                ? el(
+                    "div",
+                    { class: "local-session-row" },
+                    b,
+                    iconButton("Remove local copy", "close", () => {
+                      const close = modal(
+                        "Remove local session copy?",
+                        el(
+                          "p",
+                          {},
+                          local.taskId || chat()?.id === s.id
+                            ? "This removes only the local draft and bot association. Workbench tasks and chat history are kept."
+                            : "This deletes the saved draft from this device.",
+                        ),
+                        button(
+                          "Remove local copy",
+                          () => {
+                            data.sessions = data.sessions.filter(
+                              (row) => row.id !== s.id,
+                            );
+                            if (sessionId === s.id) {
+                              sessionId = undefined;
+                              draft = "";
+                            }
+                            save();
+                            close();
+                            render();
+                          },
+                          "button danger",
+                        ),
+                      );
+                    }),
+                  )
+                : b;
             }),
           )
         : empty(
@@ -2349,6 +2453,16 @@ export function createDesktopUI(host: DesktopHost) {
   };
   doc.addEventListener("keydown", onKey);
   host.marsAssistant?.onWorkbenchChanged?.(() => {
+    stash();
+    workspaceGeneration++;
+    sessionId = undefined;
+    draft = "";
+    mode = "task";
+    events = [];
+    verification = undefined;
+    diff = undefined;
+    selectedCheckIds = [];
+    detailGeneration++;
     description = undefined;
     tasks = [];
     chats = [];
