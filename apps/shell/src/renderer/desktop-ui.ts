@@ -277,7 +277,7 @@ export function createDesktopUI(host: DesktopHost) {
     for (const c of chats)
       map.set(c.id, {
         id: c.id,
-        title: c.title,
+        title: data.sessions.find((s) => s.id === c.id)?.title ?? c.title,
         status: "chat",
         bot: data.sessions.find((s) => s.id === c.id)?.botId ?? "mars",
         time: data.sessions.find((s) => s.id === c.id)?.updatedAt ?? 0,
