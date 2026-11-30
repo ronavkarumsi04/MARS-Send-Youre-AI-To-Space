@@ -108,6 +108,7 @@ export function createDesktopUI(host: DesktopHost) {
   let refreshing = false;
   let initialLoad = true;
   let workspaceGeneration = 0;
+  let connectedScope: string | undefined;
   const approvals = { read: true, write: false, execute: false };
   const native = Boolean(host.marsWorkbench);
   let chatConsent = false;
@@ -312,7 +313,19 @@ export function createDesktopUI(host: DesktopHost) {
           host.marsWorkbench["tasks.list"]({}),
         ]);
         if (disposed || generation !== workspaceGeneration) return;
-        if (d.ok) description = d.result;
+        if (d.ok) {
+          const scope = JSON.stringify(d.result.scope);
+          // Key/model updates reconnect the same project: keep its in-progress prompt.
+          // Only an actual scope change may clear a selected session or unsaved draft.
+          if (connectedScope && connectedScope !== scope) {
+            sessionId = undefined;
+            draft = "";
+            mode = "task";
+            selectedCheckIds = [];
+          }
+          connectedScope = scope;
+          description = d.result;
+        }
         if (t.ok) tasks = t.result;
         if (!d.ok) notice = d.error.message;
         else if (!t.ok) notice = t.error.message;
@@ -2483,13 +2496,9 @@ export function createDesktopUI(host: DesktopHost) {
   host.marsAssistant?.onWorkbenchChanged?.(() => {
     stash();
     workspaceGeneration++;
-    sessionId = undefined;
-    draft = "";
-    mode = "task";
     events = [];
     verification = undefined;
     diff = undefined;
-    selectedCheckIds = [];
     detailGeneration++;
     description = undefined;
     tasks = [];
