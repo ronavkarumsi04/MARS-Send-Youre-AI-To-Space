@@ -28,7 +28,7 @@ import {
   VERIFICATION_IMAGE,
 } from "../src/main/verification-example";
 import { createAssistantPreloadApi } from "../src/preload/assistant";
-import { startShell } from "../src/renderer/app";
+import { startShell } from "../src/renderer/workbench-test-adapter";
 import { BRIDGE_METHODS, type ShellBridge } from "../src/shared/methods";
 import { findAll, MiniDocument } from "./mini-dom";
 
