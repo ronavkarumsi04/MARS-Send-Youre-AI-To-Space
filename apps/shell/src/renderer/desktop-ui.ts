@@ -453,8 +453,9 @@ export function createDesktopUI(host: DesktopHost) {
       draft,
       updatedAt: Date.now(),
       mode,
-      ...(workspaceKey() ? { workspace: workspaceKey() } : {}),
     };
+    const workspace = workspaceKey();
+    if (workspace) s.workspace = workspace;
     data.sessions.unshift(s);
     sessionId = s.id;
     save();
@@ -990,6 +991,7 @@ export function createDesktopUI(host: DesktopHost) {
                   () => openSession(s.id),
                   `session-row ${sessionId === s.id ? "active" : ""}`,
                 );
+                b.setAttribute("data-session-id", s.id);
                 b.append(
                   el("span", { class: `status-dot ${s.status}` }),
                   el("span", {}, s.title || "Untitled session"),
@@ -1566,7 +1568,7 @@ export function createDesktopUI(host: DesktopHost) {
         },
         ...(["overview", "changes", "checks"] as const).map((tab) => {
           const b = button(
-            tab[0].toUpperCase() + tab.slice(1),
+            tab.charAt(0).toUpperCase() + tab.slice(1),
             () => {
               detailTab = tab;
               render();
@@ -2215,10 +2217,10 @@ export function createDesktopUI(host: DesktopHost) {
                 el("span"),
                 el("div", {}, el("i"), el("i"), el("i")),
               ),
-              el("strong", {}, theme[0].toUpperCase() + theme.slice(1)),
-              data.appearance === theme
-                ? el("span", { class: "theme-check" }, "✓")
-                : null,
+              el("strong", {}, theme.charAt(0).toUpperCase() + theme.slice(1)),
+              ...(data.appearance === theme
+                ? [el("span", { class: "theme-check" }, "✓")]
+                : []),
             );
             b.setAttribute("aria-pressed", String(data.appearance === theme));
             return b;

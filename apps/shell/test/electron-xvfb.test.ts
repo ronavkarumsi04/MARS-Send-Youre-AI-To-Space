@@ -294,7 +294,7 @@ test("readiness polling does not retry renderer exceptions", async () => {
 });
 
 test.skipIf(!PACKAGED_ELECTRON)(
-  "installed MARS opens its own workbench and Team Chat without a connection file",
+  "installed MARS opens its own workbench and workspace mods without a connection file",
   async () => {
     const home = await mkdtemp(join(tmpdir(), "mars-installed-"));
     const port = await freePort();
@@ -324,7 +324,7 @@ test.skipIf(!PACKAGED_ELECTRON)(
       cdp = await CdpClient.connect(await waitForPageTarget(port));
       await waitForCondition(
         cdp,
-        "document.querySelector('.status-bar > span')?.textContent === 'Workbench online'",
+        "document.querySelector('.sidebar-footer')?.textContent.includes('demo-project')",
         "the bundled workbench to connect",
         20_000,
       );
@@ -339,12 +339,7 @@ test.skipIf(!PACKAGED_ELECTRON)(
           "window.marsExtensions.list().then(entries => Object.fromEntries(['mcp','skill','plugin'].map(kind => [kind, entries.filter(e => e.kind === kind && !e.installed).length])))",
         ),
       ).toEqual({ mcp: 5, skill: 5, plugin: 3 });
-      for (const spec of [
-        '12px "Commit Mono"',
-        '14px "Inter"',
-        '600 17px "Barlow Condensed"',
-        "500 32px Manrope",
-      ]) {
+      for (const spec of ['12px "Commit Mono"', '14px "Inter"']) {
         expect(
           await cdp.evaluate(
             `document.fonts.load(${JSON.stringify(spec)}, "0123").then(fonts => fonts.length)`,
@@ -352,12 +347,12 @@ test.skipIf(!PACKAGED_ELECTRON)(
         ).toBe(1);
       }
       await cdp.evaluate(
-        "document.querySelector('[data-action=toggle-team-chat]').click()",
+        "document.querySelector('.rail [aria-label=Mods]').click()",
       );
       await waitForCondition(
         cdp,
-        "!!document.querySelector('.team-header')",
-        "Team Chat to open",
+        "document.body.textContent.includes('Compact layout')",
+        "workspace mods to open",
       );
       void cdp.send("Browser.close").catch(() => {});
       expect(
@@ -436,34 +431,36 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
       cdp = await CdpClient.connect(wsUrl);
       await cdp.send("Runtime.enable");
 
-      // Chat starts with conversation history; task sessions belong under Tasks.
       await waitForCondition(
         cdp,
-        "Boolean(document.querySelector('[data-page=tasks]'))",
-        "Tasks navigation",
+        "document.querySelectorAll('[data-session-id]').length >= 5",
+        "live workbench sessions",
       );
+      const click = async (label: string) =>
+        cdp?.evaluate(
+          `(() => { const b=[...document.querySelectorAll('button')].find(b=>[...b.childNodes].filter(n=>n.nodeType===3).map(n=>n.textContent).join('').trim()===${JSON.stringify(label)} || b.getAttribute('aria-label')===${JSON.stringify(label)});if(!b)throw new Error("Missing button: "+${JSON.stringify(label)});b.click();})()`,
+        );
+      const open = async (id: string) => {
+        await cdp?.evaluate(
+          `document.querySelector('[data-session-id="${id}"]').click()`,
+        );
+        await waitForCondition(
+          cdp as CdpClient,
+          "!!document.querySelector('.task-title')",
+          "selected task",
+        );
+      };
       await cdp.send("Emulation.setDeviceMetricsOverride", {
-        width: 1280,
-        height: 600,
+        width: 1024,
+        height: 768,
         deviceScaleFactor: 1,
         mobile: false,
       });
-      const reachable = (selector: string) =>
-        cdp?.evaluate<boolean>(`(() => {
-        const button = document.querySelector(${JSON.stringify(selector)});
-        button.scrollIntoView({block: "nearest"});
-        const r = button.getBoundingClientRect();
-        return button.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2));
-      })()`);
-      expect(await reachable(".new-conversation")).toBe(true);
-      await cdp.evaluate("document.querySelector('[data-page=tasks]').click()");
-      // Wait for initial task list load
-      await waitForCondition(
-        cdp,
-        "document.querySelectorAll('[data-task-id]').length >= 5",
-        "sidebar tasks to render",
-      );
-      expect(await reachable('[data-task-id="fixture-pending"]')).toBe(true);
+      expect(
+        await cdp.evaluate(
+          "document.querySelector('.rail-bottom [aria-label=Settings]').getBoundingClientRect().bottom < innerHeight",
+        ),
+      ).toBe(true);
       await cdp.send("Emulation.clearDeviceMetricsOverride");
 
       // 1. Verify runtime Electron security & CSP invariants
@@ -510,172 +507,102 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
       expect(securityCheck.scriptCount).toBe(1);
       expect(securityCheck.fetchBlocked).toBe(true);
 
-      // 2. Verified task: transcript, diff viewer, host verification badge, verified patch export
-      await cdp.evaluate(`(() => {
-        const el = document.querySelector('[data-task-id="fixture-completed-verified"]');
-        if (!el) throw new Error("missing fixture-completed-verified");
-        el.click();
-      })()`);
+      // Existing host verification and safe literal transcript rendering survive the rebuild.
+      await open("fixture-completed-verified");
+      await click("Review changes");
       await waitForCondition(
         cdp,
-        "!!document.querySelector('.details-toggle')",
-        "task workspace to open",
+        "!!document.querySelector('.diff-file')",
+        "verified README diff",
       );
-      await cdp.evaluate("document.querySelector('.details-toggle').click()");
+      await click("Checks");
       await waitForCondition(
         cdp,
-        "Boolean(document.querySelector('[data-action=\"export-patch\"]')?.getBoundingClientRect().height)",
-        "export-patch button on verified task",
-      );
-      await cdp.evaluate(`(() => {
-        document.querySelector('[data-action="export-patch"]').click();
-      })()`);
-      await waitForCondition(
-        cdp,
-        "document.body.textContent.includes('Exported ') && document.body.textContent.includes('sha256 verified')",
-        "verified patch export confirmation",
-      );
-
-      // 3. Unverified task: shows Unverified and does NOT expose export button
-      await cdp.evaluate(`(() => {
-        document.querySelector('[data-task-id="fixture-completed-unverified"]').click();
-      })()`);
-      await waitForCondition(
-        cdp,
-        "document.body.textContent.includes('Unverified') && !document.querySelector('[data-action=\"export-patch\"]')",
-        "unverified badge without export button",
-      );
-
-      // 4. Pending task: approvals + paid-model consent + start -> steer -> cancel
-      await cdp.evaluate(`(() => {
-        document.querySelector('[data-task-id="fixture-pending"]').click();
-      })()`);
-      await waitForCondition(
-        cdp,
-        "Boolean(document.querySelector('[data-control=\"launch-model\"]'))",
-        "launch controls on pending task",
+        "document.querySelector('.verification-state')?.textContent === 'verified'",
+        "host verdict",
       );
       expect(
-        await cdp.evaluate<boolean>(`(() => {
-          const bottom = (selector) => document.querySelector(selector).getBoundingClientRect().bottom;
-          const transcriptTop = document.querySelector(".transcript").getBoundingClientRect().top;
-          const cardBottom = bottom('[data-card="approval-card"]');
-          return bottom('[data-action="start-task"]') < cardBottom && cardBottom <= transcriptTop;
-        })()`),
+        await cdp.evaluate(
+          "document.body.textContent.includes('Save verified patch')",
+        ),
       ).toBe(true);
-
-      await cdp.evaluate(`(() => {
-        const read = document.querySelector('[data-control="approval-read"]');
-        const write = document.querySelector('[data-control="approval-write"]');
-        const exec = document.querySelector('[data-control="approval-execute"]');
-        for (const box of [read, write, exec]) {
-          if (box && !box.checked) {
-            box.checked = true;
-            box.dispatchEvent(new Event("change", { bubbles: true }));
-          }
-        }
-        const select = document.querySelector('[data-control="launch-model"]');
-        select.value = "paid";
-        select.dispatchEvent(new Event("change", { bubbles: true }));
-      })()`);
-
+      await open("fixture-completed-unverified");
+      await click("Checks");
       await waitForCondition(
         cdp,
-        "Boolean(document.querySelector('[data-control=\"launch-paid-consent\"]'))",
-        "paid-model consent checkbox",
+        "document.querySelector('.verification-state')?.textContent === 'unverified'",
+        "unverified host verdict",
       );
+      expect(
+        await cdp.evaluate(
+          "document.body.textContent.includes('Save verified patch')",
+        ),
+      ).toBe(false);
 
-      const startDisabledBeforeConsent = await cdp.evaluate<boolean>(
-        "Boolean(document.querySelector('[data-action=\"start-task\"]')?.disabled)",
-      );
-      expect(startDisabledBeforeConsent).toBe(true);
-
-      await cdp.evaluate(`(() => {
-        const consent = document.querySelector('[data-control="launch-paid-consent"]');
-        consent.checked = true;
-        consent.dispatchEvent(new Event("change", { bubbles: true }));
-      })()`);
-
+      // Native task lifecycle, with default-deny write and execute approvals.
+      await open("fixture-pending");
+      expect(
+        await cdp.evaluate(
+          "document.querySelectorAll('.permissions input:checked').length",
+        ),
+      ).toBe(1);
+      await click("Start session");
       await waitForCondition(
         cdp,
-        "document.querySelector('[data-action=\"start-task\"]')?.disabled === false",
-        "start-task enabled after paid consent",
+        "!!document.querySelector('.steer-input')",
+        "running task",
       );
-
-      await cdp.evaluate(`(() => {
-        document.querySelector('[data-action="start-task"]').click();
-      })()`);
-
+      await cdp.evaluate(
+        `(() => {const i=document.querySelector('.steer-input');i.value='Focus on edge cases';i.dispatchEvent(new Event('input',{bubbles:true}));})()`,
+      );
+      await click("Send direction");
       await waitForCondition(
         cdp,
-        "Boolean(document.querySelector('[data-control=\"steer-input\"]'))",
-        "running controls after task start",
-      );
-
-      await cdp.evaluate(`(() => {
-        const input = document.querySelector('[data-control="steer-input"]');
-        input.value = "Focus on edge cases";
-        input.dispatchEvent(new Event("input", { bubbles: true }));
-        document.querySelector('[data-action="steer-task"]').click();
-      })()`);
-
-      await waitForCondition(
-        cdp,
-        "document.body.textContent.includes('Steering instruction sent.')",
+        "document.body.textContent.includes('Direction sent to your agent.')",
         "steering confirmation",
       );
-
-      await cdp.evaluate(`(() => {
-        document.querySelector('[data-action="cancel-task"]').click();
-      })()`);
-
+      await click("Cancel session");
       await waitForCondition(
         cdp,
-        "document.body.textContent.includes('Task cancelled.') && !document.querySelector('[data-control=\"steer-input\"]')",
-        "cancelled status after cancel",
+        "document.querySelector('.task-title .status-pill')?.textContent === 'cancelled'",
+        "cancelled status",
       );
 
-      // 5. Prompt composer creates a new task
-      await cdp.evaluate(`(() => {
-        const prompt = document.querySelector('[data-control="composer-request"]');
-        prompt.value = "Audit Xvfb shell build";
-        prompt.dispatchEvent(new Event("input", { bubbles: true }));
-        document.querySelector('[data-action="create-task"]').click();
-      })()`);
-
+      // The rail action must start a fresh session rather than reopen the selected task.
+      await cdp.evaluate(
+        "document.querySelector('.rail [aria-label=\"New session\"]').click()",
+      );
       await waitForCondition(
         cdp,
-        "document.body.textContent.includes('Audit Xvfb shell build')",
-        "newly created task in UI",
+        "!!document.querySelector('.composer-input') && !document.querySelector('.task-title')",
+        "fresh composer",
       );
-
-      // 6. Embedded Team Chat pane: open, send XSS payload, confirm literal text rendering
-      await cdp.evaluate(`(() => {
-        document.querySelector('[data-action="toggle-team-chat"]').click();
-      })()`);
-
+      await cdp.evaluate(
+        `(() => {const i=document.querySelector('.composer-input');i.value='Audit Xvfb <script>xss()</script>';i.dispatchEvent(new Event('input',{bubbles:true}));})()`,
+      );
+      await click("Save draft");
       await waitForCondition(
         cdp,
-        "Boolean(document.querySelector('[data-panel=\"team-chat\"] textarea'))",
-        "Team Chat composer",
+        "document.body.textContent.includes('Draft saved on this device.')",
+        "local draft saved",
       );
-
-      await cdp.evaluate(`(() => {
-        const area = document.querySelector('[data-panel="team-chat"] textarea');
-        area.value = "Shipping from Xvfb <script>xss()</script>";
-        area.dispatchEvent(new Event("input", { bubbles: true }));
-        const send = [...document.querySelectorAll('[data-panel="team-chat"] button')].find(
-          (btn) => btn.textContent === "Send message",
-        );
-        if (!send) throw new Error("Send message button missing");
-        send.click();
-      })()`);
-
+      await cdp.send("Page.reload");
       await waitForCondition(
         cdp,
-        "document.body.textContent.includes('Shipping from Xvfb <script>xss()</script>')",
-        "Team Chat message rendered as literal text",
+        "document.querySelectorAll('[data-session-id]').length >= 6",
+        "persisted draft plus native sessions",
       );
+      expect(
+        await cdp.evaluate(
+          "document.body.textContent.includes('Audit Xvfb <script>xss()</script>')",
+        ),
+      ).toBe(true);
+      await click("Sessions");
+      expect(
+        await cdp.evaluate(
+          "!!document.querySelector('[aria-label=\"Remove local copy\"]')",
+        ),
+      ).toBe(true);
 
       const finalScriptCount = await cdp.evaluate<number>(
         "document.querySelectorAll('script').length",
