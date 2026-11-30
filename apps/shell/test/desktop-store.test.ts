@@ -2,8 +2,26 @@ import { expect, test } from "bun:test";
 import {
   defaultDesktopData,
   parseDesktopData,
+  serializeDesktopData,
   taskPrompt,
 } from "../src/renderer/desktop-store";
+
+test("rejected model keys never persist in a draft, title, bot, or profile", () => {
+  const data = defaultDesktopData();
+  const pastedKey = `sk-or-v1-${"x".repeat(24)}`;
+  data.profile.name = pastedKey;
+  data.bots[0]!.instructions = pastedKey;
+  data.sessions.push({
+    id: "draft",
+    botId: "mars",
+    title: pastedKey,
+    draft: pastedKey,
+    updatedAt: 1,
+  });
+  const stored = serializeDesktopData(data);
+  expect(stored).not.toContain(pastedKey);
+  expect(stored).toContain("[API key removed]");
+});
 
 test("corrupt or future desktop storage cannot remove the built-in bot", () => {
   for (const value of [

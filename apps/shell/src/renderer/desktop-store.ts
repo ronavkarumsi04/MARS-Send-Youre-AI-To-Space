@@ -110,3 +110,16 @@ export function taskPrompt(bot: Bot, request: string): string {
     ? `Bot instructions:\n${bot.instructions.trim()}\n\nRequest:\n${request.trim()}`
     : request.trim();
 }
+
+export function containsModelKey(value: string): boolean {
+  return /sk-or-v1-[A-Za-z0-9_-]{20,}/.test(value);
+}
+
+/** The native key window is the only credential store, including rejected drafts. */
+export function serializeDesktopData(data: DesktopData): string {
+  return JSON.stringify(data, (_key, value: unknown) =>
+    typeof value === "string"
+      ? value.replace(/sk-or-v1-[A-Za-z0-9_-]{20,}/g, "[API key removed]")
+      : value,
+  );
+}

@@ -10,10 +10,12 @@ import type {
 import type { PatchHandoffApi } from "../shared/patch-handoff";
 import {
   type Bot,
+  containsModelKey,
   type DesktopData,
   defaultDesktopData,
   type LocalSession,
   parseDesktopData,
+  serializeDesktopData,
   taskPrompt,
 } from "./desktop-store";
 import type { ShellDocument } from "./dom";
@@ -167,7 +169,7 @@ export function createDesktopUI(host: DesktopHost) {
   }
   function save() {
     try {
-      host.localStorage?.setItem(STORAGE, JSON.stringify(data));
+      host.localStorage?.setItem(STORAGE, serializeDesktopData(data));
     } catch {
       storageAvailable = false;
     }
@@ -451,6 +453,12 @@ export function createDesktopUI(host: DesktopHost) {
   async function send() {
     if (busy || !draft.trim()) return;
     const text = draft.trim();
+    if (containsModelKey(taskPrompt(activeBot(), text))) {
+      notice =
+        "Remove the API key from your message or bot instructions. Use Settings → Model connection instead. Nothing was sent.";
+      render();
+      return;
+    }
     if (!native) {
       saveDraft();
       notice =
