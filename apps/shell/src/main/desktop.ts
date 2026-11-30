@@ -367,8 +367,8 @@ export async function createDesktop(
     });
     if (result.canceled || !result.filePaths[0]) return;
     const selected = await realpath(result.filePaths[0]);
-    if (selected === source) return;
     if (
+      selected !== source &&
       !(await change(async () => {
         await replacePrivate(projectFile, selected);
         source = selected;
