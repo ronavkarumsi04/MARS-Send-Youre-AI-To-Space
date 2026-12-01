@@ -1,6 +1,7 @@
 import {
   FixtureTeamService,
   fail,
+  type PathSearchMatch,
   ReactionEmojiSchema,
   SendMessageInputSchema,
   type TeamResult,
@@ -59,6 +60,9 @@ const TeamChatParamSchemas = {
       query: z.string().max(512),
       conversation_id: idString.nullable().optional(),
     })
+    .strict(),
+  "team.searchCode": z
+    .object({ query: z.string().trim().min(1).max(200) })
     .strict(),
   "team.switchViewer": z
     .object({
@@ -124,6 +128,7 @@ export function createTeamChatBridge(
     if (!listed.ok) return listed;
     const authenticatedViewer = currentViewer();
     if (!authenticatedViewer) return fail("unauthorized");
+    await service.prepareMentionIndex?.();
     return {
       ok: true,
       value: {
@@ -220,6 +225,37 @@ export function createTeamChatBridge(
               p.query,
               p.conversation_id,
             );
+          }
+          case "team.searchCode": {
+            const { query } = parsed.data as z.infer<
+              (typeof TeamChatParamSchemas)["team.searchCode"]
+            >;
+            const findPaths = service.searchPaths?.bind(service);
+            if (!findPaths || !service.capabilities.references)
+              return { ok: true, value: [] };
+            await service.prepareMentionIndex?.();
+            const matches: PathSearchMatch[] = [];
+            const repos = service.mentionIndex(activeViewer).repos.slice(0, 8);
+            const results = await Promise.all(
+              repos.map(({ repo_id, commit_sha }) =>
+                findPaths(activeViewer, {
+                  repo_id,
+                  commit_sha,
+                  query,
+                  limit: 8,
+                }),
+              ),
+            );
+            for (const result of results) {
+              if (result.ok) matches.push(...result.value);
+            }
+            const failure = results.find((result) => !result.ok);
+            return failure && matches.length === 0
+              ? failure
+              : {
+                  ok: true,
+                  value: matches.sort((a, b) => a.rank - b.rank).slice(0, 8),
+                };
           }
           case "team.switchViewer": {
             if (service.currentUser !== undefined) return fail("forbidden");

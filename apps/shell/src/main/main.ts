@@ -52,13 +52,16 @@ app.enableSandbox();
 const trustedOrigin = "mars-shell://app";
 const indexPage = `${trustedOrigin}/index.html`;
 const recoveryPage = `${trustedOrigin}/recovery.html`;
-const teamChat = createDesktopTeamChat();
+let desktop: Awaited<ReturnType<typeof createDesktop>> | undefined;
+const teamChat = createDesktopTeamChat(process.env, () => {
+  const root = desktop?.ideContext()?.root;
+  return root ? [root] : [];
+});
 delete process.env.MARS_DESKTOP_TEAM_TOKEN;
 const managed = app.isPackaged && !explicitConnection();
 const primary = !managed || app.requestSingleInstanceLock();
 if (!primary) app.quit();
 let mainWindow: BrowserWindow | undefined;
-let desktop: Awaited<ReturnType<typeof createDesktop>> | undefined;
 let shuttingDown = false;
 
 app.on("second-instance", () => {

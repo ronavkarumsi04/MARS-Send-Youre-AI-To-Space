@@ -1,4 +1,9 @@
-import type { MentionIndex, ReferenceInput } from "@mars/team-chat";
+import type {
+  MentionIndex,
+  PathSearchMatch,
+  ReferenceInput,
+  TeamResult,
+} from "@mars/team-chat";
 import {
   chipLabel,
   mentionCandidates,
@@ -51,6 +56,9 @@ type Options = {
   index: MentionIndex;
   references: ReferenceInput[];
   agents: TeamAgent[];
+  searchPaths?:
+    | ((query: string) => Promise<TeamResult<PathSearchMatch[]>>)
+    | undefined;
   onReferences: (refs: ReferenceInput[]) => void;
   onMention: (text: string) => void;
 };
@@ -120,16 +128,39 @@ export function renderReferenceComposer(
     "aria-label": "Mention candidates",
   });
   let open = false;
+  let version = 0;
+  let searchTimer: ReturnType<typeof setTimeout> | undefined;
+  const cancelSearch = () => {
+    clearTimeout(searchTimer);
+    return ++version;
+  };
   const close = () => {
     open = false;
+    cancelSearch();
     panel.setAttribute("hidden", "");
     toggle.setAttribute("aria-expanded", "false");
   };
-  const drawResults = () => {
+  const drawResults = (matches: PathSearchMatch[] = [], hint?: string) => {
     // @MARS is an execution invocation, not a passive mention. The desktop
     // bridge has no preview/consent operation, so never offer it here.
+    const codeRepos = matches.flatMap(({ repo_id, commit_sha, path }) => {
+      const repo = options.index.repos.find((item) => item.repo_id === repo_id);
+      return repo
+        ? [
+            {
+              ...repo,
+              commit_sha,
+              files: [{ path, line_count: 0, symbols: [] }],
+            },
+          ]
+        : [];
+    });
     const candidates = mentionCandidates(
-      { ...options.index, agent_available: false },
+      {
+        ...options.index,
+        repos: [...options.index.repos, ...codeRepos],
+        agent_available: false,
+      },
       query.value ?? "",
       null,
     );
@@ -201,10 +232,28 @@ export function renderReferenceComposer(
               doc,
               "p",
               { class: "muted" },
-              "No accessible matches. Code quotes appear when a repository is connected; use path:10-20 for exact lines.",
+              hint ??
+                "No accessible matches. Code quotes appear when a repository is connected; use path:10-20 for exact lines.",
             ),
           ]),
     );
+  };
+  const updateResults = () => {
+    const request = cancelSearch();
+    const path = (query.value ?? "").trim().replace(/:\d+(?:-\d+)?$/, "");
+    const search = options.searchPaths;
+    const willSearch = Boolean(search && path && options.index.repos.length);
+    drawResults(
+      [],
+      willSearch ? "Searching accessible repositories…" : undefined,
+    );
+    if (!search || !willSearch) return;
+    searchTimer = setTimeout(async () => {
+      const response = await search(path).catch(() => undefined);
+      if (!open || request !== version) return;
+      if (response?.ok) drawResults(response.value);
+      else drawResults([], "Could not search code paths. Try again.");
+    }, 200);
   };
   toggle.addEventListener("click", () => {
     if (open) {
@@ -214,10 +263,10 @@ export function renderReferenceComposer(
     open = true;
     panel.removeAttribute("hidden");
     toggle.setAttribute("aria-expanded", "true");
-    drawResults();
+    updateResults();
     query.focus();
   });
-  query.addEventListener("input", drawResults);
+  query.addEventListener("input", updateResults);
   query.addEventListener("keydown", (event) => {
     if ((event as typeof event & { key?: string }).key === "Escape") {
       close();

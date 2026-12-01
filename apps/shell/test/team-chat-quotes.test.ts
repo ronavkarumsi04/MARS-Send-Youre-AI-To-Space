@@ -1,20 +1,26 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   MAX_REFERENCES_PER_MESSAGE,
+  type ReferenceInput,
   type SendMessageInput,
 } from "@mars/team-chat";
+import { createRepoRegistry } from "../../../packages/code-refs/src";
 import {
   createDevAuthenticator,
   createTeamStore,
   serveTeam,
 } from "../../../packages/team/src";
-import { createTeamChatBridge } from "../src/main/team-chat-bridge";
+import {
+  createTeamChatBridge,
+  type TeamChatBridge,
+} from "../src/main/team-chat-bridge";
 import { createDesktopTeamChat } from "../src/main/team-chat-connection";
 import { createController } from "../src/renderer/controller";
 import {
+  renderReferenceComposer,
   renderTeamAgents,
   teamAgentsFromContext,
 } from "../src/renderer/reference-composer";
@@ -151,8 +157,7 @@ function type(el: MiniElement, value: string) {
   el.value = value;
   el.dispatch("input");
 }
-function team(disconnected = false) {
-  const bridge = createTeamChatBridge({ disconnected });
+function withTeamApi(bridge: TeamChatBridge) {
   return Object.fromEntries(
     TEAM_CHAT_METHODS.map((method) => [
       method,
@@ -160,6 +165,154 @@ function team(disconnected = false) {
     ]),
   ) as TeamChatBridgeApi;
 }
+function team(disconnected = false) {
+  return withTeamApi(createTeamChatBridge({ disconnected }));
+}
+
+test.skipIf(!Bun.which("git"))(
+  "connected desktop finds and sends an authorized code range at the current project commit",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "mars-team-desktop-refs-"));
+    const root = join(dir, "repo");
+    const file = "source.ts";
+    const token = crypto.randomUUID();
+    const actor = { team_id: "desktop", user_id: "alice" };
+    const observer = { ...actor, user_id: "bob" };
+    const store = createTeamStore({ rootDir: join(dir, "state") });
+    const repos = createRepoRegistry();
+    const server = serveTeam({
+      port: 0,
+      store,
+      repos,
+      authenticator: createDevAuthenticator([
+        { token, user_id: actor.user_id, team_ids: [actor.team_id] },
+        {
+          token: `${token}-observer`,
+          user_id: observer.user_id,
+          team_ids: [observer.team_id],
+        },
+      ]),
+    });
+    try {
+      await mkdir(root);
+      await writeFile(join(root, file), "first\nsecond\nthird\n");
+      const git = (...args: string[]) => {
+        const result = Bun.spawnSync(
+          [
+            "git",
+            "-C",
+            root,
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+            ...args,
+          ],
+          {
+            env: {
+              PATH: process.env.PATH,
+              HOME: dir,
+              GIT_CONFIG_NOSYSTEM: "1",
+              GIT_CONFIG_GLOBAL: "/dev/null",
+            },
+          },
+        );
+        if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+        return result.stdout.toString().trim();
+      };
+      git("init");
+      git("add", file);
+      git("commit", "-m", "fixture");
+      const sha = git("rev-parse", "HEAD");
+      await repos.register({ repo_id: "repo", dir: root, label: "Repo" });
+      store.setEnabled(true);
+      store.setTeamMember({ ...actor, role: "admin" });
+      store.setTeamMember({ ...observer, role: "member" });
+      store.setRepo({ team_id: actor.team_id, repo_id: "repo", label: "Repo" });
+      store.setRepoAccess({ ...actor, repo_id: "repo" });
+      const conversation = store.createDm(actor, "create-refs-dm", {
+        peer_user_id: observer.user_id,
+      }).conversation;
+      const connect = (token: string) =>
+        withTeamApi(
+          createDesktopTeamChat(
+            {
+              MARS_DESKTOP_TEAM_URL: String(server.url),
+              MARS_DESKTOP_TEAM_TOKEN: token,
+            },
+            () => [root],
+          ),
+        );
+      const api = connect(token);
+      const bootstrap = await api["team.state"]({});
+      if (!bootstrap.ok) throw new Error("Code quote bootstrap failed");
+      expect(bootstrap.value.mention_index.repos).toEqual([
+        { repo_id: "repo", name: "Repo", commit_sha: sha, files: [] },
+      ]);
+      const denied = connect(`${token}-observer`);
+      expect((await denied["team.state"]({})).ok).toBe(true);
+      expect(await denied["team.searchCode"]({ query: file })).toEqual({
+        ok: true,
+        value: [],
+      });
+      const doc = new MiniDocument();
+      let references: ReferenceInput[] = [];
+      doc.root.append(
+        renderReferenceComposer(doc, {
+          index: bootstrap.value.mention_index,
+          references,
+          agents: [],
+          searchPaths: (query) => api["team.searchCode"]({ query }),
+          onMention() {},
+          onReferences: (next) => {
+            references = next;
+          },
+        }),
+      );
+      node(doc, "data-focus-key", "team-reference-toggle").click();
+      type(node(doc, "data-focus-key", "reference-query"), `${file}:1-2`);
+      const key = `repo@${sha}:${file}:1-2`;
+      const candidate = () =>
+        findAll(
+          doc.root,
+          (el) => el.getAttribute("data-reference-candidate") === key,
+        )[0];
+      for (let attempt = 0; attempt < 20 && !candidate(); attempt++)
+        await Bun.sleep(50);
+      node(doc, "data-reference-candidate", key).click();
+      expect(references).toEqual([
+        {
+          kind: "range",
+          repo_id: "repo",
+          commit_sha: sha,
+          path: file,
+          line_start: 1,
+          line_end: 2,
+          symbol: null,
+        },
+      ]);
+      expect(
+        await api["team.send"]({
+          input: {
+            conversation_id: conversation.conversation_id,
+            client_message_id: crypto.randomUUID(),
+            body: "Review this committed range",
+            reply_to: null,
+            references,
+          },
+        }),
+      ).toMatchObject({ ok: true, value: { sequence: 1 } });
+    } finally {
+      await server.stop(true);
+      store.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+);
 async function setup(api = team()) {
   const doc = new MiniDocument();
   const controller = createController(

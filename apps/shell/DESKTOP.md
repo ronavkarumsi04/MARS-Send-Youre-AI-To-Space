@@ -64,7 +64,9 @@ service's base URL and `MARS_DESKTOP_TEAM_TOKEN` supplied by your launcher or
 secret manager. The desktop only accepts loopback by default. To opt in to a
 remote service, use HTTPS and set `MARS_DESKTOP_TEAM_ALLOW_REMOTE=1`. Without a
 connection there are no conversations or demo messages. The token is used by
-the main process only.
+the main process only. With an authorized repository and its checkout open in
+MARS, use **Mention / quote code** to find a path at the current commit. Add a
+suffix such as `source.ts:10-20` to quote only those lines.
 
 **Knowledge.** The graph shows saved session evidence. To enable code graphs
 in the bundled workbench, set `MARS_DESKTOP_GRAPHIFY_WRAPPER` to the absolute

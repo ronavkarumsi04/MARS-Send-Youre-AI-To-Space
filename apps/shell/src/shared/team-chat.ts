@@ -2,6 +2,7 @@ import type {
   ConversationPage,
   ConversationSummary,
   MentionIndex,
+  PathSearchMatch,
   ReactionEmoji,
   ReactionView,
   ReferencePreview,
@@ -23,6 +24,7 @@ export const TEAM_CHAT_METHODS = [
   "team.setReaction",
   "team.resolveReference",
   "team.search",
+  "team.searchCode",
   "team.switchViewer",
 ] as const;
 
@@ -70,6 +72,7 @@ export type TeamChatParams = {
   };
   "team.resolveReference": { message_id: string; reference_id: string };
   "team.search": { query: string; conversation_id?: string | null };
+  "team.searchCode": { query: string };
   "team.switchViewer": { viewer: string };
 };
 
@@ -82,6 +85,7 @@ export type TeamChatResults = {
   "team.setReaction": { reactions: ReactionView[] };
   "team.resolveReference": ReferencePreview;
   "team.search": SearchResult;
+  "team.searchCode": PathSearchMatch[];
   "team.switchViewer": TeamChatBootstrapState;
 };
 

@@ -930,6 +930,11 @@ export class RpcTeamService implements TeamService {
     };
   }
 
+  async prepareMentionIndex(): Promise<void> {
+    if (this.serverCapabilities.references)
+      await this.refreshWorkspaceGit(this.openWorkspaceDirs());
+  }
+
   searchPaths(
     _viewer: string,
     input: {

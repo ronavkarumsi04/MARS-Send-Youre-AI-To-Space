@@ -554,6 +554,9 @@ export function createTeamChatController(
     return {
       ...teamState,
       agents: agents,
+      ...(teamChat && teamState.capabilities?.references
+        ? { searchPaths: teamChat["team.searchCode"] }
+        : {}),
       onClose: () => {
         closeTeamChat();
         onClose();
