@@ -368,6 +368,7 @@ export async function createDesktop(
     if (result.canceled || !result.filePaths[0]) return;
     const selected = await realpath(result.filePaths[0]);
     if (
+      selected !== source &&
       !(await change(async () => {
         await replacePrivate(projectFile, selected);
         source = selected;
@@ -529,6 +530,7 @@ export async function createDesktop(
       {
         label: "Open Demo Project",
         click: () => {
+          if (source === demo) return;
           void change(async () => {
             await rm(projectFile, { force: true });
             source = demo;
@@ -538,6 +540,7 @@ export async function createDesktop(
       {
         label: "Open Verification Example",
         click: () => {
+          if (source === verification.source) return;
           void change(async () => {
             await replacePrivate(projectFile, verification.source);
             source = verification.source;

@@ -28,7 +28,7 @@ import {
   VERIFICATION_IMAGE,
 } from "../src/main/verification-example";
 import { createAssistantPreloadApi } from "../src/preload/assistant";
-import { startShell } from "../src/renderer/app";
+import { startShell } from "../src/renderer/workbench-test-adapter";
 import { BRIDGE_METHODS, type ShellBridge } from "../src/shared/methods";
 import { findAll, MiniDocument } from "./mini-dom";
 
@@ -157,6 +157,15 @@ esac
   return {
     bridge,
     desktop,
+    async openProject(label: string) {
+      const item = Array.isArray(menu)
+        ? menu.find((item) => item.label === label)
+        : undefined;
+      if (!item?.click)
+        throw new Error(`Project menu item not found: ${label}`);
+      Reflect.apply(item.click, undefined, []);
+      while (desktop.isChanging()) await Bun.sleep(1);
+    },
     switchContext: () => writeFile(contextFile, newHost),
     verifiedHosts: async () =>
       (await readFile(probeLog, "utf8")).trim().split("\n"),
@@ -180,6 +189,31 @@ esac
     windowReloads: () => windowReloads,
   };
 }
+
+test.skipIf(process.platform === "win32")(
+  "reopening the current built-in project keeps the renderer and conversation alive",
+  async () => {
+    await withDesktop(async (fixture) => {
+      const verificationChat = fixture.desktop.chatContext();
+      await fixture.openProject("Open Verification Example");
+      expect(fixture.windowReloads()).toBe(0);
+      expect(fixture.desktop.chatContext().signal).toBe(
+        verificationChat.signal,
+      );
+      expect(verificationChat.signal.aborted).toBe(false);
+
+      await fixture.openProject("Open Demo Project");
+      expect(fixture.windowReloads()).toBe(1);
+      expect(verificationChat.signal.aborted).toBe(true);
+      const demoChat = fixture.desktop.chatContext();
+      await fixture.openProject("Open Demo Project");
+      expect(fixture.windowReloads()).toBe(1);
+      expect(fixture.desktop.chatContext().signal).toBe(demoChat.signal);
+      expect(demoChat.signal.aborted).toBe(false);
+    });
+  },
+  30_000,
+);
 
 test.skipIf(process.platform === "win32")(
   "switching Docker contexts replaces a ready desktop workbench and refreshes the composer without discarding drafts",
