@@ -79,6 +79,10 @@ export async function buildShell(outdir: string): Promise<void> {
     resolve(root, "src/renderer/knowledge.css"),
     resolve(rendererDir, "knowledge.css"),
   );
+  await copyFile(
+    resolve(root, "src/renderer/team-chat.css"),
+    resolve(rendererDir, "team-chat.css"),
+  );
   for (const icon of ["orbit.svg", "navigation.svg"])
     await copyFile(resolve(root, "assets", icon), resolve(rendererDir, icon));
   for (const face of [

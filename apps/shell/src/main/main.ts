@@ -177,7 +177,11 @@ app.on("ready", async () => {
     ),
     senderPolicy,
   );
-  registerTeamChatBridge(ipcMain, createTeamChatBridge(), senderPolicy);
+  registerTeamChatBridge(
+    ipcMain,
+    createTeamChatBridge({ disconnected: true }),
+    senderPolicy,
+  );
   registerAssistantBridge(
     ipcMain,
     createAssistant({

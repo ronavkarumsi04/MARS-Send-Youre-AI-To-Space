@@ -46,6 +46,7 @@ export function resolveAppAsset(
     "/renderer.js": "text/javascript; charset=utf-8",
     "/shell.css": "text/css; charset=utf-8",
     "/knowledge.css": "text/css; charset=utf-8",
+    "/team-chat.css": "text/css; charset=utf-8",
     "/orbit.svg": "image/svg+xml",
     "/navigation.svg": "image/svg+xml",
     "/settings.html": "text/html; charset=utf-8",
