@@ -326,7 +326,6 @@ export interface TeamService {
     conversationId?: string | null,
   ): MaybePromise<TeamResult<SearchResult>>;
   mentionIndex(viewer: string): MentionIndex;
-  prepareMentionIndex?(): Promise<void>;
   /** Optional server-backed path search for `@` code quoting at a pinned commit. */
   searchPaths?(
     viewer: string,

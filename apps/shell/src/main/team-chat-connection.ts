@@ -27,5 +27,8 @@ export function createDesktopTeamChat(
     ),
     workspaceRoots ? { workspaceRoots } : undefined,
   );
-  return createTeamChatBridge({ service });
+  return createTeamChatBridge({
+    service,
+    searchCode: (query) => service.searchWorkspacePaths(query),
+  });
 }

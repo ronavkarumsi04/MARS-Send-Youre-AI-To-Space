@@ -813,7 +813,10 @@ export class RpcTeamService implements TeamService {
     return typeof roots === "function" ? roots() : (roots ?? [process.cwd()]);
   }
 
-  private async refreshWorkspaceGit(dirs: readonly string[]): Promise<void> {
+  private async refreshWorkspaceGit(
+    dirs: readonly string[],
+    fresh = false,
+  ): Promise<void> {
     const now = (this.options.now ?? Date.now)();
     const read = this.options.readGit ?? readGit;
     const active = new Set(dirs);
@@ -827,7 +830,8 @@ export class RpcTeamService implements TeamService {
           entry = { checkout: null, expires: 0 };
           this.workspaceGit.set(dir, entry);
         }
-        if (entry.pending || entry.expires > now) return entry.pending;
+        if (entry.pending || (!fresh && entry.expires > now))
+          return entry.pending;
         const current = entry;
         current.pending = Promise.resolve()
           .then(async () => {
@@ -930,9 +934,76 @@ export class RpcTeamService implements TeamService {
     };
   }
 
-  async prepareMentionIndex(): Promise<void> {
-    if (this.serverCapabilities.references)
-      await this.refreshWorkspaceGit(this.openWorkspaceDirs());
+  searchWorkspacePaths(
+    query: string,
+  ): Promise<TeamResult<(PathSearchMatch & { repo_name: string })[]>> {
+    return this.guard(null, async () => {
+      await this.identity();
+      if (!this.serverCapabilities.references) return [];
+      const [root] = this.openWorkspaceDirs();
+      if (!root) return [];
+      await this.refreshWorkspaceGit([root], true);
+      const checkout = this.workspaceGit.get(root)?.checkout;
+      if (!checkout?.sha) return [];
+      const commit_sha = checkout.sha;
+      const repos = [...this.repos.values()];
+      const named = (name: string | null) =>
+        repos.filter((repo) =>
+          [repo.repo_id, repo.label].some(
+            (value) => value.trim().toLowerCase() === name,
+          ),
+        );
+      const byOrigin = named(checkout.origin);
+      const byFolder = named(basename(root).trim().toLowerCase());
+      const candidates = byOrigin.length
+        ? byOrigin
+        : byFolder.length
+          ? byFolder
+          : repos;
+      // An alias may have no matching name. Probe in bounded batches for a repo
+      // that recognizes this exact checkout, never a previously quoted commit.
+      const concurrency = 8;
+      for (let offset = 0; offset < candidates.length; offset += concurrency) {
+        const results = await Promise.all(
+          candidates.slice(offset, offset + concurrency).map(async (repo) => {
+            try {
+              const result = await this.client.searchPaths({
+                repo_id: repo.repo_id,
+                commit_sha,
+                query,
+              });
+              return result.state === "ok"
+                ? result.matches.slice(0, 8).map(({ path, rank }) => ({
+                    repo_id: repo.repo_id,
+                    repo_name: repo.label,
+                    commit_sha,
+                    path,
+                    rank,
+                  }))
+                : null;
+            } catch (error) {
+              const code = teamErrorCode(error);
+              // The authorized list can outlive a registration or permission.
+              if (
+                code === "forbidden" ||
+                code === "not_found" ||
+                code === "unavailable"
+              )
+                return null;
+              throw error;
+            }
+          }),
+        );
+        if (
+          this.openWorkspaceDirs()[0] !== root ||
+          this.head(root) !== commit_sha
+        )
+          return [];
+        const match = results.find((result) => result !== null);
+        if (match) return match;
+      }
+      return [];
+    });
   }
 
   searchPaths(

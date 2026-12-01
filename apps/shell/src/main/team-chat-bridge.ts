@@ -1,7 +1,6 @@
 import {
   FixtureTeamService,
   fail,
-  type PathSearchMatch,
   ReactionEmojiSchema,
   SendMessageInputSchema,
   type TeamResult,
@@ -12,6 +11,7 @@ import {
   isTeamChatMethod,
   type TeamChatBootstrapState,
   type TeamChatMethod,
+  type TeamCodeMatch,
 } from "../shared/team-chat";
 
 const idString = z.string().min(1).max(256);
@@ -80,6 +80,7 @@ export interface TeamChatBridgeOptions {
   viewer?: string;
   /** Desktop startup must not silently substitute the sample team's activity. */
   disconnected?: boolean;
+  searchCode?: (query: string) => Promise<TeamResult<TeamCodeMatch[]>>;
 }
 
 export function createTeamChatBridge(
@@ -128,7 +129,6 @@ export function createTeamChatBridge(
     if (!listed.ok) return listed;
     const authenticatedViewer = currentViewer();
     if (!authenticatedViewer) return fail("unauthorized");
-    await service.prepareMentionIndex?.();
     return {
       ok: true,
       value: {
@@ -230,32 +230,9 @@ export function createTeamChatBridge(
             const { query } = parsed.data as z.infer<
               (typeof TeamChatParamSchemas)["team.searchCode"]
             >;
-            const findPaths = service.searchPaths?.bind(service);
-            if (!findPaths || !service.capabilities.references)
-              return { ok: true, value: [] };
-            await service.prepareMentionIndex?.();
-            const matches: PathSearchMatch[] = [];
-            const repos = service.mentionIndex(activeViewer).repos.slice(0, 8);
-            const results = await Promise.all(
-              repos.map(({ repo_id, commit_sha }) =>
-                findPaths(activeViewer, {
-                  repo_id,
-                  commit_sha,
-                  query,
-                  limit: 8,
-                }),
-              ),
-            );
-            for (const result of results) {
-              if (result.ok) matches.push(...result.value);
-            }
-            const failure = results.find((result) => !result.ok);
-            return failure && matches.length === 0
-              ? failure
-              : {
-                  ok: true,
-                  value: matches.sort((a, b) => a.rank - b.rank).slice(0, 8),
-                };
+            return options.searchCode
+              ? await options.searchCode(query)
+              : { ok: true, value: [] };
           }
           case "team.switchViewer": {
             if (service.currentUser !== undefined) return fail("forbidden");

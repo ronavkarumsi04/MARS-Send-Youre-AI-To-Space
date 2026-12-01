@@ -65,7 +65,7 @@ Workbench bridge methods (the whitelist):
 - Read methods (9): `workbench.describe`, `tasks.list`, `tasks.inspect`, `tasks.events`, `tasks.artifact`, `tasks.diff`, `tasks.verification`, `tasks.evidence`, `tasks.journal`.
 - Write / lifecycle methods (6): `tasks.create`, `tasks.start`, `tasks.resume`, `tasks.steer`, `tasks.cancel`, `tasks.export`.
 
-Team Chat bridge methods (the whitelist, separate `mars-shell:team-chat` IPC channel): `team.state`, `team.open`, `team.send`, `team.markRead`, `team.setPinned`, `team.setReaction`, `team.resolveReference`, `team.search`, `team.switchViewer`.
+Team Chat bridge methods (the whitelist, separate `mars-shell:team-chat` IPC channel): `team.state`, `team.open`, `team.send`, `team.markRead`, `team.setPinned`, `team.setReaction`, `team.resolveReference`, `team.search`, `team.searchCode`, `team.switchViewer`.
 
 Anything outside the allowlists is answered `refused` without contacting the workbench.
 

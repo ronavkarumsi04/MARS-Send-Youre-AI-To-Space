@@ -29,6 +29,7 @@ export const TEAM_CHAT_METHODS = [
 ] as const;
 
 export type TeamChatMethod = (typeof TEAM_CHAT_METHODS)[number];
+export type TeamCodeMatch = PathSearchMatch & { repo_name: string };
 
 const TEAM_CHAT_METHOD_SET: ReadonlySet<string> = new Set(TEAM_CHAT_METHODS);
 
@@ -85,7 +86,7 @@ export type TeamChatResults = {
   "team.setReaction": { reactions: ReactionView[] };
   "team.resolveReference": ReferencePreview;
   "team.search": SearchResult;
-  "team.searchCode": PathSearchMatch[];
+  "team.searchCode": TeamCodeMatch[];
   "team.switchViewer": TeamChatBootstrapState;
 };
 
