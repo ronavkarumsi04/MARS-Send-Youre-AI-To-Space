@@ -126,23 +126,26 @@ test("desktop inspection retries the legacy payload after an older host returns 
       transport: createLoopbackTransport({
         url,
         token: TOKEN,
-        fetch: async (input, init) => {
-          const request = JSON.parse(String(init.body));
-          if (request.method === "tasks.inspect") {
-            attempts.push(request.params);
-            if (request.params.include_context_map)
-              return Response.json(
-                {
-                  error: {
-                    code: "invalid_request",
-                    message: "Invalid workbench request.",
+        fetch: Object.assign(
+          async (input: RequestInfo | URL, init?: RequestInit) => {
+            const request = JSON.parse(String(init?.body));
+            if (request.method === "tasks.inspect") {
+              attempts.push(request.params);
+              if (request.params.include_context_map)
+                return Response.json(
+                  {
+                    error: {
+                      code: "invalid_request",
+                      message: "Invalid workbench request.",
+                    },
                   },
-                },
-                { status: 400 },
-              );
-          }
-          return fetch(input, init);
-        },
+                  { status: 400 },
+                );
+            }
+            return fetch(input, init);
+          },
+          { preconnect: fetch.preconnect },
+        ),
       }),
     });
     const api = Object.fromEntries(
