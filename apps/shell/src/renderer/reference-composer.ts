@@ -1,5 +1,8 @@
 import type { MentionIndex, ReferenceInput } from "@mars/team-chat";
-import { MAX_PATH_LENGTH } from "../../../../packages/code-refs/src/path-rules";
+import {
+  MAX_PATH_LENGTH,
+  normalizePathSearchText,
+} from "../../../../packages/code-refs/src/path-rules";
 import {
   chipLabel,
   MAX_MENTION_CANDIDATES,
@@ -46,8 +49,7 @@ function codeQuery(value: string) {
 }
 
 function codeSearchPrefix(path: string) {
-  // Match the service's normalization before applying its UTF-16 limit.
-  const normalized = path.normalize("NFC").toLowerCase();
+  const normalized = normalizePathSearchText(path);
   let prefix = normalized.slice(0, TEAM_CHAT_MAX_CODE_QUERY_CHARS);
   const last = prefix.charCodeAt(prefix.length - 1);
   if (last >= 0xd800 && last <= 0xdbff) prefix = prefix.slice(0, -1);
