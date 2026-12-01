@@ -1751,6 +1751,56 @@ test("shutdown during queued steering delivery leaves the instruction available 
   await replacement.close();
 });
 
+test("paid launch rejects a quote from a previous host before any execution", async () => {
+  const f = await fixture();
+  const file = join(f.root, ".mars", "models.json");
+  const config = JSON.parse(await Bun.file(file).text());
+  config.models[0].pricing = {
+    free: false,
+    inputPerMTokUsd: 3,
+    outputPerMTokUsd: 30,
+  };
+  config.policy = { allowPaid: true };
+  await writeFile(file, JSON.stringify(config));
+  const registry = await loadModelRegistry({
+    cwd: f.root,
+    home: f.root,
+    env: { FIXTURE_KEY: "dummy-not-live" },
+  });
+  const api = await f.makeHost(registry);
+  cleanup.push(() => api.close());
+  const paid = task();
+  paid.budget.max_usd = 5;
+  await api.create(context(), paid);
+  const params = {
+    task_id: "task",
+    expected_revision: 0,
+    model_id: "fixture/free",
+    approvals: { read: true, write: false, execute: false },
+    approved_model_pricing: {
+      model_id: "fixture/free",
+      provider_id: "fixture",
+      input_per_million_usd: 3,
+      output_per_million_usd: 15,
+    },
+  };
+  await expect(api.start(context(), params)).rejects.toMatchObject({
+    code: "conflict",
+  });
+  expect((await api.inspect(context(), "task")).status).toBe("pending");
+  expect(f.sessions).toHaveLength(0);
+  await api.start(context(), {
+    ...params,
+    approved_model_pricing: {
+      ...params.approved_model_pricing,
+      output_per_million_usd: 30,
+    },
+  });
+  expect(f.sessions).toHaveLength(1);
+  required(f.sessions[0]).finish("completed");
+  await required(f.sessions[0]).disposed;
+});
+
 test("usage never misrepresents a paid budget reservation as measured billing", async () => {
   const f = await fixture();
   const file = join(f.root, ".mars", "models.json");

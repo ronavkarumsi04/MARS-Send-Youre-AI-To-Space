@@ -950,6 +950,16 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
       expect(await cdp.evaluate("window.marsUITest.starts[0].model_id")).toBe(
         "host-paid-model",
       );
+      expect(
+        await cdp.evaluate(
+          "window.marsUITest.starts[0].approved_model_pricing",
+        ),
+      ).toEqual({
+        model_id: "host-paid-model",
+        provider_id: "fixture",
+        input_per_million_usd: 3,
+        output_per_million_usd: 30,
+      });
 
       await cdp.evaluate(
         "document.querySelector('[aria-label=\"New session\"]').click()",

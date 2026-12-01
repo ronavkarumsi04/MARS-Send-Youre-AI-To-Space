@@ -3128,6 +3128,15 @@ export async function createWorkbenchHost(
         params.model_id ?? routing?.model_id ?? undefined,
         toolsRequired(params.approvals, Boolean(options.collaboration)),
       );
+      const approved = params.approved_model_pricing;
+      if (
+        approved &&
+        (approved.model_id !== model.id ||
+          approved.provider_id !== model.providerId ||
+          approved.input_per_million_usd !== model.pricing.inputPerMTokUsd ||
+          approved.output_per_million_usd !== model.pricing.outputPerMTokUsd)
+      )
+        throw new WorkbenchError("conflict");
       const capacity = optionalInstructionCapacity({
         model,
         budget: coordinatorBudget,

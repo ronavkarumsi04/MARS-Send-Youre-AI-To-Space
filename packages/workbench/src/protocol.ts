@@ -8,6 +8,7 @@ import {
   VerificationViewSchema,
   WorkbenchDescribeFields,
   WorkbenchInspectFields,
+  WorkbenchPaidModelSchema,
   WorkspaceRefSchema,
 } from "@mars/contracts";
 import { z } from "zod";
@@ -147,6 +148,11 @@ export const StartParamsSchema = z
     expected_revision: revision,
     approvals: ApprovalsSchema,
     model_id: id.optional(),
+    /** Exact token rates approved by a client; the host checks these before starting. */
+    approved_model_pricing: WorkbenchPaidModelSchema.extend({
+      input_per_million_usd: z.number().finite().nonnegative(),
+      output_per_million_usd: z.number().finite().nonnegative(),
+    }).optional(),
     /** Host-run checks fixed at launch, outside the model's control; absent means the run is never verified. */
     required_checks: z.array(RequiredCheckSchema).max(32).optional(),
   })

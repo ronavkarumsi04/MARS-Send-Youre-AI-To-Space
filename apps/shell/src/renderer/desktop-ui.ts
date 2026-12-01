@@ -661,11 +661,14 @@ export function createDesktopUI(host: DesktopHost) {
         "This session is not in the current project. Open its project or start a new session.",
       );
     validateModel();
+    const pricing = paidPricing();
     const r = await host.marsWorkbench["tasks.start"]({
       task_id: t.task_id,
       expected_revision: t.revision,
       approvals: { ...approvals },
-      ...(modelChoice === "paid" ? { model_id: paidModelId.trim() } : {}),
+      ...(modelChoice === "paid" && pricing
+        ? { model_id: paidModelId.trim(), approved_model_pricing: pricing }
+        : {}),
       required_checks: approvals.execute
         ? selectedCheckIds.map((id) => ({
             kind: "host_test" as const,
@@ -1223,7 +1226,7 @@ export function createDesktopUI(host: DesktopHost) {
       (model) => model.model_id === paidModelId.trim(),
     );
   }
-  function paidTerms() {
+  function paidPricing() {
     const model = paidModel();
     if (
       !model ||
@@ -1231,7 +1234,21 @@ export function createDesktopUI(host: DesktopHost) {
       model.output_per_million_usd === null
     )
       return;
-    return JSON.stringify([workspaceKey(), model, task()?.budget.max_usd ?? 5]);
+    return {
+      model_id: model.model_id,
+      provider_id: model.provider_id,
+      input_per_million_usd: model.input_per_million_usd,
+      output_per_million_usd: model.output_per_million_usd,
+    };
+  }
+  function paidTerms() {
+    const pricing = paidPricing();
+    if (!pricing) return;
+    return JSON.stringify([
+      workspaceKey(),
+      pricing,
+      task()?.budget.max_usd ?? 5,
+    ]);
   }
   function modelControls() {
     const select = el(
