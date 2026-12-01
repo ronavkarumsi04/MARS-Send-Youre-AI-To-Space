@@ -114,6 +114,7 @@ export function createDesktopUI(host: DesktopHost) {
   let modelChoice: "default" | "paid" = "default";
   let paidModelId = "";
   let paidModelConsent = false;
+  let paidConsentTerms: string | undefined;
   const approvals = { read: true, write: false, execute: false };
   const native = Boolean(host.marsWorkbench);
   let chatConsent = false;
@@ -1199,7 +1200,9 @@ export function createDesktopUI(host: DesktopHost) {
       modelChoice === "paid" &&
       (!description?.policy?.allow_paid ||
         !paidModelId.trim() ||
-        !paidModelConsent)
+        !paidTerms() ||
+        !paidModelConsent ||
+        paidConsentTerms !== paidTerms())
     );
   }
   function validateModel() {
@@ -1208,8 +1211,27 @@ export function createDesktopUI(host: DesktopHost) {
       throw new Error("Paid models are not enabled by this workbench.");
     if (!paidModelId.trim())
       throw new Error("Enter a host-configured paid model ID.");
-    if (!paidModelConsent)
+    if (!paidTerms())
+      throw new Error(
+        "Input and output rates must be configured by the host before paid approval.",
+      );
+    if (!paidModelConsent || paidConsentTerms !== paidTerms())
       throw new Error("Approve paid model usage before starting this session.");
+  }
+  function paidModel() {
+    return description?.paid_models?.find(
+      (model) => model.model_id === paidModelId.trim(),
+    );
+  }
+  function paidTerms() {
+    const model = paidModel();
+    if (
+      !model ||
+      model.input_per_million_usd === null ||
+      model.output_per_million_usd === null
+    )
+      return;
+    return JSON.stringify([workspaceKey(), model, task()?.budget.max_usd ?? 5]);
   }
   function modelControls() {
     const select = el(
@@ -1238,9 +1260,11 @@ export function createDesktopUI(host: DesktopHost) {
     });
     const controls = el("div", { class: "model-launch" }, select);
     if (modelChoice === "paid") {
+      const model = paidModel();
+      const terms = paidTerms();
       const input = el("input", {
         type: "text",
-        maxlength: "200",
+        maxlength: "256",
         placeholder: "Host-configured paid model ID",
         "aria-label": "Paid model ID",
         "data-focus": "paid-model-id",
@@ -1256,16 +1280,25 @@ export function createDesktopUI(host: DesktopHost) {
         el("label", { class: "field" }, "Paid model ID", input),
         el(
           "p",
+          { class: "muted", "data-paid-rates": "" },
+          terms && model
+            ? `${model.model_id} via ${model.provider_id}: input $${model.input_per_million_usd} / 1M tokens · output $${model.output_per_million_usd} / 1M tokens.`
+            : "Input and output rates unavailable. Configure both rates for this model on the host before approving paid usage.",
+        ),
+        el(
+          "p",
           { class: "muted" },
-          `Paid model usage may incur charges within this session's $${task()?.budget.max_usd ?? 5} budget.`,
+          `Approval applies only to this session, within its $${task()?.budget.max_usd ?? 5} budget.`,
         ),
         checkbox(
           "I approve paid model usage for this session",
-          paidModelConsent,
+          paidModelConsent && paidConsentTerms === terms,
           (value) => {
             paidModelConsent = value;
+            paidConsentTerms = value ? terms : undefined;
             render();
           },
+          busy || !terms,
         ),
       );
     }

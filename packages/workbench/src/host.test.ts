@@ -123,6 +123,45 @@ test("workbench event revision matches the package version", async () => {
   expect(WORKBENCH_PACKAGE_VERSION).toBe(manifest.version);
 });
 
+test("describe exposes only configured paid-model token rates, preserving unknown prices", async () => {
+  const f = await fixture();
+  const base = f.registry.models[0];
+  if (!base) throw new Error("Missing model fixture");
+  const registry = f.registry.extend({
+    models: [
+      {
+        ...base,
+        id: "fixture/paid",
+        providerId: "fixture",
+        pricing: { free: false, inputPerMTokUsd: 3, outputPerMTokUsd: 15 },
+      },
+      {
+        ...base,
+        id: "fixture/unknown",
+        providerId: "fixture",
+        pricing: { free: false, inputPerMTokUsd: 0 },
+      },
+    ],
+  });
+  const api = await f.makeHost(registry);
+  cleanup.push(() => api.close());
+  expect((await api.describe()).paid_models).toEqual([
+    {
+      model_id: "fixture/paid",
+      provider_id: "fixture",
+      input_per_million_usd: 3,
+      output_per_million_usd: 15,
+    },
+    {
+      model_id: "fixture/unknown",
+      provider_id: "fixture",
+      input_per_million_usd: 0,
+      output_per_million_usd: null,
+    },
+  ]);
+  expect(f.sessions).toHaveLength(0);
+});
+
 test("read-only describe and inspect expose offline metadata without launching a runtime", async () => {
   const f = await fixture();
   const api = await f.makeHost(

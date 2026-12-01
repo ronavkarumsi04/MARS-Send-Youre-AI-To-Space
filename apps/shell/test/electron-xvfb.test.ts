@@ -883,7 +883,27 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
         ),
       ).toBe(true);
       await cdp.evaluate(
+        "(()=>{const i=document.querySelector('[aria-label=\"Paid model ID\"]');i.value='unknown-model';i.dispatchEvent(new Event('input',{bubbles:true}));})()",
+      );
+      expect(
+        await cdp.evaluate(
+          "document.querySelector('[data-paid-rates]').textContent",
+        ),
+      ).toContain("rates unavailable");
+      expect(
+        await cdp.evaluate(
+          "document.querySelector('.model-launch .check-label input').disabled",
+        ),
+      ).toBe(true);
+      await cdp.evaluate(
         "(()=>{const i=document.querySelector('[aria-label=\"Paid model ID\"]');i.value='host-paid-model';i.dispatchEvent(new Event('input',{bubbles:true}));})()",
+      );
+      expect(
+        await cdp.evaluate(
+          "document.querySelector('[data-paid-rates]').textContent",
+        ),
+      ).toBe(
+        "host-paid-model via fixture: input $3 / 1M tokens · output $15 / 1M tokens.",
       );
       expect(
         await cdp.evaluate(
@@ -892,6 +912,30 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
       ).toBe(true);
       expect(
         await cdp.evaluate("document.body.textContent.includes('$5 budget')"),
+      ).toBe(true);
+      await cdp.evaluate(
+        "(()=>{const i=document.querySelector('.model-launch .check-label input');i.checked=true;i.dispatchEvent(new Event('change',{bubbles:true}));})()",
+      );
+      expect(
+        await cdp.evaluate(
+          "Array.from(document.querySelectorAll('button')).find(b=>b.textContent.includes('Start session')).disabled",
+        ),
+      ).toBe(false);
+      await cdp.evaluate("window.marsUITest.setPaidOutputRate(30)");
+      await waitForCondition(
+        cdp,
+        "document.querySelector('[data-paid-rates]').textContent.includes('output $30 / 1M tokens')",
+        "updated host model rates",
+      );
+      expect(
+        await cdp.evaluate(
+          "document.querySelector('.model-launch .check-label input').checked",
+        ),
+      ).toBe(false);
+      expect(
+        await cdp.evaluate(
+          "Array.from(document.querySelectorAll('button')).find(b=>b.textContent.includes('Start session')).disabled",
+        ),
       ).toBe(true);
       await cdp.evaluate(
         "(()=>{const i=document.querySelector('.model-launch .check-label input');i.checked=true;i.dispatchEvent(new Event('change',{bubbles:true}));Array.from(document.querySelectorAll('button')).find(b=>b.textContent.includes('Start session')).click();})()",

@@ -2953,6 +2953,20 @@ export async function createWorkbenchHost(
         },
         graph: null,
         vault,
+        paid_models: options.registry.models
+          .filter(
+            (model) =>
+              !model.pricing.free &&
+              model.id.length <= 256 &&
+              model.providerId.length <= 256,
+          )
+          .slice(0, 1000)
+          .map((model) => ({
+            model_id: model.id,
+            provider_id: model.providerId,
+            input_per_million_usd: model.pricing.inputPerMTokUsd ?? null,
+            output_per_million_usd: model.pricing.outputPerMTokUsd ?? null,
+          })),
         providers: options.registry.providers.map((provider) => {
           const cached = options.providerStatus?.[provider.id];
           return WorkbenchProviderSchema.parse({

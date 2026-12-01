@@ -49,6 +49,7 @@ const starts: ParamsFor<"tasks.start">[] = [];
 const sent: AssistantRequest[] = [];
 let project = "first-project";
 let changed: (() => void) | undefined;
+let paidOutputRate = 15;
 const chats: AssistantSession[] = [
   {
     id: "01234567-89ab-4cde-8fab-0123456789ab",
@@ -91,6 +92,14 @@ const bridge = {
       workspaceLabel: project,
       capabilities: { execute: false, checkpoint: false },
       policy: { allow_paid: true, allow_screen_capture: false },
+      paid_models: [
+        {
+          model_id: "host-paid-model",
+          provider_id: "fixture",
+          input_per_million_usd: 3,
+          output_per_million_usd: paidOutputRate,
+        },
+      ],
       providers: [],
     },
   }),
@@ -153,6 +162,7 @@ declare global {
       artifactCalls: typeof artifactCalls;
       eventCursors: typeof eventCursors;
       starts: typeof starts;
+      setPaidOutputRate(value: number): void;
       changeProject(name: string): void;
     };
   }
@@ -163,6 +173,9 @@ window.marsUITest = {
   artifactCalls,
   eventCursors,
   starts,
+  setPaidOutputRate(value: number) {
+    paidOutputRate = value;
+  },
   changeProject(name) {
     project = name;
     changed?.();

@@ -68,6 +68,20 @@ export const WorkbenchDescribeFields = {
   graph: WorkbenchGraphSchema.nullable().optional(),
   vault: WorkbenchVaultSchema.nullable().optional(),
   providers: z.array(WorkbenchProviderSchema).max(1000).optional(),
+  /** Credential-free, host-configured token rates for explicit paid-model consent. */
+  paid_models: z
+    .array(
+      z
+        .object({
+          model_id: id,
+          provider_id: id,
+          input_per_million_usd: z.number().finite().nonnegative().nullable(),
+          output_per_million_usd: z.number().finite().nonnegative().nullable(),
+        })
+        .strict(),
+    )
+    .max(1000)
+    .optional(),
   /** Host-defined checks a client may select at Start, by id only. */
   checks: z.array(HostCheckSummarySchema).max(64).optional(),
 };
