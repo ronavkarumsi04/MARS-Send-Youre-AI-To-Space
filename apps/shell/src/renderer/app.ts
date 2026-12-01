@@ -1,4 +1,5 @@
 import type { AssistantApi } from "../shared/assistant";
+import type { IdeApi } from "../shared/ide";
 import type { ShellBridge } from "../shared/methods";
 import type { PatchHandoffApi } from "../shared/patch-handoff";
 import type { TeamChatBridgeApi } from "../shared/team-chat";
@@ -12,6 +13,7 @@ type ShellGlobal = {
   marsWorkbench?: ShellBridge;
   marsTeamChat?: TeamChatBridgeApi;
   marsAssistant?: AssistantApi;
+  marsIde?: IdeApi;
   marsExtensions?: ExtensionsApi;
   marsWelcome?: WelcomeApi;
   marsPatchHandoff?: PatchHandoffApi;
@@ -40,6 +42,7 @@ export function startShell(shell: ShellGlobal) {
     },
     shell.marsPatchHandoff,
     (phase) => intro?.inspect(phase),
+    shell.marsIde,
   );
   if (shell.marsWelcome)
     intro = mountWelcomeIntro(

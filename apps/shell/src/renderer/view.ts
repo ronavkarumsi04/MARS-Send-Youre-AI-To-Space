@@ -1478,7 +1478,7 @@ export function renderShell(
       h(doc, "strong", {}, state.describe?.workspaceLabel ?? "Local workspace"),
     ),
     state.assistant ? destination("chat", "Chat") : null,
-    destination("ide", "IDE"),
+    destination("ide", "Editor"),
     destination("tasks", "Sessions"),
     destination("knowledge", "Knowledge"),
     state.assistant ? destination("extensions", "Extensions") : null,
