@@ -1,14 +1,15 @@
-import type {
-  MentionIndex,
-  PathSearchMatch,
-  ReferenceInput,
-  TeamResult,
-} from "@mars/team-chat";
+import type { MentionIndex, ReferenceInput, TeamResult } from "@mars/team-chat";
 import {
   chipLabel,
+  MAX_MENTION_CANDIDATES,
+  type MentionCandidate,
   mentionCandidates,
 } from "../../../../packages/team-chat/src/mentions";
-import { TEAM_CHAT_MAX_REFERENCES_PER_MESSAGE } from "../shared/team-chat";
+import { ReferenceInputSchema } from "../../../../packages/team-chat/src/schemas";
+import {
+  TEAM_CHAT_MAX_REFERENCES_PER_MESSAGE,
+  type TeamCodeMatch,
+} from "../shared/team-chat";
 import { h, type ShellDocument, type ShellElement } from "./dom";
 
 /** Only records supplied by the workbench; never infer agents from messages. */
@@ -16,6 +17,48 @@ export interface TeamAgent {
   id: string;
   role: string;
   parent_id: string | null;
+}
+
+function codeQuery(value: string) {
+  const query = value.trim();
+  const range = /:(\d+)(?:-(\d+))?$/.exec(query);
+  return range
+    ? {
+        path: query.slice(0, range.index).trimEnd(),
+        start: Number(range[1]),
+        end: Number(range[2] ?? range[1]),
+      }
+    : { path: query, start: null, end: null };
+}
+
+function codeCandidate(
+  match: TeamCodeMatch,
+  { start, end }: ReturnType<typeof codeQuery>,
+): MentionCandidate[] {
+  const { repo_name, repo_id, commit_sha, path } = match;
+  const kind = start === null ? "file" : "range";
+  const reference = ReferenceInputSchema.safeParse({
+    kind,
+    repo_id,
+    commit_sha,
+    path,
+    line_start: start,
+    line_end: end,
+    symbol: null,
+  });
+  if (!reference.success) return [];
+  const label = kind === "range" ? `${path}:${start}-${end}` : path;
+  return [
+    {
+      kind,
+      repo_id,
+      repo_name,
+      label,
+      key: `${repo_id}@${commit_sha}:${label}`,
+      detail: `${repo_name} @ ${commit_sha.slice(0, 7)}`,
+      reference: reference.data,
+    },
+  ];
 }
 
 /** Accept additive context-map records from newer workbenches, not synthetic roles. */
@@ -57,7 +100,7 @@ type Options = {
   references: ReferenceInput[];
   agents: TeamAgent[];
   searchPaths?:
-    | ((query: string) => Promise<TeamResult<PathSearchMatch[]>>)
+    | ((query: string) => Promise<TeamResult<TeamCodeMatch[]>>)
     | undefined;
   onReferences: (refs: ReferenceInput[]) => void;
   onMention: (text: string) => void;
@@ -140,30 +183,24 @@ export function renderReferenceComposer(
     panel.setAttribute("hidden", "");
     toggle.setAttribute("aria-expanded", "false");
   };
-  const drawResults = (matches: PathSearchMatch[] = [], hint?: string) => {
+  const drawResults = (matches: TeamCodeMatch[] = [], hint?: string) => {
     // @MARS is an execution invocation, not a passive mention. The desktop
     // bridge has no preview/consent operation, so never offer it here.
-    const codeRepos = matches.flatMap(({ repo_id, commit_sha, path }) => {
-      const repo = options.index.repos.find((item) => item.repo_id === repo_id);
-      return repo
-        ? [
-            {
-              ...repo,
-              commit_sha,
-              files: [{ path, line_count: 0, symbols: [] }],
-            },
-          ]
-        : [];
-    });
-    const candidates = mentionCandidates(
-      {
-        ...options.index,
-        repos: [...options.index.repos, ...codeRepos],
-        agent_available: false,
-      },
-      query.value ?? "",
+    const value = query.value ?? "";
+    const request = codeQuery(value);
+    const local = mentionCandidates(
+      { ...options.index, agent_available: false },
+      value,
       null,
     );
+    const candidates = [
+      ...new Map(
+        [
+          ...local,
+          ...matches.flatMap((match) => codeCandidate(match, request)),
+        ].map((candidate) => [candidate.key, candidate] as const),
+      ).values(),
+    ].slice(0, MAX_MENTION_CANDIDATES);
     const nodes = candidates.map((candidate) => {
       const button = h(
         doc,
@@ -240,9 +277,9 @@ export function renderReferenceComposer(
   };
   const updateResults = () => {
     const request = cancelSearch();
-    const path = (query.value ?? "").trim().replace(/:\d+(?:-\d+)?$/, "");
+    const { path } = codeQuery(query.value ?? "");
     const search = options.searchPaths;
-    const willSearch = Boolean(search && path && options.index.repos.length);
+    const willSearch = Boolean(search && path);
     drawResults(
       [],
       willSearch ? "Searching accessible repositories…" : undefined,

@@ -170,15 +170,18 @@ function team(disconnected = false) {
 }
 
 test.skipIf(!Bun.which("git"))(
-  "connected desktop finds and sends an authorized code range at the current project commit",
+  "connected desktop quotes Unicode ranges and follows an aliased project across commits with a low server limit",
   async () => {
     const dir = await mkdtemp(join(tmpdir(), "mars-team-desktop-refs-"));
-    const root = join(dir, "repo");
-    const file = "source.ts";
+    const root = join(dir, "aliased-checkout");
+    const file = "Café notes.ts".normalize("NFD");
     const token = crypto.randomUUID();
     const actor = { team_id: "desktop", user_id: "alice" };
     const observer = { ...actor, user_id: "bob" };
-    const store = createTeamStore({ rootDir: join(dir, "state") });
+    const store = createTeamStore({
+      rootDir: join(dir, "state"),
+      limits: { max_search_hits: 1 },
+    });
     const repos = createRepoRegistry();
     const server = serveTeam({
       port: 0,
@@ -196,6 +199,7 @@ test.skipIf(!Bun.which("git"))(
     try {
       await mkdir(root);
       await writeFile(join(root, file), "first\nsecond\nthird\n");
+      await writeFile(join(root, "other notes.ts"), "other\n");
       const git = (...args: string[]) => {
         const result = Bun.spawnSync(
           [
@@ -225,13 +229,18 @@ test.skipIf(!Bun.which("git"))(
         return result.stdout.toString().trim();
       };
       git("init");
-      git("add", file);
+      git("add", ".");
       git("commit", "-m", "fixture");
       const sha = git("rev-parse", "HEAD");
       await repos.register({ repo_id: "repo", dir: root, label: "Repo" });
       store.setEnabled(true);
       store.setTeamMember({ ...actor, role: "admin" });
       store.setTeamMember({ ...observer, role: "member" });
+      for (let i = 0; i < 9; i++) {
+        const repo_id = `other-${i}`;
+        store.setRepo({ team_id: actor.team_id, repo_id, label: repo_id });
+        store.setRepoAccess({ ...actor, repo_id });
+      }
       store.setRepo({ team_id: actor.team_id, repo_id: "repo", label: "Repo" });
       store.setRepoAccess({ ...actor, repo_id: "repo" });
       const conversation = store.createDm(actor, "create-refs-dm", {
@@ -250,9 +259,10 @@ test.skipIf(!Bun.which("git"))(
       const api = connect(token);
       const bootstrap = await api["team.state"]({});
       if (!bootstrap.ok) throw new Error("Code quote bootstrap failed");
-      expect(bootstrap.value.mention_index.repos).toEqual([
-        { repo_id: "repo", name: "Repo", commit_sha: sha, files: [] },
-      ]);
+      expect(await api["team.searchCode"]({ query: "notes" })).toMatchObject({
+        ok: true,
+        value: [{ repo_id: "repo", commit_sha: sha }],
+      });
       const denied = connect(`${token}-observer`);
       expect((await denied["team.state"]({})).ok).toBe(true);
       expect(await denied["team.searchCode"]({ query: file })).toEqual({
@@ -274,14 +284,14 @@ test.skipIf(!Bun.which("git"))(
         }),
       );
       node(doc, "data-focus-key", "team-reference-toggle").click();
-      type(node(doc, "data-focus-key", "reference-query"), `${file}:1-2`);
+      type(node(doc, "data-focus-key", "reference-query"), "Café notes.ts:1-2");
       const key = `repo@${sha}:${file}:1-2`;
       const candidate = () =>
         findAll(
           doc.root,
           (el) => el.getAttribute("data-reference-candidate") === key,
         )[0];
-      for (let attempt = 0; attempt < 20 && !candidate(); attempt++)
+      for (let attempt = 0; attempt < 40 && !candidate(); attempt++)
         await Bun.sleep(50);
       node(doc, "data-reference-candidate", key).click();
       expect(references).toEqual([
@@ -306,6 +316,23 @@ test.skipIf(!Bun.which("git"))(
           },
         }),
       ).toMatchObject({ ok: true, value: { sequence: 1 } });
+      await writeFile(join(root, "new-at-head.ts"), "new\n");
+      git("add", "new-at-head.ts");
+      git("commit", "-m", "new HEAD");
+      expect(await api["team.searchCode"]({ query: "new-at-head.ts" })).toEqual(
+        {
+          ok: true,
+          value: [
+            {
+              repo_id: "repo",
+              repo_name: "Repo",
+              commit_sha: git("rev-parse", "HEAD"),
+              path: "new-at-head.ts",
+              rank: 0,
+            },
+          ],
+        },
+      );
     } finally {
       await server.stop(true);
       store.close();
