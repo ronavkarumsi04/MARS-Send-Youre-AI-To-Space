@@ -1,4 +1,4 @@
-import type { MentionIndex, ReferenceInput, TeamResult } from "@mars/team-chat";
+import type { MentionIndex, ReferenceInput } from "@mars/team-chat";
 import {
   chipLabel,
   MAX_MENTION_CANDIDATES,
@@ -7,7 +7,11 @@ import {
 } from "../../../../packages/team-chat/src/mentions";
 import { ReferenceInputSchema } from "../../../../packages/team-chat/src/schemas";
 import {
+  TEAM_CHAT_CODE_REPO_ID_PATTERN,
+  TEAM_CHAT_MAX_CODE_QUERY_CHARS,
+  TEAM_CHAT_MAX_CODE_REPO_ID_CHARS,
   TEAM_CHAT_MAX_REFERENCES_PER_MESSAGE,
+  type TeamChatBridgeApi,
   type TeamCodeMatch,
 } from "../shared/team-chat";
 import { h, type ShellDocument, type ShellElement } from "./dom";
@@ -20,15 +24,24 @@ export interface TeamAgent {
 }
 
 function codeQuery(value: string) {
-  const query = value.trim();
+  const input = value.trim();
+  const separator = input.indexOf("::");
+  const prefix = separator > 0 ? input.slice(0, separator) : "";
+  const repo_id =
+    prefix.length <= TEAM_CHAT_MAX_CODE_REPO_ID_CHARS &&
+    TEAM_CHAT_CODE_REPO_ID_PATTERN.test(prefix)
+      ? prefix
+      : undefined;
+  const query = repo_id ? input.slice(separator + 2).trim() : input;
   const range = /:(\d+)(?:-(\d+))?$/.exec(query);
   return range
     ? {
         path: query.slice(0, range.index).trimEnd(),
+        repo_id,
         start: Number(range[1]),
         end: Number(range[2] ?? range[1]),
       }
-    : { path: query, start: null, end: null };
+    : { path: query, repo_id, start: null, end: null };
 }
 
 function codeCandidate(
@@ -99,9 +112,7 @@ type Options = {
   index: MentionIndex;
   references: ReferenceInput[];
   agents: TeamAgent[];
-  searchPaths?:
-    | ((query: string) => Promise<TeamResult<TeamCodeMatch[]>>)
-    | undefined;
+  searchPaths?: TeamChatBridgeApi["team.searchCode"] | undefined;
   onReferences: (refs: ReferenceInput[]) => void;
   onMention: (text: string) => void;
 };
@@ -163,7 +174,12 @@ export function renderReferenceComposer(
     class: "reference-query",
     placeholder: "Person, agent, file, symbol, or path:10-20",
     "aria-label": "Find a person, agent, or code reference",
-    maxlength: "200",
+    maxlength: String(
+      TEAM_CHAT_MAX_CODE_QUERY_CHARS +
+        TEAM_CHAT_MAX_CODE_REPO_ID_CHARS +
+        "::".length +
+        ":10000000-10000000".length,
+    ),
     "data-focus-key": "reference-query",
   });
   const results = h(doc, "div", {
@@ -277,7 +293,7 @@ export function renderReferenceComposer(
   };
   const updateResults = () => {
     const request = cancelSearch();
-    const { path } = codeQuery(query.value ?? "");
+    const { path, repo_id } = codeQuery(query.value ?? "");
     const search = options.searchPaths;
     const willSearch = Boolean(search && path);
     drawResults(
@@ -286,7 +302,9 @@ export function renderReferenceComposer(
     );
     if (!search || !willSearch) return;
     searchTimer = setTimeout(async () => {
-      const response = await search(path).catch(() => undefined);
+      const response = await search({ query: path, repo_id }).catch(
+        () => undefined,
+      );
       if (!open || request !== version) return;
       if (response?.ok) drawResults(response.value);
       else drawResults([], "Could not search code paths. Try again.");

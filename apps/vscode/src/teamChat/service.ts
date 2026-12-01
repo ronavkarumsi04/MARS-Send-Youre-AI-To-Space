@@ -936,6 +936,7 @@ export class RpcTeamService implements TeamService {
 
   searchWorkspacePaths(
     query: string,
+    repoId?: string,
   ): Promise<TeamResult<(PathSearchMatch & { repo_name: string })[]>> {
     return this.guard(null, async () => {
       await this.identity();
@@ -946,9 +947,6 @@ export class RpcTeamService implements TeamService {
       const checkout = this.workspaceGit.get(root)?.checkout;
       if (!checkout?.sha) return [];
       const commit_sha = checkout.sha;
-      const qualified = /^([A-Za-z0-9_.-]{1,64})::(.+)$/.exec(query);
-      const requested = qualified?.[1];
-      const pathQuery = qualified?.[2] ?? query;
       const folder = basename(root).trim().toLowerCase();
       const priority = (repo: { repo_id: string; label: string }) => {
         const names = [repo.repo_id, repo.label].map((name) =>
@@ -961,7 +959,7 @@ export class RpcTeamService implements TeamService {
             : 2;
       };
       const candidates = [...this.repos.values()]
-        .filter((repo) => !requested || repo.repo_id === requested)
+        .filter((repo) => !repoId || repo.repo_id === repoId)
         .sort((a, b) => priority(a) - priority(b));
       // Names only order the search. Git confirms the exact commit, including
       // aliases and forks that the message audience may access independently.
@@ -978,7 +976,7 @@ export class RpcTeamService implements TeamService {
               const result = await this.client.searchPaths({
                 repo_id: repo.repo_id,
                 commit_sha,
-                query: pathQuery,
+                query,
               });
               return result.state === "ok"
                 ? result.matches

@@ -175,6 +175,7 @@ test.skipIf(!Bun.which("git"))(
     const dir = await mkdtemp(join(tmpdir(), "mars-team-desktop-refs-"));
     const root = join(dir, "aliased-checkout");
     const file = "Café notes.ts".normalize("NFD");
+    const longFile = `long/${"n".repeat(251)}`;
     const token = crypto.randomUUID();
     const actor = { team_id: "desktop", user_id: "alice" };
     const observer = { ...actor, user_id: "bob" };
@@ -200,6 +201,9 @@ test.skipIf(!Bun.which("git"))(
       await mkdir(root);
       await writeFile(join(root, file), "first\nsecond\nthird\n");
       await writeFile(join(root, "other notes.ts"), "other\n");
+      await writeFile(join(root, "2026"), "numeric name\n");
+      await mkdir(join(root, "long"));
+      await writeFile(join(root, longFile), "one\ntwo\n");
       const git = (...args: string[]) => {
         const result = Bun.spawnSync(
           [
@@ -287,7 +291,7 @@ test.skipIf(!Bun.which("git"))(
         value: [],
       });
       expect(
-        await api["team.searchCode"]({ query: "repo-fork::notes" }),
+        await api["team.searchCode"]({ repo_id: "repo-fork", query: "notes" }),
       ).toMatchObject({
         ok: true,
         value: [{ repo_id: "repo-fork", commit_sha: sha }],
@@ -299,7 +303,7 @@ test.skipIf(!Bun.which("git"))(
           index: bootstrap.value.mention_index,
           references,
           agents: [],
-          searchPaths: (query) => api["team.searchCode"]({ query }),
+          searchPaths: api["team.searchCode"],
           onMention() {},
           onReferences: (next) => {
             references = next;
@@ -307,19 +311,32 @@ test.skipIf(!Bun.which("git"))(
         }),
       );
       node(doc, "data-focus-key", "team-reference-toggle").click();
-      type(node(doc, "data-focus-key", "reference-query"), "Café notes.ts:1-2");
+      const query = node(doc, "data-focus-key", "reference-query");
+      const waitForCandidate = async (key: string) => {
+        const candidate = () =>
+          findAll(
+            doc.root,
+            (el) => el.getAttribute("data-reference-candidate") === key,
+          )[0];
+        for (let attempt = 0; attempt < 40 && !candidate(); attempt++)
+          await Bun.sleep(50);
+        return node(doc, "data-reference-candidate", key);
+      };
+      type(query, "repo-fork::2026");
+      await waitForCandidate(`repo-fork@${sha}:2026`);
+      const longQuery = `repo-fork::${longFile}:1-2`;
+      expect(Number(query.getAttribute("maxlength"))).toBeGreaterThanOrEqual(
+        longQuery.length,
+      );
+      type(query, longQuery);
+      await waitForCandidate(`repo-fork@${sha}:${longFile}:1-2`);
+      type(query, "Café notes.ts:1-2");
       const key = `repo-fork@${sha}:${file}:1-2`;
-      const candidate = () =>
-        findAll(
-          doc.root,
-          (el) => el.getAttribute("data-reference-candidate") === key,
-        )[0];
-      for (let attempt = 0; attempt < 40 && !candidate(); attempt++)
-        await Bun.sleep(50);
+      const candidate = await waitForCandidate(key);
       expect(
         node(doc, "data-reference-candidate", `repo@${sha}:${file}:1-2`),
       ).toBeDefined();
-      node(doc, "data-reference-candidate", key).click();
+      candidate.click();
       expect(references).toEqual([
         {
           kind: "range",

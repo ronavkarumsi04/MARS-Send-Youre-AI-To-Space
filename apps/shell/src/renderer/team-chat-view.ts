@@ -520,7 +520,6 @@ export function renderTeamChatPane(
     }
   });
 
-  const searchPaths = state.searchPaths;
   const referenceComposer = renderReferenceComposer(doc, {
     index: {
       ...state.mentionIndex,
@@ -529,7 +528,7 @@ export function renderTeamChatPane(
     },
     references,
     agents: state.agents ?? [],
-    searchPaths: searchPaths ? (query) => searchPaths({ query }) : undefined,
+    searchPaths: state.searchPaths,
     onReferences: (next) => {
       references = next;
       state.onDraftChange?.(composerInput.value ?? "", references);

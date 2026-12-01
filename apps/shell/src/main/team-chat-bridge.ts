@@ -9,9 +9,12 @@ import {
 import { z } from "zod";
 import {
   isTeamChatMethod,
+  TEAM_CHAT_CODE_REPO_ID_PATTERN,
+  TEAM_CHAT_MAX_CODE_QUERY_CHARS,
+  TEAM_CHAT_MAX_CODE_REPO_ID_CHARS,
   type TeamChatBootstrapState,
+  type TeamChatBridgeApi,
   type TeamChatMethod,
-  type TeamCodeMatch,
 } from "../shared/team-chat";
 
 const idString = z.string().min(1).max(256);
@@ -62,7 +65,14 @@ const TeamChatParamSchemas = {
     })
     .strict(),
   "team.searchCode": z
-    .object({ query: z.string().trim().min(1).max(200) })
+    .object({
+      query: z.string().trim().min(1).max(TEAM_CHAT_MAX_CODE_QUERY_CHARS),
+      repo_id: z
+        .string()
+        .max(TEAM_CHAT_MAX_CODE_REPO_ID_CHARS)
+        .regex(TEAM_CHAT_CODE_REPO_ID_PATTERN)
+        .optional(),
+    })
     .strict(),
   "team.switchViewer": z
     .object({
@@ -80,7 +90,7 @@ export interface TeamChatBridgeOptions {
   viewer?: string;
   /** Desktop startup must not silently substitute the sample team's activity. */
   disconnected?: boolean;
-  searchCode?: (query: string) => Promise<TeamResult<TeamCodeMatch[]>>;
+  searchCode?: TeamChatBridgeApi["team.searchCode"];
 }
 
 export function createTeamChatBridge(
@@ -227,11 +237,11 @@ export function createTeamChatBridge(
             );
           }
           case "team.searchCode": {
-            const { query } = parsed.data as z.infer<
+            const input = parsed.data as z.infer<
               (typeof TeamChatParamSchemas)["team.searchCode"]
             >;
             return options.searchCode
-              ? await options.searchCode(query)
+              ? await options.searchCode(input)
               : { ok: true, value: [] };
           }
           case "team.switchViewer": {

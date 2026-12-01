@@ -29,6 +29,7 @@ export function createDesktopTeamChat(
   );
   return createTeamChatBridge({
     service,
-    searchCode: (query) => service.searchWorkspacePaths(query),
+    searchCode: ({ query, repo_id }) =>
+      service.searchWorkspacePaths(query, repo_id),
   });
 }

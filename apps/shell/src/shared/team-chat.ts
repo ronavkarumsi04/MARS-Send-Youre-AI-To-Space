@@ -44,6 +44,10 @@ export const TEAM_CHAT_MAX_MESSAGE_CHARS = 4000;
 export const TEAM_CHAT_MAX_REFERENCES_PER_MESSAGE = 8;
 /** Mirrors `MAX_SEARCH_QUERY_CHARS` from `@mars/team-chat` (asserted in tests). */
 export const TEAM_CHAT_MAX_SEARCH_CHARS = 200;
+/** The Team references RPC limits the path query independently of its locator. */
+export const TEAM_CHAT_MAX_CODE_QUERY_CHARS = 256;
+export const TEAM_CHAT_MAX_CODE_REPO_ID_CHARS = 64;
+export const TEAM_CHAT_CODE_REPO_ID_PATTERN = /^[A-Za-z0-9_.-]+$/;
 export const TEAM_CHAT_GLOBAL = "marsTeamChat";
 
 export type TeamChatBootstrapState = {
@@ -73,7 +77,7 @@ export type TeamChatParams = {
   };
   "team.resolveReference": { message_id: string; reference_id: string };
   "team.search": { query: string; conversation_id?: string | null };
-  "team.searchCode": { query: string };
+  "team.searchCode": { query: string; repo_id?: string | undefined };
   "team.switchViewer": { viewer: string };
 };
 
