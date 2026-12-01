@@ -1,3 +1,4 @@
+import { diffChars } from "diff";
 import type { IdeApi, IdeRequest, IdeResult } from "../shared/ide";
 import { h, type ShellDocument, type ShellElement } from "./dom";
 import { IdeHistory } from "./ide-history";
@@ -8,6 +9,37 @@ import {
   renderIde,
   updateIdeEditor,
 } from "./ide-view";
+
+const normalizeLineEndings = (text: string) => text.replace(/\r\n?/g, "\n");
+
+function restoreLineEndings(text: string, tab: IdeTab): string | undefined {
+  const endings = tab.savedWithLineEndings.match(/\r\n?|\n/g) ?? [];
+  const first = endings[0] ?? "\n";
+  if (endings.every((ending) => ending === first))
+    return text.replace(/\n/g, first);
+
+  // Map surviving newlines to the original bytes; only new lines take a
+  // nearby style. Don't silently rewrite mixed endings if the diff is capped.
+  const changes = diffChars(tab.saved, text, {
+    maxEditLength: 4096,
+    timeout: 100,
+  });
+  if (!changes) return undefined;
+  let index = 0;
+  return changes
+    .map((change) => {
+      if (change.removed) {
+        index += change.value.match(/\n/g)?.length ?? 0;
+        return "";
+      }
+      return change.value.replace(/\n/g, () =>
+        change.added
+          ? (endings[index - 1] ?? endings[index] ?? first)
+          : (endings[index++] ?? first),
+      );
+    })
+    .join("");
+}
 
 function initial(): IdeViewState {
   return {
@@ -114,7 +146,11 @@ export function createIdeController(
     }
     try {
       const key = `mars-ide-drafts:${workspace}`;
-      if (drafts.length) storage.setItem(key, JSON.stringify(drafts));
+      if (drafts.length)
+        storage.setItem(
+          key,
+          JSON.stringify(drafts.map(({ saved: _saved, ...draft }) => draft)),
+        );
       else storage.removeItem(key);
       return true;
     } catch {
@@ -135,13 +171,13 @@ export function createIdeController(
           !tab ||
           typeof tab.path !== "string" ||
           typeof tab.text !== "string" ||
-          typeof tab.saved !== "string" ||
-          !/^[a-f0-9]{64}$/.test(tab.hash) ||
-          !["\n", "\r\n"].includes(tab.eol)
+          typeof tab.savedWithLineEndings !== "string" ||
+          !/^[a-f0-9]{64}$/.test(tab.hash)
         )
           continue;
         state.tabs.push({
           ...tab,
+          saved: normalizeLineEndings(tab.savedWithLineEndings),
           line: 1,
           column: 1,
           selectionStart: 0,
@@ -357,11 +393,11 @@ export function createIdeController(
           );
           continue;
         }
-        tab.text = file.file.text.replace(/\r\n/g, "\n");
+        tab.text = normalizeLineEndings(file.file.text);
         editors.delete(tab.path);
         tab.saved = tab.text;
         tab.hash = file.file.hash;
-        tab.eol = file.file.text.includes("\r\n") ? "\r\n" : "\n";
+        tab.savedWithLineEndings = file.file.text;
         tab.selectionStart = Math.min(tab.selectionStart, tab.text.length);
         tab.selectionEnd = Math.min(tab.selectionEnd, tab.text.length);
       }
@@ -422,9 +458,9 @@ export function createIdeController(
     if (result.ok && result.kind === "file") {
       const tab: IdeTab = {
         ...result.file,
-        text: result.file.text.replace(/\r\n/g, "\n"),
-        saved: result.file.text.replace(/\r\n/g, "\n"),
-        eol: result.file.text.includes("\r\n") ? "\r\n" : "\n",
+        text: normalizeLineEndings(result.file.text),
+        saved: normalizeLineEndings(result.file.text),
+        savedWithLineEndings: result.file.text,
         line: 1,
         column: 1,
         selectionStart: 0,
@@ -479,16 +515,25 @@ export function createIdeController(
       tab.text === tab.saved
     )
       return;
+    const text = tab.text;
+    const fileText = restoreLineEndings(text, tab);
+    if (fileText === undefined) {
+      show(
+        "This edit is too large to preserve mixed line endings. Copy your edits or save smaller changes.",
+        true,
+      );
+      render();
+      return;
+    }
     const stamp = generation;
     state.saving = true;
-    const text = tab.text;
     history(tab).boundary();
     updateDirty();
     const result = await call({
       action: "save",
       workspace,
       path: tab.path,
-      text: tab.eol === "\r\n" ? text.replace(/\n/g, "\r\n") : text,
+      text: fileText,
       hash: tab.hash,
     });
     if (disposed || stamp !== generation) return;
@@ -496,6 +541,7 @@ export function createIdeController(
     if (result.ok && result.kind === "file") {
       tab.hash = result.file.hash;
       tab.saved = text;
+      tab.savedWithLineEndings = fileText;
       show(`Saved ${tab.path}.`);
       if (state.mode === "changes") void refreshChanges();
     } else if (!result.ok) show(result.error, true);

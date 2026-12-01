@@ -146,6 +146,28 @@ test("save preserves CRLF and native editor identity; tab switches retain buffer
   }
 });
 
+test("saving preserves mixed line endings across multiple edits and saves", async () => {
+  const f = fixture();
+  try {
+    f.files.set("src/main.ts", "alpha\r\nbeta\ngamma\r\ndelta\nepsilon");
+    await f.open();
+    f.edit("Alpha\nbeta\ngamma\nDelta\nepsilon");
+    f.key("save").click();
+    await tick();
+    expect(f.files.get("src/main.ts")).toBe(
+      "Alpha\r\nbeta\ngamma\r\nDelta\nepsilon",
+    );
+    f.edit("Alpha\nbeta\ninserted\ngamma\nDelta\nepsilon");
+    f.key("save").click();
+    await tick();
+    expect(f.files.get("src/main.ts")).toBe(
+      "Alpha\r\nbeta\ninserted\ngamma\r\nDelta\nepsilon",
+    );
+  } finally {
+    f.controller.dispose();
+  }
+});
+
 test("unavailable/switching projects cannot discard drafts; reopening restores only that project's buffers", async () => {
   const f = fixture();
   try {
