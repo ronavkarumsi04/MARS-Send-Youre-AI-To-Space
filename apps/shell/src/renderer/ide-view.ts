@@ -10,6 +10,7 @@ import { h, type ShellDocument, type ShellElement } from "./dom";
 export type IdeTab = IdeFile & {
   saved: string;
   savedWithLineEndings: string;
+  recovered?: boolean;
   line: number;
   column: number;
   selectionStart: number;
@@ -572,6 +573,26 @@ function terminal(
   );
 }
 
+export function updateIdeNotice(root: ShellElement, state: IdeViewState) {
+  const notice = root.querySelectorAll("[data-ide-notice]")[0];
+  if (!notice) return;
+  const recovered = state.tabs.some(
+    (tab) => tab.recovered && tab.text !== tab.saved,
+  )
+    ? "Recovered unsaved edits from the desktop profile. Review or save them before continuing."
+    : "";
+  const message =
+    state.error ?? [state.notice, recovered].filter(Boolean).join(" ");
+  if (notice.textContent !== message) notice.textContent = message;
+  notice.setAttribute(
+    "class",
+    state.error ? "ide-notice ide-error" : "ide-notice",
+  );
+  notice.setAttribute("role", state.error ? "alert" : "status");
+  if (message) notice.removeAttribute("hidden");
+  else notice.setAttribute("hidden", "");
+}
+
 export function renderIde(
   doc: ShellDocument,
   state: IdeViewState,
@@ -633,17 +654,7 @@ export function renderIde(
         ),
       ),
     ),
-    state.error || state.notice
-      ? h(
-          doc,
-          "div",
-          {
-            class: `ide-notice${state.error ? " ide-error" : ""}`,
-            role: state.error ? "alert" : "status",
-          },
-          state.error ?? state.notice,
-        )
-      : null,
+    h(doc, "div", { "data-ide-notice": "" }),
     h(
       doc,
       "nav",
@@ -879,5 +890,6 @@ export function renderIde(
         ),
       ),
     );
+  updateIdeNotice(root, state);
   return root;
 }

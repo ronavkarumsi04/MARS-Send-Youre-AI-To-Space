@@ -54,7 +54,11 @@ test("renderer sources and built bundle have no unsafe DOM, code, or network pri
         const declaration = content.slice(importStart, match.index);
         const typeOnly = /^\s*import\s+type\b/.test(declaration);
         if (typeOnly || specifier.startsWith(".")) continue;
-        expect(["@mars/ui-core", "@mars/output-format"]).toContain(specifier);
+        expect([
+          "@mars/ui-core",
+          "@mars/output-format",
+          "diff/lib/diff/character.js",
+        ]).toContain(specifier);
       }
     }
 

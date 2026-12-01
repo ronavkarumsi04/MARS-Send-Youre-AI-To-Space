@@ -1,4 +1,4 @@
-import { diffChars } from "diff";
+import { diffChars } from "diff/lib/diff/character.js";
 import type { IdeApi, IdeRequest, IdeResult } from "../shared/ide";
 import { h, type ShellDocument, type ShellElement } from "./dom";
 import { IdeHistory } from "./ide-history";
@@ -8,6 +8,7 @@ import {
   type IdeViewState,
   renderIde,
   updateIdeEditor,
+  updateIdeNotice,
 } from "./ide-view";
 
 const normalizeLineEndings = (text: string) => text.replace(/\r\n?/g, "\n");
@@ -159,7 +160,11 @@ export function createIdeController(
       if (drafts.length)
         storage.setItem(
           key,
-          JSON.stringify(drafts.map(({ saved: _saved, ...draft }) => draft)),
+          JSON.stringify(
+            drafts.map(
+              ({ saved: _saved, recovered: _recovered, ...draft }) => draft,
+            ),
+          ),
         );
       else storage.removeItem(key);
       return true;
@@ -188,17 +193,14 @@ export function createIdeController(
         state.tabs.push({
           ...tab,
           saved: normalizeLineEndings(tab.savedWithLineEndings),
+          recovered: true,
           line: 1,
           column: 1,
           selectionStart: 0,
           selectionEnd: 0,
         });
       }
-      if (state.tabs.length) {
-        state.active = state.tabs[0]?.path ?? "";
-        state.notice =
-          "Recovered unsaved edits from the desktop profile. Review or save them before continuing.";
-      }
+      if (state.tabs.length) state.active = state.tabs[0]?.path ?? "";
     } catch {
       state.error = "Unsaved draft recovery was unavailable.";
     }
@@ -552,6 +554,7 @@ export function createIdeController(
       tab.hash = result.file.hash;
       tab.saved = text;
       tab.savedWithLineEndings = fileText;
+      delete tab.recovered;
       show(`Saved ${tab.path}.`);
       if (state.mode === "changes") void refreshChanges();
     } else if (!result.ok) show(result.error, true);
@@ -726,10 +729,13 @@ export function createIdeController(
     edit(text, typing = false) {
       const tab = current();
       if (tab && state.writable) {
+        const wasDirty = tab.text !== tab.saved;
         history(tab).record(text, Date.now(), typing);
         tab.text = text;
-        persist();
+        const persisted = persist();
         updateDirty();
+        if (!persisted || wasDirty !== (text !== tab.saved))
+          updateIdeNotice(element, state);
       }
     },
     selection(start, end) {

@@ -262,7 +262,22 @@ test("a new window recovers unsaved tabs only from the original desktop profile 
       "draft surviving a desktop restart\n",
     );
     expect(next.doc.root.textContent).toContain("Recovered unsaved edits");
+    next.key("control").click();
+    const recoveredEditor = next.key("editor");
+    next.edit("const value = 1;\n");
+    expect(next.doc.root.textContent).not.toContain("Recovered unsaved edits");
+    expect(next.key("editor")).toBe(recoveredEditor);
+    next.edit("draft surviving a desktop restart\n");
+    next.key("file-README.md").click();
+    await tick();
+    next.edit("# A separate draft\n");
+    expect(next.doc.root.textContent).toContain("Recovered unsaved edits");
     next.key("close-src/main.ts").click();
+    next.key("discard").click();
+    expect(next.doc.root.textContent).not.toContain("Recovered unsaved edits");
+    expect(next.key("editor").value).toBe("# A separate draft\n");
+    expect(values.size).toBe(1);
+    next.key("close-README.md").click();
     next.key("discard").click();
     expect(values.size).toBe(0);
   } finally {
