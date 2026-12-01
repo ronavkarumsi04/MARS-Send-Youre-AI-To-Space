@@ -63,6 +63,10 @@ export const DescribeResultSchema = z
   })
   .strict();
 export type DescribeResult = z.infer<typeof DescribeResultSchema>;
+export const DescribeOptionsSchema = z
+  .object({ include_paid_models: z.literal(true).optional() })
+  .strict();
+export type DescribeOptions = z.infer<typeof DescribeOptionsSchema>;
 export const InspectResultSchema = TaskSchema.extend(
   WorkbenchInspectFields,
 ).strict();
@@ -403,7 +407,12 @@ function method<M extends string, P extends z.AnyZodObject>(
 }
 
 export const RpcRequestSchema = z.discriminatedUnion("method", [
-  z.object({ method: z.literal("workbench.describe"), params: empty }).strict(),
+  z
+    .object({
+      method: z.literal("workbench.describe"),
+      params: DescribeOptionsSchema,
+    })
+    .strict(),
   method(
     "tasks.create",
     z

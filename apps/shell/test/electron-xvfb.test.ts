@@ -980,6 +980,41 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
       expect(
         await cdp.evaluate("'model_id' in window.marsUITest.starts[1]"),
       ).toBe(false);
+      await cdp.evaluate("window.marsUITest.useLegacyHost()");
+      await waitForCondition(
+        cdp,
+        "window.marsUITest.legacyFallbacks > 0",
+        "legacy describe fallback",
+      );
+      await cdp.evaluate(
+        "document.querySelector('[aria-label=\"New session\"]').click()",
+      );
+      await cdp.evaluate(
+        "(()=>{const s=document.querySelector('[data-model-choice]');s.value='paid';s.dispatchEvent(new Event('change',{bubbles:true}));})()",
+      );
+      expect(
+        await cdp.evaluate(
+          "document.querySelector('[data-paid-rates]').textContent",
+        ),
+      ).toContain("rates unavailable");
+      expect(
+        await cdp.evaluate(
+          "document.querySelector('.model-launch .check-label input').disabled",
+        ),
+      ).toBe(true);
+      await cdp.evaluate(
+        "(()=>{const s=document.querySelector('[data-model-choice]');s.value='default';s.dispatchEvent(new Event('change',{bubbles:true}));const i=document.querySelector('.composer-input');i.value='Use an older host';i.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('[data-send]').click();})()",
+      );
+      await waitForCondition(
+        cdp,
+        "window.marsUITest.starts.length === 3",
+        "legacy host default task launch",
+      );
+      expect(
+        await cdp.evaluate(
+          "'approved_model_pricing' in window.marsUITest.starts[2] || 'model_id' in window.marsUITest.starts[2]",
+        ),
+      ).toBe(false);
     } finally {
       cdp?.close();
       if (child && child.exitCode === null) child.kill("SIGTERM");

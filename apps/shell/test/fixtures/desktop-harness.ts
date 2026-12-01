@@ -9,6 +9,7 @@ import type {
   AssistantSession,
 } from "../../src/shared/assistant";
 import type { ParamsFor, ShellBridge } from "../../src/shared/methods";
+import { bridgeFailure } from "../../src/shared/methods";
 
 const fixture = structuredClone(rawFixture) as unknown as FixtureData;
 const pending = fixture.tasks.find(
@@ -50,6 +51,8 @@ const sent: AssistantRequest[] = [];
 let project = "first-project";
 let changed: (() => void) | undefined;
 let paidOutputRate = 15;
+let legacyPricing = false;
+let legacyFallbacks = 0;
 const chats: AssistantSession[] = [
   {
     id: "01234567-89ab-4cde-8fab-0123456789ab",
@@ -85,24 +88,33 @@ const assistant: AssistantApi = {
   },
 };
 const bridge = {
-  "workbench.describe": async () => ({
-    ok: true,
-    result: {
-      scope: { owner_id: "test", project_id: project },
-      workspaceLabel: project,
-      capabilities: { execute: false, checkpoint: false },
-      policy: { allow_paid: true, allow_screen_capture: false },
-      paid_models: [
-        {
-          model_id: "host-paid-model",
-          provider_id: "fixture",
-          input_per_million_usd: 3,
-          output_per_million_usd: paidOutputRate,
-        },
-      ],
-      providers: [],
-    },
-  }),
+  "workbench.describe": async (params: ParamsFor<"workbench.describe">) => {
+    if (legacyPricing && params.include_paid_models)
+      return bridgeFailure("protocol");
+    if (legacyPricing) legacyFallbacks++;
+    return {
+      ok: true,
+      result: {
+        scope: { owner_id: "test", project_id: project },
+        workspaceLabel: project,
+        capabilities: { execute: false, checkpoint: false },
+        policy: { allow_paid: true, allow_screen_capture: false },
+        ...(!legacyPricing
+          ? {
+              paid_models: [
+                {
+                  model_id: "host-paid-model",
+                  provider_id: "fixture",
+                  input_per_million_usd: 3,
+                  output_per_million_usd: paidOutputRate,
+                },
+              ],
+            }
+          : {}),
+        providers: [],
+      },
+    };
+  },
   "tasks.list": async () => ({
     ok: true,
     result: structuredClone(fixture.tasks),
@@ -163,6 +175,8 @@ declare global {
       eventCursors: typeof eventCursors;
       starts: typeof starts;
       setPaidOutputRate(value: number): void;
+      useLegacyHost(): void;
+      legacyFallbacks: number;
       changeProject(name: string): void;
     };
   }
@@ -173,6 +187,13 @@ window.marsUITest = {
   artifactCalls,
   eventCursors,
   starts,
+  get legacyFallbacks() {
+    return legacyFallbacks;
+  },
+  useLegacyHost() {
+    legacyPricing = true;
+    changed?.();
+  },
   setPaidOutputRate(value: number) {
     paidOutputRate = value;
   },

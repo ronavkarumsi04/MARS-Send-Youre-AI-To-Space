@@ -79,7 +79,7 @@ import {
 } from "./host";
 import { HostCheckDefinitionSchema } from "./host-checks";
 import type { WorkbenchMemory } from "./memory-context";
-import type { DiffResult } from "./protocol.js";
+import { DescribeResultSchema, type DiffResult } from "./protocol.js";
 import type { WorkbenchResearch } from "./research-context";
 import { MAX_RESPONSE_BYTES } from "./server";
 import type { WorkbenchSkills } from "./skills-context";
@@ -145,7 +145,15 @@ test("describe exposes only configured paid-model token rates, preserving unknow
   });
   const api = await f.makeHost(registry);
   cleanup.push(() => api.close());
-  expect((await api.describe()).paid_models).toEqual([
+  // A strict pre-pricing client must still accept the default handshake.
+  const legacyDescription = await api.describe();
+  expect("paid_models" in legacyDescription).toBe(false);
+  expect(() =>
+    DescribeResultSchema.omit({ paid_models: true }).parse(legacyDescription),
+  ).not.toThrow();
+  expect(
+    (await api.describe({ include_paid_models: true })).paid_models,
+  ).toEqual([
     {
       model_id: "fixture/paid",
       provider_id: "fixture",

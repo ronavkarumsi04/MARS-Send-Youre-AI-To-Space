@@ -321,10 +321,13 @@ export function createDesktopUI(host: DesktopHost) {
       notice,
     ]);
     try {
-      if (host.marsWorkbench) {
+      const bridge = host.marsWorkbench;
+      if (bridge) {
         const [d, t] = await Promise.all([
-          host.marsWorkbench["workbench.describe"]({}),
-          host.marsWorkbench["tasks.list"]({}),
+          bridge["workbench.describe"]({ include_paid_models: true }).then(
+            (result) => (result.ok ? result : bridge["workbench.describe"]({})),
+          ),
+          bridge["tasks.list"]({}),
         ]);
         if (disposed || generation !== workspaceGeneration) return;
         if (d.ok) {
