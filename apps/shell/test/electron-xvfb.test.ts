@@ -375,7 +375,7 @@ test.skipIf(!PACKAGED_ELECTRON)(
 );
 
 test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
-  "headless Electron under Xvfb enforces security/CSP and completes interactive workbench flows",
+  `${PACKAGED_ELECTRON ? "installed MARS" : "headless Electron"} under Xvfb enforces security/CSP and completes interactive workbench flows`,
   async () => {
     const workDir = await mkdtemp(join(tmpdir(), "mars-shell-xvfb-"));
     const buildDir = join(workDir, "dist");
