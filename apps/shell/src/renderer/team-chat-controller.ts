@@ -397,7 +397,7 @@ export function createTeamChatController(
     on: boolean,
   ) => {
     const convId = teamState.activeConversationId;
-    if (!teamChat || !convId) return;
+    if (!teamChat) return;
     const context = teamContext;
     const res = await teamAction(() =>
       teamChat["team.setReaction"]({
@@ -425,7 +425,7 @@ export function createTeamChatController(
     );
     const inHits = Boolean(hits?.some((msg) => msg.message_id === messageId));
     if (!inView && !inHits) {
-      await openTeamConversation(convId, { preserveHistory: true });
+      if (convId) await openTeamConversation(convId, { preserveHistory: true });
       return;
     }
     const next: TeamChatViewState = { ...teamState };

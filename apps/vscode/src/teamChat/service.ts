@@ -421,7 +421,7 @@ export class RpcTeamService implements TeamService {
       body: `${hit.cut_before ? "…" : ""}${hit.excerpt}${hit.cut_after ? "…" : ""}`,
       created_at: hit.created_at,
       reply_to: null,
-      reactions: [],
+      reactions: this.reactionViews(hit.message_id),
       references: [],
     };
   }
@@ -687,25 +687,26 @@ export class RpcTeamService implements TeamService {
     emoji: ReactionEmoji,
     on: boolean,
   ): Promise<TeamResult<{ reactions: ReactionView[] }>> {
-    const message = this.findMessage(messageId);
-    if (!message) return Promise.resolve(fail("not_found"));
     if (!this.serverCapabilities.reactions)
       return Promise.resolve(fail("invalid"));
-    return this.guard(message.conversation_id, async () => {
-      await this.identity();
-      const state = await this.client.setReaction(messageId, emoji, on);
-      const rest = (this.reactions.get(messageId) ?? []).filter(
-        (r) => r.emoji !== state.emoji,
-      );
-      if (state.count > 0)
-        rest.push({
-          emoji: state.emoji,
-          count: state.count,
-          reacted: state.reacted,
-        });
-      this.reactions.set(messageId, rest);
-      return { reactions: this.reactionViews(messageId) };
-    });
+    return this.guard(
+      this.findMessage(messageId)?.conversation_id ?? null,
+      async () => {
+        await this.identity();
+        const state = await this.client.setReaction(messageId, emoji, on);
+        const rest = (this.reactions.get(messageId) ?? []).filter(
+          (r) => r.emoji !== state.emoji,
+        );
+        if (state.count > 0)
+          rest.push({
+            emoji: state.emoji,
+            count: state.count,
+            reacted: state.reacted,
+          });
+        this.reactions.set(messageId, rest);
+        return { reactions: this.reactionViews(messageId) };
+      },
+    );
   }
 
   resolveReference(

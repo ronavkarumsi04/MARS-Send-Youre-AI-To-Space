@@ -108,6 +108,34 @@ test("desktop connects as the authenticated team member and sends quoted replies
     expect(
       await connected.call("team.switchViewer", { viewer: "bob" }),
     ).toEqual({ ok: false, code: "forbidden" });
+
+    const fresh = createDesktopTeamChat({
+      MARS_DESKTOP_TEAM_URL: String(server.url),
+      MARS_DESKTOP_TEAM_TOKEN: token,
+    });
+    expect((await fresh.call("team.state", {})).ok).toBe(true);
+    expect(
+      await fresh.call("team.search", { query: "First note" }),
+    ).toMatchObject({
+      ok: true,
+      value: {
+        hits: [{ message_id: original.value.message_id, reply_to: null }],
+      },
+    });
+    const reaction = { emoji: "👍", mine: true, count: 1 };
+    expect(
+      await fresh.call("team.setReaction", {
+        message_id: original.value.message_id,
+        emoji: reaction.emoji,
+        on: true,
+      }),
+    ).toMatchObject({ ok: true, value: { reactions: [reaction] } });
+    expect(
+      await fresh.call("team.search", { query: "First note" }),
+    ).toMatchObject({
+      ok: true,
+      value: { hits: [{ reactions: [reaction] }] },
+    });
   } finally {
     await server.stop(true);
     store.close();
