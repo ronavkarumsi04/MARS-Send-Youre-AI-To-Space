@@ -17,6 +17,7 @@ import type { PatchHandoffResult } from "../shared/patch-handoff";
 import { type AssistantViewState, renderAssistant } from "./assistant-view";
 import { disclosure, h, type ShellDocument, type ShellElement } from "./dom";
 import { type ExtensionState, renderExtensions } from "./extensions-view";
+import { renderProjectProgress } from "./project-progress-view";
 import { checkResults, patchFile } from "./review-pieces";
 import { renderSample } from "./sample-view";
 import { renderSettings } from "./settings-view";
@@ -1579,7 +1580,18 @@ export function renderShell(
             : state.page === "extensions"
               ? renderExtensions(doc, state.extensions)
               : isChat && state.assistant
-                ? renderAssistant(doc, state.assistant)
+                ? renderAssistant(
+                    doc,
+                    state.assistant,
+                    renderProjectProgress(doc, {
+                      tasks: state.tasks,
+                      workspaceLabel: state.describe?.workspaceLabel,
+                      available: Boolean(state.describe) && !state.error,
+                      onOpenTasks: state.onPage
+                        ? () => state.onPage?.("tasks")
+                        : undefined,
+                    }),
+                  )
                 : h(
                     doc,
                     "main",
