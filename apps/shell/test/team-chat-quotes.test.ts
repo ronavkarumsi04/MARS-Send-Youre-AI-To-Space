@@ -233,9 +233,23 @@ test.skipIf(!Bun.which("git"))(
       git("commit", "-m", "fixture");
       const sha = git("rev-parse", "HEAD");
       await repos.register({ repo_id: "repo", dir: root, label: "Repo" });
+      const collision = join(dir, "different-repository");
+      git("init", collision);
+      await repos.register({
+        repo_id: "aliased-checkout",
+        dir: collision,
+        label: "Unrelated",
+      });
+      const fork = join(dir, "fork");
+      git("clone", "--", root, fork);
+      await repos.register({ repo_id: "repo-fork", dir: fork, label: "Fork" });
       store.setEnabled(true);
       store.setTeamMember({ ...actor, role: "admin" });
       store.setTeamMember({ ...observer, role: "member" });
+      for (const repo_id of ["aliased-checkout", "repo-fork"]) {
+        store.setRepo({ team_id: actor.team_id, repo_id, label: repo_id });
+        store.setRepoAccess({ ...actor, repo_id });
+      }
       for (let i = 0; i < 9; i++) {
         const repo_id = `other-${i}`;
         store.setRepo({ team_id: actor.team_id, repo_id, label: repo_id });
@@ -261,13 +275,22 @@ test.skipIf(!Bun.which("git"))(
       if (!bootstrap.ok) throw new Error("Code quote bootstrap failed");
       expect(await api["team.searchCode"]({ query: "notes" })).toMatchObject({
         ok: true,
-        value: [{ repo_id: "repo", commit_sha: sha }],
+        value: [
+          { repo_id: "repo", commit_sha: sha },
+          { repo_id: "repo-fork", commit_sha: sha },
+        ],
       });
       const denied = connect(`${token}-observer`);
       expect((await denied["team.state"]({})).ok).toBe(true);
       expect(await denied["team.searchCode"]({ query: file })).toEqual({
         ok: true,
         value: [],
+      });
+      expect(
+        await api["team.searchCode"]({ query: "repo-fork::notes" }),
+      ).toMatchObject({
+        ok: true,
+        value: [{ repo_id: "repo-fork", commit_sha: sha }],
       });
       const doc = new MiniDocument();
       let references: ReferenceInput[] = [];
@@ -285,7 +308,7 @@ test.skipIf(!Bun.which("git"))(
       );
       node(doc, "data-focus-key", "team-reference-toggle").click();
       type(node(doc, "data-focus-key", "reference-query"), "Café notes.ts:1-2");
-      const key = `repo@${sha}:${file}:1-2`;
+      const key = `repo-fork@${sha}:${file}:1-2`;
       const candidate = () =>
         findAll(
           doc.root,
@@ -293,11 +316,14 @@ test.skipIf(!Bun.which("git"))(
         )[0];
       for (let attempt = 0; attempt < 40 && !candidate(); attempt++)
         await Bun.sleep(50);
+      expect(
+        node(doc, "data-reference-candidate", `repo@${sha}:${file}:1-2`),
+      ).toBeDefined();
       node(doc, "data-reference-candidate", key).click();
       expect(references).toEqual([
         {
           kind: "range",
-          repo_id: "repo",
+          repo_id: "repo-fork",
           commit_sha: sha,
           path: file,
           line_start: 1,
@@ -305,6 +331,7 @@ test.skipIf(!Bun.which("git"))(
           symbol: null,
         },
       ]);
+      store.setRepoAccess({ ...observer, repo_id: "repo-fork" });
       expect(
         await api["team.send"]({
           input: {
@@ -316,6 +343,29 @@ test.skipIf(!Bun.which("git"))(
           },
         }),
       ).toMatchObject({ ok: true, value: { sequence: 1 } });
+      const viewed = await denied["team.open"]({
+        conversation_id: conversation.conversation_id,
+      });
+      if (!viewed.ok)
+        throw new Error("Fork-only member could not open the conversation");
+      const message = viewed.value.messages[0];
+      const quote = message?.references[0];
+      if (!message || !quote) throw new Error("Sent fork quote is missing");
+      expect(
+        await denied["team.resolveReference"]({
+          message_id: message.message_id,
+          reference_id: quote.reference_id,
+        }),
+      ).toMatchObject({
+        ok: true,
+        value: {
+          state: "ok",
+          lines: [
+            { number: 1, text: "first" },
+            { number: 2, text: "second" },
+          ],
+        },
+      });
       await writeFile(join(root, "new-at-head.ts"), "new\n");
       git("add", "new-at-head.ts");
       git("commit", "-m", "new HEAD");

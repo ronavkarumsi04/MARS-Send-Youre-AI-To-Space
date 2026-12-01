@@ -55,7 +55,7 @@ function codeCandidate(
       repo_name,
       label,
       key: `${repo_id}@${commit_sha}:${label}`,
-      detail: `${repo_name} @ ${commit_sha.slice(0, 7)}`,
+      detail: `${repo_name === repo_id ? repo_id : `${repo_name} (${repo_id})`} @ ${commit_sha.slice(0, 7)}`,
       reference: reference.data,
     },
   ];
@@ -316,7 +316,9 @@ export function renderReferenceComposer(
       doc,
       "p",
       { class: "muted reference-help" },
-      "Code quotes are pinned to the listed commit. Mentions reference people or agents; they do not start execution.",
+      options.searchPaths
+        ? "Quotes are pinned to a commit. Use repo-id::path to choose a repository. Mentions do not start execution."
+        : "Code quotes are pinned to the listed commit. Mentions reference people or agents; they do not start execution.",
     ),
     results,
   );

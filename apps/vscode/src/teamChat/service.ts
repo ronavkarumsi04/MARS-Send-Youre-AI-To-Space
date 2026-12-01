@@ -946,23 +946,31 @@ export class RpcTeamService implements TeamService {
       const checkout = this.workspaceGit.get(root)?.checkout;
       if (!checkout?.sha) return [];
       const commit_sha = checkout.sha;
-      const repos = [...this.repos.values()];
-      const named = (name: string | null) =>
-        repos.filter((repo) =>
-          [repo.repo_id, repo.label].some(
-            (value) => value.trim().toLowerCase() === name,
-          ),
+      const qualified = /^([A-Za-z0-9_.-]{1,64})::(.+)$/.exec(query);
+      const requested = qualified?.[1];
+      const pathQuery = qualified?.[2] ?? query;
+      const folder = basename(root).trim().toLowerCase();
+      const priority = (repo: { repo_id: string; label: string }) => {
+        const names = [repo.repo_id, repo.label].map((name) =>
+          name.trim().toLowerCase(),
         );
-      const byOrigin = named(checkout.origin);
-      const byFolder = named(basename(root).trim().toLowerCase());
-      const candidates = byOrigin.length
-        ? byOrigin
-        : byFolder.length
-          ? byFolder
-          : repos;
-      // An alias may have no matching name. Probe in bounded batches for a repo
-      // that recognizes this exact checkout, never a previously quoted commit.
+        return checkout.origin && names.includes(checkout.origin)
+          ? 0
+          : names.includes(folder)
+            ? 1
+            : 2;
+      };
+      const candidates = [...this.repos.values()]
+        .filter((repo) => !requested || repo.repo_id === requested)
+        .sort((a, b) => priority(a) - priority(b));
+      // Names only order the search. Git confirms the exact commit, including
+      // aliases and forks that the message audience may access independently.
+      const limit = 8;
       const concurrency = 8;
+      const best: (PathSearchMatch & {
+        repo_name: string;
+        position: number;
+      })[] = [];
       for (let offset = 0; offset < candidates.length; offset += concurrency) {
         const results = await Promise.all(
           candidates.slice(offset, offset + concurrency).map(async (repo) => {
@@ -970,26 +978,30 @@ export class RpcTeamService implements TeamService {
               const result = await this.client.searchPaths({
                 repo_id: repo.repo_id,
                 commit_sha,
-                query,
+                query: pathQuery,
               });
               return result.state === "ok"
-                ? result.matches.slice(0, 8).map(({ path, rank }) => ({
-                    repo_id: repo.repo_id,
-                    repo_name: repo.label,
-                    commit_sha,
-                    path,
-                    rank,
-                  }))
-                : null;
+                ? result.matches
+                    .slice(0, limit)
+                    .map(({ path, rank }, position) => ({
+                      repo_id: repo.repo_id,
+                      repo_name: repo.label,
+                      commit_sha,
+                      path,
+                      rank,
+                      position,
+                    }))
+                : [];
             } catch (error) {
               const code = teamErrorCode(error);
+              const rpc = isRpcError(error) ? (error as RpcError) : undefined;
               // The authorized list can outlive a registration or permission.
               if (
                 code === "forbidden" ||
                 code === "not_found" ||
-                code === "unavailable"
+                (rpc?.kind === "server" && rpc.code === "unavailable")
               )
-                return null;
+                return [];
               throw error;
             }
           }),
@@ -999,10 +1011,16 @@ export class RpcTeamService implements TeamService {
           this.head(root) !== commit_sha
         )
           return [];
-        const match = results.find((result) => result !== null);
-        if (match) return match;
+        best.push(...results.flat());
+        best.sort((a, b) => a.rank - b.rank || a.position - b.position);
+        best.splice(limit);
+        if (
+          best.length === limit &&
+          best.every((match) => match.rank === 0 && match.position === 0)
+        )
+          break;
       }
-      return [];
+      return best.map(({ position: _position, ...match }) => match);
     });
   }
 
