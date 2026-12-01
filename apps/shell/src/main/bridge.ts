@@ -14,6 +14,7 @@ import {
   bridgeFailure,
   isBridgeMethod,
   type JournalResult,
+  type ParamsFor,
 } from "../shared/methods";
 import { ParamsSchema, ResultSchema } from "./protocol";
 import {
@@ -63,7 +64,9 @@ export function createBridge(options: BridgeOptions): Bridge {
   let describedScope: Scope | undefined;
   const nextRequestId = options.requestId ?? randomUUID;
 
-  const describe = async (): Promise<
+  const describe = async (
+    params: ParamsFor<"workbench.describe"> = {},
+  ): Promise<
     | { ok: true; scope: Scope; result: unknown }
     | { ok: false; error: BridgeError }
   > => {
@@ -75,7 +78,7 @@ export function createBridge(options: BridgeOptions): Bridge {
     try {
       const raw = await options.transport.send({
         method: "workbench.describe",
-        params: {},
+        params,
       });
       const parsed = ResultSchema["workbench.describe"].safeParse(raw);
       if (!parsed.success) return bridgeFailure("protocol");
@@ -100,7 +103,9 @@ export function createBridge(options: BridgeOptions): Bridge {
       if (!parsedParams.success) return bridgeFailure("protocol");
 
       if (method === "workbench.describe") {
-        const result = await describe();
+        const result = await describe(
+          parsedParams.data as ParamsFor<"workbench.describe">,
+        );
         return result.ok
           ? success(result.result)
           : { ok: false, error: result.error };
