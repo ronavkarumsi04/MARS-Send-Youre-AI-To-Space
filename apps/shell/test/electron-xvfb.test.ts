@@ -402,6 +402,11 @@ test.skipIf(!PACKAGED_ELECTRON)(
         child.once("exit", resolve),
       );
       const renderer = await CdpClient.connect(await waitForPageTarget(port));
+      await waitForCondition(
+        renderer,
+        "!!window.marsIde && document.readyState === 'complete'",
+        "packaged renderer to finish loading",
+      );
       const main = await CdpClient.connect(
         await waitForPageTarget(mainPort, 15_000, "node"),
       );
@@ -746,15 +751,6 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
           },
         },
       );
-      if (PACKAGED_ELECTRON) {
-        mainCdp = await CdpClient.connect(
-          await waitForPageTarget(mainPort, 15_000, "node"),
-        );
-        await mainCdp.evaluate(
-          `process.getBuiltinModule("module").createRequire(process.resourcesPath+"/app/main.cjs")("electron").dialog.showOpenDialog=async()=>({canceled:false,filePaths:[${JSON.stringify(exportDirectory)}]}); undefined`,
-        );
-      }
-
       const wsUrl = await waitForPageTarget(cdpPort);
       cdp = await CdpClient.connect(wsUrl);
       await cdp.send("Runtime.enable");
@@ -764,6 +760,14 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
         "document.querySelectorAll('[data-session-id]').length >= 5",
         "live workbench sessions",
       );
+      if (PACKAGED_ELECTRON) {
+        mainCdp = await CdpClient.connect(
+          await waitForPageTarget(mainPort, 15_000, "node"),
+        );
+        await mainCdp.evaluate(
+          `process.getBuiltinModule("module").createRequire(process.resourcesPath+"/app/main.cjs")("electron").dialog.showOpenDialog=async()=>({canceled:false,filePaths:[${JSON.stringify(exportDirectory)}]}); undefined`,
+        );
+      }
       const click = async (label: string) =>
         cdp?.evaluate(
           `(() => { const b=[...document.querySelectorAll('button')].find(b=>[...b.childNodes].filter(n=>n.nodeType===3).map(n=>n.textContent).join('').trim()===${JSON.stringify(label)} || b.getAttribute('aria-label')===${JSON.stringify(label)});if(!b)throw new Error("Missing button: "+${JSON.stringify(label)});b.click();})()`,
