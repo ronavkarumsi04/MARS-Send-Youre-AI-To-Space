@@ -51,7 +51,7 @@ type DraftStorage = {
 };
 type UnloadEvent = { preventDefault(): void; returnValue?: string };
 type DraftWindow = {
-  sessionStorage?: DraftStorage;
+  localStorage?: DraftStorage;
   addEventListener?(
     type: "beforeunload",
     listener: (event: UnloadEvent) => void,
@@ -71,7 +71,7 @@ export function createIdeController(
   const lifecycle = globalThis as unknown as DraftWindow;
   if (!storage) {
     try {
-      storage = lifecycle.sessionStorage;
+      storage = lifecycle.localStorage;
     } catch {}
   }
   const element = h(doc, "main", {
@@ -102,10 +102,10 @@ export function createIdeController(
   let restoredEditor: string | undefined;
 
   const current = () => state.tabs.find((tab) => tab.path === state.active);
-  function persist() {
-    const workspace = state.workspace?.id;
+  function persist(workspaceState = state) {
+    const workspace = workspaceState.workspace?.id;
     if (!workspace) return true;
-    const drafts = state.tabs.filter((tab) => tab.text !== tab.saved);
+    const drafts = workspaceState.tabs.filter((tab) => tab.text !== tab.saved);
     if (!storage) {
       if (drafts.length)
         state.error =
@@ -151,14 +151,19 @@ export function createIdeController(
       if (state.tabs.length) {
         state.active = state.tabs[0]?.path ?? "";
         state.notice =
-          "Recovered unsaved edits from before the project reload. Review or save them before closing.";
+          "Recovered unsaved edits from the desktop profile. Review or save them before continuing.";
       }
     } catch {
       state.error = "Unsaved draft recovery was unavailable.";
     }
   }
   const beforeUnload = (event: UnloadEvent) => {
-    if (!persist()) {
+    const activeSaved = persist();
+    let inactiveSaved = true;
+    for (const workspace of workspaces.values()) {
+      if (!persist(workspace)) inactiveSaved = false;
+    }
+    if (!activeSaved || !inactiveSaved) {
       event.preventDefault();
       event.returnValue = "";
       render();
@@ -319,7 +324,7 @@ export function createIdeController(
           )
         )
           show(
-            "Unsaved edits in another project are kept in this window. Reopen that project to continue editing.",
+            "Unsaved edits belong to another project. Reopen that project to continue editing.",
           );
       }
       state.workspace = result.workspace;

@@ -194,7 +194,7 @@ test("refresh reloads expanded folders and clean disk contents but retains dirty
   }
 });
 
-test("renderer reload recovers unsaved tabs from window session storage", async () => {
+test("a new window recovers unsaved tabs only from the original desktop profile and project", async () => {
   const values = new Map<string, string>();
   const storage = {
     getItem: (key: string) => values.get(key) ?? null,
@@ -207,21 +207,30 @@ test("renderer reload recovers unsaved tabs from window session storage", async 
   };
   const f = fixture(storage);
   await f.open();
-  f.edit("draft surviving native project reload\n");
+  f.edit("draft surviving a desktop restart\n");
   f.controller.dispose();
-  const next = createIdeController(f.doc, f.api, storage);
-  f.doc.root.replaceChildren(next.element);
+  const isolated = fixture();
+  const next = fixture(storage);
   try {
-    await next.load();
-    expect(f.key("editor").value).toBe(
-      "draft surviving native project reload\n",
+    await isolated.controller.load();
+    expect(isolated.doc.root.textContent).not.toContain(
+      "Recovered unsaved edits",
     );
-    expect(f.doc.root.textContent).toContain("Recovered unsaved edits");
-    f.key("close-src/main.ts").click();
-    f.key("discard").click();
+    next.project("b".repeat(64));
+    await next.controller.load();
+    expect(next.doc.root.textContent).not.toContain("Recovered unsaved edits");
+    next.project("a".repeat(64));
+    await next.controller.load();
+    expect(next.key("editor").value).toBe(
+      "draft surviving a desktop restart\n",
+    );
+    expect(next.doc.root.textContent).toContain("Recovered unsaved edits");
+    next.key("close-src/main.ts").click();
+    next.key("discard").click();
     expect(values.size).toBe(0);
   } finally {
-    next.dispose();
+    isolated.controller.dispose();
+    next.controller.dispose();
   }
 });
 
