@@ -2987,7 +2987,7 @@ export async function createWorkbenchHost(
       checkContext(context);
       return options.store.list(context);
     },
-    async inspect(context, taskId) {
+    async inspect(context, taskId, includeContextMap) {
       checkContext(context);
       const task = await options.store.inspect(context, taskId);
       const launch = await readLaunchIfPresent(launchLocation, task);
@@ -3022,7 +3022,7 @@ export async function createWorkbenchHost(
           truncated: false,
         },
       };
-      if (launch?.approvals.read) {
+      if (includeContextMap && launch?.approvals.read) {
         const patterns = await privatePatterns(context, taskId);
         const publicText = (text: string) =>
           redact(text, [
@@ -3107,7 +3107,7 @@ export async function createWorkbenchHost(
       }
       return {
         ...task,
-        context_map: contextMap,
+        ...(includeContextMap ? { context_map: contextMap } : {}),
         model_tier: classification?.tier ?? null,
         usage_totals: usage,
         pinned: (launch?.instructions?.file_metadata ?? []).map((file) => ({

@@ -5027,7 +5027,12 @@ test.skipIf(process.platform !== "linux")(
     );
     await api.create(context(), task());
     const pendingLookups = bindings.length;
-    expect((await api.inspect(context(), "task")).context_map).toMatchObject({
+    expect(await api.inspect(context(), "task")).not.toHaveProperty(
+      "context_map",
+    );
+    expect(
+      (await api.inspect(context(), "task", true)).context_map,
+    ).toMatchObject({
       memory: null,
       graph: { state: "unavailable", nodes: [], edges: [] },
     });
@@ -5065,7 +5070,7 @@ test.skipIf(process.platform !== "linux")(
       approvals: { read: true },
     });
     const tools = required(session.options.knowledgeGraph);
-    const visual = (await api.inspect(context(), "task")).context_map;
+    const visual = (await api.inspect(context(), "task", true)).context_map;
     expect(visual?.graph).toMatchObject({
       state: "ready",
       revision: "r1",
@@ -5093,7 +5098,7 @@ test.skipIf(process.platform !== "linux")(
       "query:communities:r2",
     );
     // Even an incorrectly ready service response cannot expose stale nodes.
-    const moved = (await api.inspect(context(), "task")).context_map;
+    const moved = (await api.inspect(context(), "task", true)).context_map;
     expect(moved?.graph).toMatchObject({
       state: "stale",
       nodes: [],
@@ -5131,7 +5136,7 @@ test.skipIf(process.platform !== "linux")(
     expect(secondLaunch.knowledge_graph).toBeUndefined();
     expect(second.options.knowledgeGraph).toBeDefined();
     expect(
-      (await api.inspect(context(), "task-2")).context_map?.graph,
+      (await api.inspect(context(), "task-2", true)).context_map?.graph,
     ).toMatchObject({
       state: "stale",
       nodes: [],

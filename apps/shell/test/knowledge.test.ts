@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { createController } from "../src/renderer/controller";
 import { knowledgeData, renderKnowledge } from "../src/renderer/knowledge-view";
 import { renderShell, type ShellState } from "../src/renderer/view";
+import { bridgeFailure, type ShellBridge } from "../src/shared/methods";
 import { findAll, MiniDocument, type MiniElement, serialize } from "./mini-dom";
 import { fakeBridge, loadFixtureData } from "./test-utils";
 
@@ -209,4 +210,38 @@ test("pending session selection immediately hides the previous graph and memory 
   expect(view.textContent).not.toContain("Run the protected checks");
   expect(view.textContent).not.toContain("frozen at launch revision");
   expect(findAll(view, (node) => node.tagName === "SVG")).toHaveLength(0);
+});
+
+test("Knowledge keeps older workbenches usable without a context projection", async () => {
+  const delegate = fakeBridge(await loadFixtureData());
+  const attempts: Parameters<ShellBridge["tasks.inspect"]>[0][] = [];
+  const bridge: ShellBridge = {
+    ...delegate,
+    "tasks.inspect": async (params) => {
+      attempts.push(params);
+      return params.include_context_map
+        ? bridgeFailure("protocol")
+        : delegate["tasks.inspect"](params);
+    },
+  };
+  const doc = new MiniDocument();
+  const controller = createController(bridge, doc, doc.root);
+  try {
+    await controller.load();
+    find(doc.root, "data-page", "knowledge").click();
+    const select = find(doc.root, "aria-label", "Knowledge session");
+    select.value = "fixture-pending";
+    select.dispatch("change");
+    await controller.settled();
+    expect(
+      attempts.filter(({ task_id }) => task_id === "fixture-pending"),
+    ).toEqual([
+      { task_id: "fixture-pending", include_context_map: true },
+      { task_id: "fixture-pending" },
+    ]);
+    expect(doc.root.textContent).not.toContain("invalid response");
+    expect(findAll(doc.root, (node) => node.tagName === "SVG")).toHaveLength(0);
+  } finally {
+    controller.dispose();
+  }
 });

@@ -2065,9 +2065,18 @@ export function createController(
         render();
         return;
       }
-      const inspected = await value(
-        bridge["tasks.inspect"]({ task_id: selected.task_id }),
-      );
+      const inspectParams = { task_id: selected.task_id };
+      const projected = await bridge["tasks.inspect"]({
+        ...inspectParams,
+        include_context_map: true,
+      });
+      if (disposed || loadRequested) return;
+      const inspection =
+        !projected.ok && projected.error.kind === "protocol"
+          ? await bridge["tasks.inspect"](inspectParams)
+          : projected;
+      if (!inspection.ok) throw new WorkbenchFailure(inspection.error);
+      const inspected = inspection.result;
       if (disposed || loadRequested) return;
       const [verification, diff, evidence, events] = await Promise.all([
         optionalValue(async () => {
