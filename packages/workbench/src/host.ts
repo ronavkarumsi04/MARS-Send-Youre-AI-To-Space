@@ -3129,19 +3129,27 @@ export async function createWorkbenchHost(
         params,
         baseInstruction,
       );
-      const model = selectModel(
-        params.model_id ?? routing?.model_id ?? undefined,
-        toolsRequired(params.approvals, Boolean(options.collaboration)),
+      const modelId = params.model_id ?? routing?.model_id ?? undefined;
+      const needsTools = toolsRequired(
+        params.approvals,
+        Boolean(options.collaboration),
       );
       const approved = params.approved_model_pricing;
-      if (
-        approved &&
-        (approved.model_id !== model.id ||
-          approved.provider_id !== model.providerId ||
-          approved.input_per_million_usd !== model.pricing.inputPerMTokUsd ||
-          approved.output_per_million_usd !== model.pricing.outputPerMTokUsd)
-      )
-        throw new WorkbenchError("conflict");
+      if (approved) {
+        // Compare configuration before eligibility can hide removed rates.
+        const quoted = modelId
+          ? options.registry.getModel(modelId)
+          : selectModel(modelId, needsTools);
+        if (
+          !quoted ||
+          approved.model_id !== quoted.id ||
+          approved.provider_id !== quoted.providerId ||
+          approved.input_per_million_usd !== quoted.pricing.inputPerMTokUsd ||
+          approved.output_per_million_usd !== quoted.pricing.outputPerMTokUsd
+        )
+          throw new WorkbenchError("conflict");
+      }
+      const model = selectModel(modelId, needsTools);
       const capacity = optionalInstructionCapacity({
         model,
         budget: coordinatorBudget,

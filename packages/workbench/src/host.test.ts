@@ -1809,6 +1809,59 @@ test("paid launch rejects a quote from a previous host before any execution", as
   await required(f.sessions[0]).disposed;
 });
 
+test.each([
+  ["input", { free: false, outputPerMTokUsd: 15 }],
+  ["output", { free: false, inputPerMTokUsd: 3 }],
+  ["both", { free: false }],
+] as const)(
+  "paid launch with removed %s rates returns conflict before execution",
+  async (_removed, pricing) => {
+    const f = await fixture();
+    const file = join(f.root, ".mars", "models.json");
+    const config = JSON.parse(await Bun.file(file).text());
+    config.models[0].pricing = pricing;
+    config.policy = { allowPaid: true };
+    await writeFile(file, JSON.stringify(config));
+    const registry = await loadModelRegistry({
+      cwd: f.root,
+      home: f.root,
+      env: { FIXTURE_KEY: "dummy-not-live" },
+    });
+    const api = await f.makeHost(registry);
+    cleanup.push(() => api.close());
+    const paid = task();
+    paid.budget.max_usd = 5;
+    await api.create(context(), paid);
+    const params = {
+      task_id: "task",
+      expected_revision: 0,
+      model_id: "fixture/free",
+      approvals: { read: true, write: false, execute: false },
+    };
+    await expect(
+      api.start(context(), {
+        ...params,
+        approved_model_pricing: {
+          model_id: "fixture/free",
+          provider_id: "fixture",
+          input_per_million_usd: 3,
+          output_per_million_usd: 15,
+        },
+      }),
+    ).rejects.toMatchObject({ code: "conflict" });
+    // Legacy callers without a quote retain the model eligibility error.
+    await expect(api.start(context(), params)).rejects.toMatchObject({
+      code: "model_unavailable",
+    });
+    expect(await api.inspect(context(), "task")).toMatchObject({
+      status: "pending",
+      revision: 0,
+    });
+    expect(f.prepareCalls).toBe(0);
+    expect(f.sessions).toHaveLength(0);
+  },
+);
+
 test("usage never misrepresents a paid budget reservation as measured billing", async () => {
   const f = await fixture();
   const file = join(f.root, ".mars", "models.json");
