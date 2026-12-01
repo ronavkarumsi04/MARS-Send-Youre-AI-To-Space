@@ -15,8 +15,11 @@ export {
 
 export const MAX_PATH_LENGTH = 1024;
 
-export function normalizePathSearchText(text: string): string {
-  return text.normalize("NFC").toLowerCase().normalize("NFC");
+export function normalizePathSearchText(
+  text: string,
+  form: "NFC" | "NFD" = "NFC",
+): string {
+  return text.normalize("NFC").toLowerCase().normalize(form);
 }
 
 const SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;

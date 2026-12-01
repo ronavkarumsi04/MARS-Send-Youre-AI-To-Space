@@ -329,6 +329,8 @@ test.skipIf(!Bun.which("git"))(
       await waitForCandidate(`repo-fork@${sha}:2026`);
       type(query, caronFile);
       await waitForCandidate(`repo@${sha}:${caronFile}`);
+      type(query, "docs/J");
+      await waitForCandidate(`repo@${sha}:${caronFile}`);
       expect(longFile.length).toBeGreaterThan(256);
       type(query, longFile);
       await waitForCandidate(`repo@${sha}:${longFile}`);

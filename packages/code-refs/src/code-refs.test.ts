@@ -988,9 +988,9 @@ describe.skipIf(!GIT)("@mars/code-refs", () => {
       });
     });
 
-    test("matches paths whose lowercase form composes differently", async () => {
+    test("matches full and partial paths whose lowercase form composes differently", async () => {
       const path = `docs/${CARON_NAME}`;
-      for (const query of [path, "docs/ǰ.md"]) {
+      for (const query of [path, "docs/ǰ.md", "docs/J", "docs/j"]) {
         expect(
           await search({ repo_id: "main-repo", commit_sha: c3, query }),
         ).toMatchObject({

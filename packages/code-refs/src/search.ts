@@ -25,7 +25,7 @@ function basename(path: string): string {
 
 /** 0 exact file name, 1 file name prefix, 2 path prefix, 3 file name substring, 4 path substring, -1 no match. */
 export function rankPath(path: string, query: string): number {
-  const lowerPath = normalizePathSearchText(path);
+  const lowerPath = normalizePathSearchText(path, "NFD");
   const lowerName = basename(lowerPath);
   if (lowerName === query) return 0;
   if (lowerName.startsWith(query)) return 1;
@@ -60,7 +60,8 @@ function normalizeQuery(query: string): string | null {
   if (hasInvisibleCodePoint(nfc)) return null;
   for (const char of nfc)
     if (char.charCodeAt(0) < 0x20 || char === "\u007f") return null;
-  return nfc;
+  // Decomposed matching lets a prefix end before a combining mark.
+  return nfc.normalize("NFD");
 }
 
 /**
