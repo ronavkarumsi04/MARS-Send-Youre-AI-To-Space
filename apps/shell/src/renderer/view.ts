@@ -1729,10 +1729,12 @@ export function renderShell(
             : (
                 {
                   chat: "Conversation",
-                  ide: "IDE",
+                  ide: "Editor",
                   tasks: "Sessions",
+                  knowledge: "Knowledge",
                   extensions: "Extensions",
                   settings: "Settings",
+                  sample: "Sample run",
                 } as const
               )[state.page ?? "tasks"],
         ),

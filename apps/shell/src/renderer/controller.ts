@@ -372,7 +372,7 @@ export function createController(
           render();
         });
       },
-      renderIde: () => ide.element,
+      ...(ideApi ? { renderIde: () => ide.element } : {}),
       settingsError,
       inspectorOpen,
       onToggleInspector: () => {
@@ -389,7 +389,7 @@ export function createController(
         closeTeamChat();
         if (next === "extensions") void refreshExtensions();
         if (next === "settings") void refreshSetup();
-        if (next === "ide") void ide.load();
+        if (next === "ide" && ideApi) void ide.load();
         render();
         if (next === "extensions") libraryScroller()?.focus();
       },
@@ -2283,7 +2283,7 @@ export function createController(
 
   const load = (background = false) => {
     if (disposed) return Promise.resolve();
-    if (!background && page === "ide") void ide.load();
+    if (!background && page === "ide" && ideApi) void ide.load();
     cancelRefresh?.();
     cancelRefresh = undefined;
     if (!background) loadRequested = true;

@@ -33,9 +33,15 @@ test("shell navigation preserves the chat draft and selects real session views",
     if (!input) throw new Error("Expected the real chat composer.");
     input.value = "Keep this unsent idea";
     input.dispatch("input");
+    const breadcrumb = () =>
+      findAll(
+        doc.root,
+        (el) => el.getAttribute("aria-label") === "Current workspace view",
+      )[0]?.textContent;
     key("nav-ide")?.click();
     expect(doc.root.textContent).toContain("No project editor connected");
     expect(key("nav-ide")?.getAttribute("aria-pressed")).toBe("true");
+    expect(breadcrumb()).toContain("Editor");
     expect(
       findAll(
         doc.root,
@@ -46,9 +52,13 @@ test("shell navigation preserves the chat draft and selects real session views",
     key("nav-tasks")?.click();
     expect(key("nav-tasks")?.textContent).toBe("Sessions");
     expect(doc.root.textContent).not.toContain("No project editor connected");
+    key("nav-knowledge")?.click();
+    expect(breadcrumb()).toContain("Knowledge");
     key("nav-chat")?.click();
     expect(key("assistant-input")?.value).toBe("Keep this unsent idea");
     expect(key("nav-chat")?.getAttribute("aria-pressed")).toBe("true");
+    ctl.openSample();
+    expect(breadcrumb()).toContain("Sample run");
   } finally {
     ctl.dispose();
   }
