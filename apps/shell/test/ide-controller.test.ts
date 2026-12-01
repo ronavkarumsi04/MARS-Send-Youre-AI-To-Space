@@ -168,6 +168,21 @@ test("saving preserves mixed line endings across multiple edits and saves", asyn
   }
 });
 
+test("saving keeps adjacent bare CR and LF newlines distinct", async () => {
+  const f = fixture();
+  try {
+    f.files.set("src/main.ts", "first\rremove me\nlast");
+    await f.open();
+    f.edit("first\n\nlast");
+    f.key("save").click();
+    await tick();
+    expect(f.files.get("src/main.ts")).toBe("first\r\r\nlast");
+    expect(f.key("editor").value).toBe("first\n\nlast");
+  } finally {
+    f.controller.dispose();
+  }
+});
+
 test("unavailable/switching projects cannot discard drafts; reopening restores only that project's buffers", async () => {
   const f = fixture();
   try {

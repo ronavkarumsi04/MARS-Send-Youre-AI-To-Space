@@ -26,19 +26,29 @@ function restoreLineEndings(text: string, tab: IdeTab): string | undefined {
   });
   if (!changes) return undefined;
   let index = 0;
-  return changes
-    .map((change) => {
-      if (change.removed) {
-        index += change.value.match(/\n/g)?.length ?? 0;
-        return "";
-      }
-      return change.value.replace(/\n/g, () =>
-        change.added
+  let bareCr = false;
+  const parts: string[] = [];
+  for (const change of changes) {
+    if (change.removed) {
+      index += change.value.match(/\n/g)?.length ?? 0;
+      continue;
+    }
+    for (const [line, content] of change.value.split("\n").entries()) {
+      if (line > 0) {
+        const ending = change.added
           ? (endings[index - 1] ?? endings[index] ?? first)
-          : (endings[index++] ?? first),
-      );
-    })
-    .join("");
+          : (endings[index++] ?? first);
+        // Avoid fusing a bare CR and the next logical newline into one CRLF.
+        parts.push(bareCr && ending === "\n" ? "\r\n" : ending);
+        bareCr = ending === "\r";
+      }
+      if (content) {
+        parts.push(content);
+        bareCr = false;
+      }
+    }
+  }
+  return parts.join("");
 }
 
 function initial(): IdeViewState {
