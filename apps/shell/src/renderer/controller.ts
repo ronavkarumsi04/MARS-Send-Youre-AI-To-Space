@@ -8,6 +8,13 @@ import type {
   TeamResult,
 } from "@mars/team-chat";
 import { type ProjectionEvent, projectTranscript } from "@mars/ui-core";
+import type { CardDraft } from "../gen-ui/components";
+import { StreamRenderer } from "../gen-ui/StreamRenderer";
+import {
+  describeAction,
+  type Interaction,
+  useGenUIActions,
+} from "../gen-ui/useGenUIActions";
 import type { AssistantApi } from "../shared/assistant";
 import type { BridgeError, BridgeResult, ShellBridge } from "../shared/methods";
 import type { PatchHandoffApi } from "../shared/patch-handoff";
@@ -172,6 +179,7 @@ export function createController(
     consent: false,
     busy: false,
     loading: Boolean(assistant),
+    cardDrafts: new Map(),
   });
   let assistantState = emptyAssistant();
   // Only shelved drafts live here. No draft is written to disk or sent to the model.
@@ -179,6 +187,7 @@ export function createController(
   let draftWorkspace: string | undefined;
   const selectChat = (id: string) => {
     if (assistantState.busy || assistantState.loading) return;
+    if (page === "chat" && assistantState.activeId === id) return;
     if (assistantState.draft)
       assistantDrafts.set(assistantState.activeId, assistantState.draft);
     const draft = assistantDrafts.get(id) ?? "";
@@ -188,6 +197,7 @@ export function createController(
     assistantState = {
       ...assistantState,
       activeId: id,
+      cardDrafts: new Map(),
       draft,
       consent: false,
       validation: undefined,
@@ -319,9 +329,16 @@ export function createController(
     render();
     doc.getElementById("sample-heading")?.focus({ preventScroll: true });
   };
+  const chatPane = () => root.querySelectorAll("[data-chat-scroll]")[0];
+  const atTail = (pane: ShellElement | undefined) =>
+    !pane ||
+    pane.scrollHeight === undefined ||
+    pane.clientHeight === undefined ||
+    pane.scrollHeight - pane.scrollTop - pane.clientHeight < 32;
   const render = () => {
     if (disposed) return;
     const oldLibraryOffset = libraryScroller()?.scrollTop;
+    const followChat = atTail(chatPane());
     const oldAnchorTop =
       oldLibraryOffset === undefined ? undefined : anchorTop();
     const launch = state.selectedTask
@@ -422,6 +439,7 @@ export function createController(
                 render();
               },
               onSend: () => void sendAssistant(),
+              onInteraction: (interaction) => void sendAssistant(interaction),
               onSettings: () => void assistantSettings(),
               onNew: () => selectChat(globalThis.crypto.randomUUID()),
               onSample: openSample,
@@ -623,6 +641,12 @@ export function createController(
     // Navigation/new-conversation can reveal the overview after a completed
     // task stopped polling. Keep one timer, without waiting for a manual load.
     if (!loadPromise) scheduleNextRefresh();
+    const chat = chatPane();
+    if (
+      chat?.scrollHeight &&
+      (followChat || !scroll.has(chat.getAttribute("data-scroll-key")))
+    )
+      chat.scrollTop = chat.scrollHeight;
     if (!focusKey || !focusAttr) return;
     const targets = Array.from(root.querySelectorAll(`[${focusAttr}]`));
     const keyed = (key: string) =>
@@ -836,9 +860,11 @@ export function createController(
       doc.activeElement.scrollIntoView?.({ block: "nearest" });
   };
 
-  const sendAssistant = async () => {
+  const sendAssistant = async (interaction?: Interaction) => {
     if (!assistant || assistantState.busy || assistantState.loading) return;
-    const text = assistantState.draft.trim();
+    const text = interaction
+      ? describeAction(interaction)
+      : assistantState.draft.trim();
     if (!text) return;
     if (!assistantState.configured || !assistantState.consent) {
       assistantState = {
@@ -852,23 +878,38 @@ export function createController(
     const activeId = assistantState.activeId;
     if (!assistantWorkspace) return;
     const generation = scopeGeneration;
+    const turnId = globalThis.crypto.randomUUID();
+    const seenMessages =
+      assistantState.sessions.find((s) => s.id === activeId)?.messages.length ??
+      0;
+    const previewDrafts = new Map<string, CardDraft>();
+    const stream = new StreamRenderer(
+      doc,
+      useGenUIActions(
+        [],
+        seenMessages + 1,
+        "You can respond when the reply is ready.",
+        previewDrafts,
+        () => {},
+      ),
+    );
     assistantState = {
       ...assistantState,
       busy: true,
-      pending: { id: activeId, text },
+      pending: { id: activeId, text, turnId, stream },
       validation: undefined,
       error: undefined,
     };
     render();
     try {
       const result = await assistant.request({
-        action: "send",
+        ...(interaction
+          ? { action: "interact" as const, interaction }
+          : { action: "send" as const, text }),
+        turnId,
         workspace: assistantWorkspace,
-        seenMessages:
-          assistantState.sessions.find((s) => s.id === activeId)?.messages
-            .length ?? 0,
+        seenMessages,
         id: activeId,
-        text,
         consent: true,
       });
       if (scopeGeneration !== generation) return;
@@ -890,11 +931,17 @@ export function createController(
         ? {
             ...assistantState,
             sessions: result.sessions,
+            cardDrafts: new Map([
+              ...(assistantState.cardDrafts ?? []),
+              ...previewDrafts,
+            ]),
             configured: result.configured,
             health: result.health,
             setup: result.setup ?? assistantState.setup,
             draft:
-              assistantState.activeId === activeId ? "" : assistantState.draft,
+              !interaction && assistantState.activeId === activeId
+                ? ""
+                : assistantState.draft,
             busy: false,
           }
         : {
@@ -2250,7 +2297,38 @@ export function createController(
     if (extensionState.busy) libraryChanged = true;
     else void refreshExtensions();
   });
+  let bufferedTurn = "";
+  let bufferedText = "";
+  let frame: number | undefined;
+  const paintDelta = () => {
+    frame = undefined;
+    const pending = assistantState.pending;
+    if (
+      !disposed &&
+      pending &&
+      pending.turnId === bufferedTurn &&
+      pending.id === assistantState.activeId
+    ) {
+      const pane = chatPane();
+      const follow = atTail(pane);
+      pending.stream.append(bufferedText);
+      if (follow && pane?.scrollHeight) pane.scrollTop = pane.scrollHeight;
+    }
+    bufferedText = "";
+  };
+  const unsubscribeDelta = assistant?.onDelta?.((delta) => {
+    if (disposed || assistantState.pending?.turnId !== delta.turnId) return;
+    if (bufferedTurn !== delta.turnId) bufferedText = "";
+    bufferedTurn = delta.turnId;
+    bufferedText += delta.text;
+    if (frame !== undefined) return;
+    if (globalThis.requestAnimationFrame)
+      frame = globalThis.requestAnimationFrame(paintDelta);
+    else paintDelta();
+  });
   const dispose = () => {
+    if (frame !== undefined) globalThis.cancelAnimationFrame?.(frame);
+    unsubscribeDelta?.();
     unsubscribeLibrary?.();
     disposed = true;
     loadRequested = false;
