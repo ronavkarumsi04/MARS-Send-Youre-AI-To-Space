@@ -202,12 +202,12 @@ async function run() {
   now += 1800;
   await next();
   check(!canvas() && !s.finished(), "replay changed profile");
-  const brand = document.querySelector<HTMLElement>(".brand-row")!;
+  const brand = document.querySelector<HTMLElement>(".desktop-brand")!;
   brand.style.transform = "translateY(-200%)";
   s.replay();
   await firstFrame();
   check(
-    document.querySelector(".status-bar .intro-preview"),
+    document.querySelector(".sidebar-footer .intro-preview"),
     "replay invisible when sidebar brand is scrolled away",
   );
   brand.style.transform = "";

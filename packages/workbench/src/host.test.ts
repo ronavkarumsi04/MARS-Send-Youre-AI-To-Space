@@ -79,7 +79,7 @@ import {
 } from "./host";
 import { HostCheckDefinitionSchema } from "./host-checks";
 import type { WorkbenchMemory } from "./memory-context";
-import type { DiffResult } from "./protocol.js";
+import { DescribeResultSchema, type DiffResult } from "./protocol.js";
 import type { WorkbenchResearch } from "./research-context";
 import { MAX_RESPONSE_BYTES } from "./server";
 import type { WorkbenchSkills } from "./skills-context";
@@ -121,6 +121,53 @@ test("workbench event revision matches the package version", async () => {
     new URL("../package.json", import.meta.url),
   ).json();
   expect(WORKBENCH_PACKAGE_VERSION).toBe(manifest.version);
+});
+
+test("describe exposes only configured paid-model token rates, preserving unknown prices", async () => {
+  const f = await fixture();
+  const base = f.registry.models[0];
+  if (!base) throw new Error("Missing model fixture");
+  const registry = f.registry.extend({
+    models: [
+      {
+        ...base,
+        id: "fixture/paid",
+        providerId: "fixture",
+        pricing: { free: false, inputPerMTokUsd: 3, outputPerMTokUsd: 15 },
+      },
+      {
+        ...base,
+        id: "fixture/unknown",
+        providerId: "fixture",
+        pricing: { free: false, inputPerMTokUsd: 0 },
+      },
+    ],
+  });
+  const api = await f.makeHost(registry);
+  cleanup.push(() => api.close());
+  // A strict pre-pricing client must still accept the default handshake.
+  const legacyDescription = await api.describe();
+  expect("paid_models" in legacyDescription).toBe(false);
+  expect(() =>
+    DescribeResultSchema.omit({ paid_models: true }).parse(legacyDescription),
+  ).not.toThrow();
+  expect(
+    (await api.describe({ include_paid_models: true })).paid_models,
+  ).toEqual([
+    {
+      model_id: "fixture/paid",
+      provider_id: "fixture",
+      input_per_million_usd: 3,
+      output_per_million_usd: 15,
+    },
+    {
+      model_id: "fixture/unknown",
+      provider_id: "fixture",
+      input_per_million_usd: 0,
+      output_per_million_usd: null,
+    },
+  ]);
+  expect(f.sessions).toHaveLength(0);
 });
 
 test("read-only describe and inspect expose offline metadata without launching a runtime", async () => {
@@ -1711,6 +1758,109 @@ test("shutdown during queued steering delivery leaves the instruction available 
   await required(f.sessions[2]).disposed;
   await replacement.close();
 });
+
+test("paid launch rejects a quote from a previous host before any execution", async () => {
+  const f = await fixture();
+  const file = join(f.root, ".mars", "models.json");
+  const config = JSON.parse(await Bun.file(file).text());
+  config.models[0].pricing = {
+    free: false,
+    inputPerMTokUsd: 3,
+    outputPerMTokUsd: 30,
+  };
+  config.policy = { allowPaid: true };
+  await writeFile(file, JSON.stringify(config));
+  const registry = await loadModelRegistry({
+    cwd: f.root,
+    home: f.root,
+    env: { FIXTURE_KEY: "dummy-not-live" },
+  });
+  const api = await f.makeHost(registry);
+  cleanup.push(() => api.close());
+  const paid = task();
+  paid.budget.max_usd = 5;
+  await api.create(context(), paid);
+  const params = {
+    task_id: "task",
+    expected_revision: 0,
+    model_id: "fixture/free",
+    approvals: { read: true, write: false, execute: false },
+    approved_model_pricing: {
+      model_id: "fixture/free",
+      provider_id: "fixture",
+      input_per_million_usd: 3,
+      output_per_million_usd: 15,
+    },
+  };
+  await expect(api.start(context(), params)).rejects.toMatchObject({
+    code: "conflict",
+  });
+  expect((await api.inspect(context(), "task")).status).toBe("pending");
+  expect(f.sessions).toHaveLength(0);
+  await api.start(context(), {
+    ...params,
+    approved_model_pricing: {
+      ...params.approved_model_pricing,
+      output_per_million_usd: 30,
+    },
+  });
+  expect(f.sessions).toHaveLength(1);
+  required(f.sessions[0]).finish("completed");
+  await required(f.sessions[0]).disposed;
+});
+
+test.each([
+  ["input", { free: false, outputPerMTokUsd: 15 }],
+  ["output", { free: false, inputPerMTokUsd: 3 }],
+  ["both", { free: false }],
+] as const)(
+  "paid launch with removed %s rates returns conflict before execution",
+  async (_removed, pricing) => {
+    const f = await fixture();
+    const file = join(f.root, ".mars", "models.json");
+    const config = JSON.parse(await Bun.file(file).text());
+    config.models[0].pricing = pricing;
+    config.policy = { allowPaid: true };
+    await writeFile(file, JSON.stringify(config));
+    const registry = await loadModelRegistry({
+      cwd: f.root,
+      home: f.root,
+      env: { FIXTURE_KEY: "dummy-not-live" },
+    });
+    const api = await f.makeHost(registry);
+    cleanup.push(() => api.close());
+    const paid = task();
+    paid.budget.max_usd = 5;
+    await api.create(context(), paid);
+    const params = {
+      task_id: "task",
+      expected_revision: 0,
+      model_id: "fixture/free",
+      approvals: { read: true, write: false, execute: false },
+    };
+    await expect(
+      api.start(context(), {
+        ...params,
+        approved_model_pricing: {
+          model_id: "fixture/free",
+          provider_id: "fixture",
+          input_per_million_usd: 3,
+          output_per_million_usd: 15,
+        },
+      }),
+    ).rejects.toMatchObject({ code: "conflict" });
+    // Legacy callers without a quote retain the model eligibility error.
+    await expect(api.start(context(), params)).rejects.toMatchObject({
+      code: "model_unavailable",
+    });
+    expect(await api.inspect(context(), "task")).toMatchObject({
+      status: "pending",
+      revision: 0,
+    });
+    expect(f.prepareCalls).toBe(0);
+    expect(f.sessions).toHaveLength(0);
+  },
+);
 
 test("usage never misrepresents a paid budget reservation as measured billing", async () => {
   const f = await fixture();

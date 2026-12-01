@@ -49,6 +49,7 @@ export function resolveAppAsset(
     "/team-chat.css": "text/css; charset=utf-8",
     "/orbit.svg": "image/svg+xml",
     "/navigation.svg": "image/svg+xml",
+    "/desktop-icons.svg": "image/svg+xml",
     "/settings.html": "text/html; charset=utf-8",
     "/settings.js": "text/javascript; charset=utf-8",
     "/CommitMono-Regular.woff2": "font/woff2",

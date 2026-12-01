@@ -302,6 +302,30 @@ function changes(doc: ShellDocument, state: IdeViewState, actions: IdeActions) {
 function editor(doc: ShellDocument, state: IdeViewState, actions: IdeActions) {
   const tab = state.tabs.find((item) => item.path === state.active);
   if (state.diff) {
+    const code = h(doc, "pre", { class: "ide-diff-code" });
+    let previousKind: string | undefined;
+    let run: string[] = [];
+    const flush = () => {
+      if (run.length) {
+        code.append(
+          h(doc, "span", { class: previousKind ?? "" }, run.join("")),
+        );
+        run = [];
+      }
+    };
+    for (const line of state.diff.text.split("\n")) {
+      const kind = line.startsWith("+")
+        ? "ide-diff-add"
+        : line.startsWith("-")
+          ? "ide-diff-remove"
+          : line.startsWith("@@")
+            ? "ide-diff-hunk"
+            : "";
+      if (kind !== previousKind) flush();
+      previousKind = kind;
+      run.push(`${line}\n`);
+    }
+    flush();
     return h(
       doc,
       "section",
@@ -317,27 +341,7 @@ function editor(doc: ShellDocument, state: IdeViewState, actions: IdeActions) {
         state.diff.path,
         button(doc, "Back to editor", "back-editor", actions.editor),
       ),
-      h(
-        doc,
-        "pre",
-        { class: "ide-diff-code" },
-        ...state.diff.text.split("\n").map((line) =>
-          h(
-            doc,
-            "span",
-            {
-              class: line.startsWith("+")
-                ? "ide-diff-add"
-                : line.startsWith("-")
-                  ? "ide-diff-remove"
-                  : line.startsWith("@@")
-                    ? "ide-diff-hunk"
-                    : "",
-            },
-            `${line}\n`,
-          ),
-        ),
-      ),
+      code,
     );
   }
   if (!tab)

@@ -1,9 +1,18 @@
 import { expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   MAX_REFERENCES_PER_MESSAGE,
   type SendMessageInput,
 } from "@mars/team-chat";
+import {
+  createDevAuthenticator,
+  createTeamStore,
+  serveTeam,
+} from "../../../packages/team/src";
 import { createTeamChatBridge } from "../src/main/team-chat-bridge";
+import { createDesktopTeamChat } from "../src/main/team-chat-connection";
 import { createController } from "../src/renderer/controller";
 import {
   renderTeamAgents,
@@ -20,6 +29,90 @@ import { fakeBridge, loadFixtureData } from "./test-utils";
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 test("desktop code reference limit matches the service contract", () => {
   expect(TEAM_CHAT_MAX_REFERENCES_PER_MESSAGE).toBe(MAX_REFERENCES_PER_MESSAGE);
+});
+test("desktop connects as the authenticated team member and sends quoted replies", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "mars-team-desktop-"));
+  const store = createTeamStore({ rootDir: dir });
+  const token = crypto.randomUUID();
+  const actor = { team_id: "desktop", user_id: "alice" };
+  store.setEnabled(true);
+  store.setTeamMember({ ...actor, role: "admin" });
+  store.setTeamMember({ ...actor, user_id: "bob", role: "member" });
+  const conversation = store.createDm(actor, "create-dm", {
+    peer_user_id: "bob",
+  }).conversation;
+  const server = serveTeam({
+    port: 0,
+    store,
+    authenticator: createDevAuthenticator([
+      { token, user_id: actor.user_id, team_ids: [actor.team_id] },
+    ]),
+  });
+  try {
+    const remote = createDesktopTeamChat({
+      MARS_DESKTOP_TEAM_URL: "http://example.com",
+      MARS_DESKTOP_TEAM_TOKEN: token,
+    });
+    expect(await remote.call("team.state", {})).toMatchObject({
+      ok: true,
+      value: { connected: false, conversations: [] },
+    });
+    const invalid = createDesktopTeamChat({
+      MARS_DESKTOP_TEAM_URL: String(server.url),
+      MARS_DESKTOP_TEAM_TOKEN: "invalid-test-token",
+    });
+    expect(await invalid.call("team.state", {})).toMatchObject({ ok: false });
+    const connected = createDesktopTeamChat({
+      MARS_DESKTOP_TEAM_URL: String(server.url),
+      MARS_DESKTOP_TEAM_TOKEN: token,
+    });
+    expect(await connected.call("team.state", {})).toMatchObject({
+      ok: true,
+      value: {
+        viewer: "alice",
+        connected: true,
+        conversations: [{ conversation_id: conversation.conversation_id }],
+      },
+    });
+    const send = (body: string, reply_to: string | null) =>
+      connected.call("team.send", {
+        input: {
+          conversation_id: conversation.conversation_id,
+          client_message_id: crypto.randomUUID(),
+          body,
+          reply_to,
+          references: [],
+        },
+      }) as ReturnType<TeamChatBridgeApi["team.send"]>;
+    const original = await send("First note", null);
+    if (!original.ok)
+      throw new Error("Unable to post to authenticated conversation");
+    const reply = await send("Reply", original.value.message_id);
+    expect(reply).toMatchObject({ ok: true, value: { sequence: 2 } });
+    expect(
+      await connected.call("team.open", {
+        conversation_id: conversation.conversation_id,
+      }),
+    ).toMatchObject({
+      ok: true,
+      value: {
+        messages: [
+          { body: "First note", author_id: "alice" },
+          {
+            body: "Reply",
+            reply_to: { message_id: original.value.message_id },
+          },
+        ],
+      },
+    });
+    expect(
+      await connected.call("team.switchViewer", { viewer: "bob" }),
+    ).toEqual({ ok: false, code: "forbidden" });
+  } finally {
+    await server.stop(true);
+    store.close();
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 function node(doc: MiniDocument, attr: string, value: string): MiniElement {
   const found = findAll(doc.root, (el) => el.getAttribute(attr) === value)[0];

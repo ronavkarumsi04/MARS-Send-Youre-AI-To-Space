@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import {
@@ -6,7 +7,9 @@ import {
   copyFile,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
+  realpath,
   rm,
   writeFile,
 } from "node:fs/promises";
@@ -16,8 +19,10 @@ import { join } from "node:path";
 import { serveWorkbench } from "@mars/workbench";
 import { buildShell } from "../scripts/build";
 import {
+  canonicalPatchBytes,
   createFixtureOperations,
   type FixtureData,
+  sha256Hex,
 } from "../scripts/fixture-workbench";
 import { BRIDGE_METHODS } from "../src/shared/methods";
 import { TEAM_CHAT_METHODS } from "../src/shared/team-chat";
@@ -49,7 +54,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
       );
       await writeFile(
         join(dir, "index.html"),
-        `<!doctype html><link rel="stylesheet" href="./shell.css"><div class="brand-row"><strong class="brand">MARS</strong></div><main class="assistant-main"><header class="workspace-toolbar"></header><div class="intro-slot" data-welcome-mark aria-hidden="true"></div><h1 id="welcome-heading" tabindex="-1">Welcome</h1><button class="task">Start</button><textarea>my draft</textarea></main><footer class="status-bar">Workbench</footer><script type="module" src="./intro-lifecycle.js"></script>`,
+        `<!doctype html><link rel="stylesheet" href="./shell.css"><div id="app"><nav class="rail"><div class="desktop-brand"><button class="brand-mark">M</button></div></nav><div class="sidebar"><footer class="sidebar-footer">Workbench</footer></div><main class="main-pane"><header class="topbar"></header><div class="intro-slot" data-welcome-mark aria-hidden="true"></div><h1 id="welcome-heading" tabindex="-1">Welcome</h1><button class="task">Start</button><textarea>my draft</textarea></main></div><script type="module" src="./intro-lifecycle.js"></script>`,
       );
       await writeFile(
         join(dir, "test.cjs"),
@@ -252,6 +257,7 @@ class CdpClient {
 async function waitForPageTarget(
   port: number,
   timeoutMs = 15_000,
+  targetType: "page" | "node" = "page",
 ): Promise<string> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -261,8 +267,9 @@ async function waitForPageTarget(
         const targets = (await response.json()) as CdpTarget[];
         const page = targets.find(
           (target) =>
-            target.type === "page" &&
-            target.url?.startsWith("mars-shell://app/") &&
+            target.type === targetType &&
+            (targetType === "node" ||
+              target.url?.startsWith("mars-shell://app/")) &&
             typeof target.webSocketDebuggerUrl === "string",
         );
         if (page?.webSocketDebuggerUrl) return page.webSocketDebuggerUrl;
@@ -350,37 +357,72 @@ test("readiness polling does not retry renderer exceptions", async () => {
 });
 
 test.skipIf(!PACKAGED_ELECTRON)(
-  "installed MARS opens its own workbench and Team Chat without a connection file",
+  "installed MARS opens its own workbench and workspace mods without a connection file",
   async () => {
     const home = await mkdtemp(join(tmpdir(), "mars-installed-"));
-    const port = await freePort();
-    const electronProc = spawn(
-      "xvfb-run",
-      [
-        "-a",
-        PACKAGED_ELECTRON as string,
-        `--remote-debugging-port=${port}`,
-        "--disable-gpu",
-      ],
-      {
-        stdio: "ignore",
-        env: {
-          ...process.env,
-          HOME: home,
-          XDG_CONFIG_HOME: join(home, "config"),
-          MARS_SHELL_CONNECTION: "",
+    const children: ReturnType<typeof spawn>[] = [];
+    const config = join(home, "config");
+    const launch = async () => {
+      const port = await freePort();
+      const mainPort = await freePort();
+      const child = spawn(
+        "xvfb-run",
+        [
+          "-a",
+          PACKAGED_ELECTRON as string,
+          `--inspect=${mainPort}`,
+          `--remote-debugging-port=${port}`,
+          "--disable-gpu",
+        ],
+        {
+          stdio: "ignore",
+          env: {
+            ...process.env,
+            HOME: home,
+            XDG_CONFIG_HOME: config,
+            MARS_SHELL_CONNECTION: "",
+            MARS_DESKTOP_TEAM_URL: "",
+            MARS_DESKTOP_TEAM_TOKEN: "",
+            MARS_DESKTOP_GRAPHIFY_WRAPPER: "",
+          },
         },
-      },
-    );
+      );
+      children.push(child);
+      const exited = new Promise<number | null>((resolve) =>
+        child.once("exit", resolve),
+      );
+      const renderer = await CdpClient.connect(await waitForPageTarget(port));
+      const main = await CdpClient.connect(
+        await waitForPageTarget(mainPort, 15_000, "node"),
+      );
+      try {
+        await main.evaluate(`const dialog = process.getBuiltinModule("module").createRequire(process.resourcesPath+"/app/main.cjs")("electron").dialog;
+          const show = dialog.showMessageBox;
+          dialog.showMessageBox = (...args) => args.at(-1)?.detail?.startsWith("Git status and diff")
+            ? Promise.resolve({ response: 1, checkboxChecked: false }) : show(...args);
+          undefined`);
+      } finally {
+        main.close();
+      }
+      return { renderer, exited };
+    };
+    const quit = async (
+      renderer: CdpClient,
+      exited: Promise<number | null>,
+    ) => {
+      void renderer.send("Browser.close").catch(() => {});
+      expect(
+        await Promise.race([exited, Bun.sleep(10_000).then(() => "timeout")]),
+      ).toBe(0);
+      renderer.close();
+    };
     let cdp: CdpClient | undefined;
-    const exited = new Promise<number | null>((resolve) => {
-      electronProc.once("exit", resolve);
-    });
     try {
-      cdp = await CdpClient.connect(await waitForPageTarget(port));
+      const first = await launch();
+      cdp = first.renderer;
       await waitForCondition(
         cdp,
-        "document.querySelector('.status-bar > span')?.textContent === 'Workbench online'",
+        "document.querySelector('.sidebar-footer')?.textContent.includes('demo-project')",
         "the bundled workbench to connect",
         20_000,
       );
@@ -390,56 +432,12 @@ test.skipIf(!PACKAGED_ELECTRON)(
       }>("window.marsWorkbench['workbench.describe']({})");
       expect(describe.ok).toBe(true);
       expect(describe.result?.workspaceLabel).toBe("demo-project");
-      await waitForCondition(
-        cdp,
-        "Boolean(document.querySelector('.sample-link')) && !document.querySelector('#assistant-composer-input')?.disabled",
-        "the actionable Assistant welcome",
-      );
-      const ax = (await cdp.send("Accessibility.getFullAXTree")) as {
-        nodes: {
-          ignored: boolean;
-          name?: { value?: string };
-          role?: { value?: string };
-        }[];
-      };
-      const names = ax.nodes
-        .filter((n) => !n.ignored && n.role?.value === "button")
-        .map((n) => n.name?.value?.trim());
-      expect(names).toContain("Explore sample run");
-      expect(
-        names.some((name) => name?.startsWith("Start a coding task")),
-      ).toBe(true);
-      await cdp.evaluate("document.querySelector('.sample-link').click()");
-      expect(await cdp.evaluate("document.activeElement?.id")).toBe(
-        "sample-heading",
-      );
-      await cdp.evaluate(
-        "document.querySelector('[data-disclosure-key=\"sample:diff\"] summary').click();document.querySelector('[data-disclosure-key=\"sample:evidence\"] summary').click()",
-      );
-      expect(
-        await cdp.evaluate(
-          "document.querySelector('[data-panel=sample]').innerText",
-        ),
-      ).toContain("No check log available.");
-      await cdp.evaluate(
-        "document.querySelector('[data-focus-key=sample-back]').click()",
-      );
-      expect(
-        await cdp.evaluate(
-          "Boolean(document.getElementById('assistant-composer-input'))",
-        ),
-      ).toBe(true);
       expect(
         await cdp.evaluate(
           "window.marsExtensions.list().then(entries => Object.fromEntries(['mcp','skill','plugin'].map(kind => [kind, entries.filter(e => e.kind === kind && !e.installed).length])))",
         ),
       ).toEqual({ mcp: 5, skill: 5, plugin: 3 });
-      for (const spec of [
-        '12px "Commit Mono"',
-        '14px "Inter"',
-        '600 17px "Barlow Condensed"',
-        "500 32px Manrope",
-      ]) {
+      for (const spec of ['12px "Commit Mono"', '14px "Inter"']) {
         expect(
           await cdp.evaluate(
             `document.fonts.load(${JSON.stringify(spec)}, "0123").then(fonts => fonts.length)`,
@@ -447,20 +445,147 @@ test.skipIf(!PACKAGED_ELECTRON)(
         ).toBe(1);
       }
       await cdp.evaluate(
-        "document.querySelector('[data-action=toggle-team-chat]').click()",
+        "document.querySelector('.rail [aria-label=Mods]').click()",
       );
       await waitForCondition(
         cdp,
-        "!!document.querySelector('.team-header')",
-        "Team Chat to open",
+        "document.body.textContent.includes('Compact layout')",
+        "workspace mods to open",
       );
-      void cdp.send("Browser.close").catch(() => {});
+      await cdp.evaluate(
+        "document.querySelector('.rail [aria-label=Sessions]').click()",
+      );
+      await waitForCondition(
+        cdp,
+        "document.querySelector('.project-progress')?.textContent.includes('No task status data yet.')",
+        "progress to stay empty for a new workspace",
+      );
+      await cdp.evaluate(
+        "document.querySelector('.rail [aria-label=Knowledge]').click()",
+      );
+      await waitForCondition(
+        cdp,
+        "document.querySelector('.knowledge-main')?.textContent.includes('No sessions yet')",
+        "knowledge to stay empty without a session",
+      );
+      await cdp.evaluate(
+        "document.querySelector('.rail [aria-label=\"Team Chat\"]').click()",
+      );
+      await waitForCondition(
+        cdp,
+        "document.querySelector('.team-pane')?.textContent.includes('Not connected') && !document.querySelector('.team-conv-btn')",
+        "disconnected Team Chat to stay empty",
+      );
+      await cdp.evaluate(
+        "document.querySelector('.rail [aria-label=\"New session\"]').click()",
+      );
+      await waitForCondition(
+        cdp,
+        "!!document.querySelector('.sample-link')",
+        "the sample link",
+      );
+      await cdp.evaluate("document.querySelector('.sample-link').click()");
+      await waitForCondition(
+        cdp,
+        "!!document.querySelector('.recorded-sample')",
+        "the separate recorded sample",
+      );
+      const profile = (await readdir(config)).find((dir) =>
+        existsSync(
+          join(config, dir, "local-workbench", "demo-project", "README.md"),
+        ),
+      );
+      if (!profile) throw new Error("Managed desktop profile was not found");
+      const project = join(home, "editor-project");
+      await mkdir(project);
+      const baseline = "# A real project\r\n";
+      await writeFile(join(project, "README.md"), baseline);
+      const csv = `${"x\n".repeat(149_999)}z\n`;
+      expect(Bun.spawnSync(["git", "init", "-q", project]).exitCode).toBe(0);
+      await writeFile(join(project, "large.csv"), csv);
+      await quit(cdp, first.exited);
+      await writeFile(
+        join(config, profile, "local-workbench", "project.txt"),
+        project,
+      );
+      const second = await launch();
+      cdp = second.renderer;
+      const projectReady =
+        "document.querySelector('.sidebar-footer')?.textContent.includes('editor-project')";
+      await waitForCondition(
+        cdp,
+        projectReady,
+        "the selected project to connect",
+      );
+      const openEditor =
+        "document.querySelector('.rail [aria-label=Editor]').click()";
+      await cdp.evaluate(openEditor);
+      await waitForCondition(
+        cdp,
+        "!!document.querySelector('[data-focus-key=\"ide-file-README.md\"]')",
+        "editor to list real project files",
+      );
+      await cdp.evaluate(
+        "document.querySelector('[data-focus-key=\"ide-file-README.md\"]').click()",
+      );
+      await waitForCondition(
+        cdp,
+        "!!document.querySelector('.ide-editor-input')",
+        "README editor",
+      );
+      await cdp.evaluate(
+        "document.querySelector('[data-focus-key=ide-control]').click()",
+      );
+      await waitForCondition(
+        cdp,
+        "!document.querySelector('.ide-editor-input').readOnly",
+        "local editing enabled",
+      );
+      const draft = "# Unsaved draft that must survive quitting";
+      await cdp.evaluate(`(() => {
+        const input = document.querySelector('.ide-editor-input');
+        input.value = ${JSON.stringify(draft)};
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      })()`);
+      expect(await readFile(join(project, "README.md"), "utf8")).toBe(baseline);
+      await quit(cdp, second.exited);
+      const third = await launch();
+      cdp = third.renderer;
+      await waitForCondition(
+        cdp,
+        projectReady,
+        "the editor project to reconnect after restart",
+      );
+      await cdp.evaluate(openEditor);
+      await waitForCondition(
+        cdp,
+        "document.querySelector('[data-ide-notice]')?.textContent.includes('Recovered unsaved edits')",
+        "draft recovered from the existing profile",
+      );
       expect(
-        await Promise.race([exited, Bun.sleep(10_000).then(() => "timeout")]),
-      ).toBe(0);
+        await cdp.evaluate("document.querySelector('.ide-editor-input').value"),
+      ).toBe(draft);
+      await cdp.evaluate(
+        "document.querySelector('[aria-label=\"Source control\"]').click()",
+      );
+      await waitForCondition(
+        cdp,
+        "!!document.querySelector('[data-focus-key=\"ide-change-large.csv\"]')",
+        "large untracked file in source control",
+      );
+      await cdp.evaluate(
+        "document.querySelector('[data-focus-key=\"ide-change-large.csv\"]').click()",
+      );
+      await waitForCondition(
+        cdp,
+        "document.querySelector('.ide-diff-code')?.textContent.includes('+z')",
+        "tail of the large diff",
+      );
+      await quit(cdp, third.exited);
     } finally {
       cdp?.close();
-      if (electronProc.exitCode === null) electronProc.kill("SIGTERM");
+      for (const child of children)
+        if (child.exitCode === null) child.kill("SIGTERM");
       await rm(home, { recursive: true, force: true });
     }
   },
@@ -468,7 +593,9 @@ test.skipIf(!PACKAGED_ELECTRON)(
 );
 
 test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
-  "headless Electron under Xvfb enforces security/CSP and completes interactive workbench flows",
+  PACKAGED_ELECTRON
+    ? "installed desktop verified patch export and workbench flows"
+    : "headless Electron under Xvfb enforces security/CSP and completes interactive workbench flows",
   async () => {
     const workDir = await mkdtemp(join(tmpdir(), "mars-shell-xvfb-"));
     const buildDir = join(workDir, "dist");
@@ -476,6 +603,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
     const connectionPath = join(stateDir, "connection.json");
     let workbench: Awaited<ReturnType<typeof serveWorkbench>> | undefined;
     let cdp: CdpClient | undefined;
+    let mainCdp: CdpClient | undefined;
     let electronProc: ReturnType<typeof spawn> | undefined;
 
     try {
@@ -484,11 +612,48 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
       const fixture = JSON.parse(
         await readFile(fixtureUrl, "utf8"),
       ) as FixtureData;
+      const verifiedId = "fixture-completed-verified";
+      const detail = fixture.details[verifiedId];
+      const record = detail?.verification.record;
+      if (!detail?.diff || !record?.candidate || !record.checks[0])
+        throw new Error("Missing verified patch fixture");
+      detail.diff.files = detail.diff.files.map((file) => ({
+        ...file,
+        patch: `${file.patch.trimEnd()}\n`,
+      }));
+      const expectedPatch = canonicalPatchBytes(detail.diff);
+      record.patch_sha256 = sha256Hex(expectedPatch);
+      detail.verification.patch_sha256 = record.patch_sha256;
+      Object.assign(record.checks[0], {
+        kind: "host_test",
+        check_id: "fixture-check",
+        exit_code: 0,
+      });
+      detail.verification.records = [record];
+      const exportDirectory = join(workDir, "exports");
+      await mkdir(exportDirectory);
+      const api = createFixtureOperations(fixture);
+      const fixtureExport = api.export;
+      let exportCalls = 0;
+      api.export = async (context, params) => {
+        exportCalls++;
+        expect(params.review_handoff).toBe(true);
+        expect(params.review_destination).toBe(await realpath(exportDirectory));
+        const result = await fixtureExport(context, params);
+        return {
+          ...result,
+          handoff: {
+            source_baseline: "matches",
+            destination: "outside_source",
+            verdict: record,
+          },
+        };
+      };
       const token = "xvfb-fixture-token-0123456789abcdefghijklmnop";
       await mkdir(stateDir, { recursive: true, mode: 0o700 });
       await chmod(stateDir, 0o700);
       workbench = serveWorkbench({
-        api: createFixtureOperations(fixture),
+        api,
         token,
         port: 0,
       });
@@ -508,12 +673,19 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
       await chmod(connectionPath, 0o600);
 
       const cdpPort = await freePort();
+      const mainPort = await freePort();
+      // Replace only the native folder picker, not the preload, IPC, exporter or file writes.
+      const testMain = join(buildDir, "export-smoke.cjs");
+      await writeFile(
+        testMain,
+        `const {dialog}=require("electron"); dialog.showOpenDialog=async()=>({canceled:false,filePaths:[${JSON.stringify(exportDirectory)}]}); require("./main.cjs");`,
+      );
       electronProc = spawn(
         "xvfb-run",
         [
           "-a",
-          ELECTRON_BIN,
-          join(buildDir, "main.cjs"),
+          PACKAGED_ELECTRON ?? ELECTRON_BIN,
+          ...(PACKAGED_ELECTRON ? [`--inspect=${mainPort}`] : [testMain]),
           `--connection=${connectionPath}`,
           `--remote-debugging-port=${cdpPort}`,
           "--disable-gpu",
@@ -526,39 +698,49 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
           },
         },
       );
+      if (PACKAGED_ELECTRON) {
+        mainCdp = await CdpClient.connect(
+          await waitForPageTarget(mainPort, 15_000, "node"),
+        );
+        await mainCdp.evaluate(
+          `process.getBuiltinModule("module").createRequire(process.resourcesPath+"/app/main.cjs")("electron").dialog.showOpenDialog=async()=>({canceled:false,filePaths:[${JSON.stringify(exportDirectory)}]}); undefined`,
+        );
+      }
 
       const wsUrl = await waitForPageTarget(cdpPort);
       cdp = await CdpClient.connect(wsUrl);
       await cdp.send("Runtime.enable");
 
-      // Chat starts with conversation history; task sessions belong under Tasks.
       await waitForCondition(
         cdp,
-        "Boolean(document.querySelector('[data-page=tasks]'))",
-        "Tasks navigation",
+        "document.querySelectorAll('[data-session-id]').length >= 5",
+        "live workbench sessions",
       );
+      const click = async (label: string) =>
+        cdp?.evaluate(
+          `(() => { const b=[...document.querySelectorAll('button')].find(b=>[...b.childNodes].filter(n=>n.nodeType===3).map(n=>n.textContent).join('').trim()===${JSON.stringify(label)} || b.getAttribute('aria-label')===${JSON.stringify(label)});if(!b)throw new Error("Missing button: "+${JSON.stringify(label)});b.click();})()`,
+        );
+      const open = async (id: string) => {
+        await cdp?.evaluate(
+          `document.querySelector('[data-session-id="${id}"]').click()`,
+        );
+        await waitForCondition(
+          cdp as CdpClient,
+          "!!document.querySelector('.task-title')",
+          "selected task",
+        );
+      };
       await cdp.send("Emulation.setDeviceMetricsOverride", {
-        width: 1280,
-        height: 600,
+        width: 1024,
+        height: 768,
         deviceScaleFactor: 1,
         mobile: false,
       });
-      const reachable = (selector: string) =>
-        cdp?.evaluate<boolean>(`(() => {
-        const button = document.querySelector(${JSON.stringify(selector)});
-        button.scrollIntoView({block: "nearest"});
-        const r = button.getBoundingClientRect();
-        return button.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2));
-      })()`);
-      expect(await reachable(".new-conversation")).toBe(true);
-      await cdp.evaluate("document.querySelector('[data-page=tasks]').click()");
-      // Wait for initial task list load
-      await waitForCondition(
-        cdp,
-        "document.querySelectorAll('[data-task-id]').length >= 5",
-        "sidebar tasks to render",
-      );
-      expect(await reachable('[data-task-id="fixture-pending"]')).toBe(true);
+      expect(
+        await cdp.evaluate(
+          "document.querySelector('.rail-bottom [aria-label=Settings]').getBoundingClientRect().bottom < innerHeight",
+        ),
+      ).toBe(true);
       await cdp.send("Emulation.clearDeviceMetricsOverride");
 
       // 1. Verify runtime Electron security & CSP invariants
@@ -605,179 +787,126 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
       expect(securityCheck.scriptCount).toBe(1);
       expect(securityCheck.fetchBlocked).toBe(true);
 
-      // 2. Verified task: transcript, diff viewer, host verification badge, verified patch export
-      await cdp.evaluate(`(() => {
-        const el = document.querySelector('[data-task-id="fixture-completed-verified"]');
-        if (!el) throw new Error("missing fixture-completed-verified");
-        el.click();
-      })()`);
+      // Existing host verification and safe literal transcript rendering survive the rebuild.
+      await open("fixture-completed-verified");
+      await click("Review changes");
       await waitForCondition(
         cdp,
-        "!!document.querySelector('.details-toggle')",
-        "task workspace to open",
+        "!!document.querySelector('.diff-file')",
+        "verified README diff",
       );
-      await cdp.evaluate("document.querySelector('.details-toggle').click()");
+      await click("Checks");
       await waitForCondition(
         cdp,
-        "Boolean(document.querySelector('[data-action=\"export-patch\"]')?.getBoundingClientRect().height)",
-        "export-patch button on verified task",
-      );
-      await cdp.evaluate(`(() => {
-        document.querySelector('[data-action="export-patch"]').click();
-      })()`);
-      await waitForCondition(
-        cdp,
-        "document.body.textContent.includes('Exported ') && document.body.textContent.includes('sha256 verified')",
-        "verified patch export confirmation",
-      );
-
-      // 3. Unverified task: shows Unverified and does NOT expose export button
-      await cdp.evaluate(`(() => {
-        document.querySelector('[data-task-id="fixture-completed-unverified"]').click();
-      })()`);
-      await waitForCondition(
-        cdp,
-        "document.body.textContent.includes('Unverified') && !document.querySelector('[data-action=\"export-patch\"]')",
-        "unverified badge without export button",
-      );
-
-      // 4. Pending task: approvals + paid-model consent + start -> steer -> cancel
-      await cdp.evaluate(`(() => {
-        document.querySelector('[data-task-id="fixture-pending"]').click();
-      })()`);
-      await waitForCondition(
-        cdp,
-        "Boolean(document.querySelector('[data-control=\"launch-model\"]'))",
-        "launch controls on pending task",
+        "document.querySelector('.verification-state')?.textContent === 'verified'",
+        "host verdict",
       );
       expect(
-        await cdp.evaluate<boolean>(`(() => {
-          const bottom = (selector) => document.querySelector(selector).getBoundingClientRect().bottom;
-          const transcriptTop = document.querySelector(".transcript").getBoundingClientRect().top;
-          const cardBottom = bottom('[data-card="approval-card"]');
-          return bottom('[data-action="start-task"]') < cardBottom && cardBottom <= transcriptTop;
-        })()`),
+        await cdp.evaluate(
+          "document.body.textContent.includes('Save verified patch')",
+        ),
       ).toBe(true);
-
-      await cdp.evaluate(`(() => {
-        const read = document.querySelector('[data-control="approval-read"]');
-        const write = document.querySelector('[data-control="approval-write"]');
-        const exec = document.querySelector('[data-control="approval-execute"]');
-        for (const box of [read, write, exec]) {
-          if (box && !box.checked) {
-            box.checked = true;
-            box.dispatchEvent(new Event("change", { bubbles: true }));
-          }
-        }
-        const select = document.querySelector('[data-control="launch-model"]');
-        select.value = "paid";
-        select.dispatchEvent(new Event("change", { bubbles: true }));
-      })()`);
-
+      await click("Save verified patch");
       await waitForCondition(
         cdp,
-        "Boolean(document.querySelector('[data-control=\"launch-paid-consent\"]'))",
-        "paid-model consent checkbox",
+        "document.body.textContent.includes('Verified patch saved to mars-review-')",
+        "native verified patch export",
       );
-
-      const startDisabledBeforeConsent = await cdp.evaluate<boolean>(
-        "Boolean(document.querySelector('[data-action=\"start-task\"]')?.disabled)",
+      const folders = await readdir(exportDirectory);
+      expect(folders).toHaveLength(1);
+      const saved = join(exportDirectory, folders[0] ?? "missing");
+      expect(
+        (await readFile(join(saved, "candidate.patch"))).equals(expectedPatch),
+      ).toBe(true);
+      const receipt = JSON.parse(
+        await readFile(join(saved, "check-receipt.json"), "utf8"),
       );
-      expect(startDisabledBeforeConsent).toBe(true);
-
-      await cdp.evaluate(`(() => {
-        const consent = document.querySelector('[data-control="launch-paid-consent"]');
-        consent.checked = true;
-        consent.dispatchEvent(new Event("change", { bubbles: true }));
-      })()`);
-
+      expect(receipt.patch_sha256).toBe(sha256Hex(expectedPatch));
+      expect(receipt.verdict).toEqual(record);
+      expect(receipt.source_baseline).toBe("matches");
+      expect(receipt.round_trip).toBe("passed");
+      expect(exportCalls).toBe(1);
+      await open("fixture-completed-unverified");
+      await click("Checks");
       await waitForCondition(
         cdp,
-        "document.querySelector('[data-action=\"start-task\"]')?.disabled === false",
-        "start-task enabled after paid consent",
+        "document.querySelector('.verification-state')?.textContent === 'unverified'",
+        "unverified host verdict",
       );
+      expect(
+        await cdp.evaluate(
+          "document.body.textContent.includes('Save verified patch')",
+        ),
+      ).toBe(false);
+      expect(await readdir(exportDirectory)).toEqual(folders);
 
-      await cdp.evaluate(`(() => {
-        document.querySelector('[data-action="start-task"]').click();
-      })()`);
-
+      // Native task lifecycle, with default-deny write and execute approvals.
+      await open("fixture-pending");
+      expect(
+        await cdp.evaluate(
+          "document.querySelectorAll('.permissions input:checked').length",
+        ),
+      ).toBe(1);
+      await click("Start session");
       await waitForCondition(
         cdp,
-        "Boolean(document.querySelector('[data-control=\"steer-input\"]'))",
-        "running controls after task start",
+        "!!document.querySelector('.steer-input')",
+        "running task",
       );
-
-      await cdp.evaluate(`(() => {
-        const input = document.querySelector('[data-control="steer-input"]');
-        input.value = "Focus on edge cases";
-        input.dispatchEvent(new Event("input", { bubbles: true }));
-        document.querySelector('[data-action="steer-task"]').click();
-      })()`);
-
+      await cdp.evaluate(
+        `(() => {const i=document.querySelector('.steer-input');i.value='Focus on edge cases';i.dispatchEvent(new Event('input',{bubbles:true}));})()`,
+      );
+      await click("Send direction");
       await waitForCondition(
         cdp,
-        "document.body.textContent.includes('Steering instruction sent.')",
+        "document.body.textContent.includes('Direction sent to your agent.')",
         "steering confirmation",
       );
-
-      await cdp.evaluate(`(() => {
-        document.querySelector('[data-action="cancel-task"]').click();
-      })()`);
-
+      await click("Cancel session");
       await waitForCondition(
         cdp,
-        "document.body.textContent.includes('Task cancelled.') && !document.querySelector('[data-control=\"steer-input\"]')",
-        "cancelled status after cancel",
+        "document.querySelector('.task-title .status-pill')?.textContent === 'cancelled'",
+        "cancelled status",
       );
 
-      // 5. Prompt composer creates a new task
-      await cdp.evaluate(`(() => {
-        const prompt = document.querySelector('[data-control="composer-request"]');
-        prompt.value = "Audit Xvfb shell build";
-        prompt.dispatchEvent(new Event("input", { bubbles: true }));
-        document.querySelector('[data-action="create-task"]').click();
-      })()`);
-
+      // The rail action must start a fresh session rather than reopen the selected task.
+      await cdp.evaluate(
+        "document.querySelector('.rail [aria-label=\"New session\"]').click()",
+      );
       await waitForCondition(
         cdp,
-        "document.body.textContent.includes('Audit Xvfb shell build')",
-        "newly created task in UI",
+        "!!document.querySelector('.composer-input') && !document.querySelector('.task-title')",
+        "fresh composer",
       );
-
-      // 6. The real desktop must not substitute sample Team Chat activity.
-      await cdp.evaluate(`(() => {
-        document.querySelector('[data-action="toggle-team-chat"]').click();
-      })()`);
-
+      await cdp.evaluate(
+        `(() => {const i=document.querySelector('.composer-input');i.value='Audit Xvfb <script>xss()</script>';i.dispatchEvent(new Event('input',{bubbles:true}));})()`,
+      );
+      await click("Save draft");
       await waitForCondition(
         cdp,
-        "Boolean(document.querySelector('[data-panel=\"team-chat\"] textarea'))",
-        "Team Chat composer",
+        "document.body.textContent.includes('Draft saved on this device.')",
+        "local draft saved",
       );
-
-      const teamState = await cdp.evaluate(`(() => {
-        const pane = document.querySelector('[data-panel="team-chat"]');
-        return {
-          disconnected: pane.textContent.includes('Not connected'),
-          empty: pane.textContent.includes('No conversations yet') && pane.textContent.includes('No agents yet'),
-          messages: pane.querySelectorAll('[data-message-id]').length,
-          sendDisabled: pane.querySelector('.team-send-btn').disabled,
-          quoteStyle: getComputedStyle(pane.querySelector('.reference-picker')).position,
-        };
-      })()`);
-      expect(teamState).toEqual({
-        disconnected: true,
-        empty: true,
-        messages: 0,
-        sendDisabled: true,
-        quoteStyle: "absolute",
-      });
+      await cdp.evaluate("document.documentElement.dataset.beforeReload = '1'");
+      await cdp.send("Page.reload");
+      await waitForCondition(
+        cdp,
+        "document.documentElement && !document.documentElement.dataset.beforeReload && document.querySelectorAll('[data-session-id]').length >= 6 && document.body?.textContent.includes('Audit Xvfb <script>xss()</script>')",
+        "persisted draft plus native sessions",
+      );
+      await click("Sessions");
+      expect(
+        await cdp.evaluate(
+          "!!document.querySelector('[aria-label=\"Remove local copy\"]')",
+        ),
+      ).toBe(true);
 
       const finalScriptCount = await cdp.evaluate<number>(
         "document.querySelectorAll('script').length",
       );
       expect(finalScriptCount).toBe(1);
     } finally {
+      mainCdp?.close();
       cdp?.close();
       if (electronProc && !electronProc.killed) {
         electronProc.kill("SIGTERM");
@@ -789,4 +918,322 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
     }
   },
   60_000,
+);
+
+test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
+  "desktop reconnects restore completed reviews and preserve session and model state",
+  async () => {
+    const directory = await mkdtemp(
+      join(tmpdir(), "mars-desktop-regressions-"),
+    );
+    let child: ReturnType<typeof spawn> | undefined;
+    let cdp: CdpClient | undefined;
+    try {
+      const dist = join(directory, "dist");
+      await buildShell(dist);
+      const built = await Bun.build({
+        entrypoints: [
+          new URL("./fixtures/desktop-harness.ts", import.meta.url).pathname,
+        ],
+        outdir: join(dist, "renderer"),
+        naming: "renderer.js",
+        target: "browser",
+        format: "esm",
+        plugins: [
+          {
+            name: "projection-only",
+            setup(build) {
+              build.onResolve({ filter: /^@mars\/ui-core$/ }, () => ({
+                path: new URL(
+                  "../../../packages/ui-core/src/projection.ts",
+                  import.meta.url,
+                ).pathname,
+              }));
+            },
+          },
+        ],
+      });
+      if (!built.success) throw new Error(built.logs.join("\n"));
+      const port = await freePort();
+      child = spawn(
+        "xvfb-run",
+        [
+          "-a",
+          ELECTRON_BIN,
+          join(dist, "main.cjs"),
+          `--remote-debugging-port=${port}`,
+          "--disable-gpu",
+        ],
+        {
+          stdio: "ignore",
+          env: {
+            ...process.env,
+            HOME: directory,
+            MARS_SHELL_CONNECTION: join(directory, "not-connected"),
+          },
+        },
+      );
+      cdp = await CdpClient.connect(await waitForPageTarget(port));
+      await waitForCondition(cdp, "!!window.marsUITest", "test renderer");
+      await cdp.evaluate("window.marsUITest.ready");
+      await cdp.evaluate(
+        `(()=>{const i=document.querySelector('.composer-input');i.value='Keep this unsaved prompt';i.dispatchEvent(new Event('input',{bubbles:true}));window.marsUITest.changeProject('first-project');})()`,
+      );
+      await waitForCondition(
+        cdp,
+        "document.querySelector('.sidebar-footer').textContent.includes('first-project')",
+        "same-project reconnect",
+      );
+      expect(
+        await cdp.evaluate("document.querySelector('.composer-input').value"),
+      ).toBe("Keep this unsaved prompt");
+      await cdp.evaluate("window.marsUITest.changeProject('second-project')");
+      await waitForCondition(
+        cdp,
+        "document.querySelector('.sidebar-footer').textContent.includes('second-project')",
+        "project switch",
+      );
+      expect(
+        await cdp.evaluate("document.querySelector('.composer-input').value"),
+      ).toBe("");
+      await cdp.evaluate(
+        `document.querySelector('[data-session-id="01234567-89ab-4cde-8fab-0123456789ab"]').click()`,
+      );
+      expect(
+        await cdp.evaluate("document.querySelector('.mode-select').value"),
+      ).toBe("chat");
+      await cdp.evaluate(
+        `(()=>{const i=document.querySelector('.composer-input');i.value='Continue the earlier request';i.dispatchEvent(new Event('input',{bubbles:true}));const c=document.querySelector('.composer-wrap .check-label input');c.checked=true;c.dispatchEvent(new Event('change',{bubbles:true}));document.querySelector('[data-send]').click();})()`,
+      );
+      await waitForCondition(
+        cdp,
+        "document.body.textContent.includes('Continued the existing conversation')",
+        "continued host conversation",
+      );
+      expect(await cdp.evaluate("window.marsUITest.sent[0].id")).toBe(
+        "01234567-89ab-4cde-8fab-0123456789ab",
+      );
+      expect(await cdp.evaluate("window.marsUITest.sent[0].seenMessages")).toBe(
+        2,
+      );
+      expect(
+        await cdp.evaluate(
+          "JSON.parse(localStorage.getItem('mars.desktop.v1')).sessions[0].mode",
+        ),
+      ).toBe("chat");
+
+      await cdp.evaluate(
+        `document.querySelector('[data-session-id="fixture-completed-verified"]').click()`,
+      );
+      await waitForCondition(
+        cdp,
+        "document.body.textContent.includes('Paged activity 2')",
+        "all byte-limited event pages",
+      );
+      expect(
+        await cdp.evaluate("window.marsUITest.eventCursors.slice(-4)"),
+      ).toEqual([null, "paged-event-0", "paged-event-1", "paged-event-2"]);
+      expect(
+        await cdp.evaluate("Object.values(window.marsUITest.artifactCalls)"),
+      ).toEqual([1, 1, 1]);
+      await cdp.evaluate(
+        "Array.from(document.querySelectorAll('button')).find(b=>b.textContent.includes('Review changes')).click()",
+      );
+      await waitForCondition(
+        cdp,
+        "window.marsUITest.eventCursors.length >= 5",
+        "review details refresh",
+      );
+      await cdp.evaluate(
+        "Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Refresh details').click()",
+      );
+      await waitForCondition(
+        cdp,
+        "window.marsUITest.eventCursors.length >= 6",
+        "unchanged detail refresh",
+      );
+      expect(
+        await cdp.evaluate("Object.values(window.marsUITest.artifactCalls)"),
+      ).toEqual([1, 1, 1]);
+
+      await cdp.evaluate("window.marsUITest.changeProject('second-project')");
+      await waitForCondition(
+        cdp,
+        "document.body.textContent.includes('Paged activity 2')",
+        "completed task activity after reconnect",
+      );
+      expect(
+        await cdp.evaluate("Object.values(window.marsUITest.artifactCalls)"),
+      ).toEqual([2, 2, 2]);
+      await cdp.evaluate(
+        "Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Changes').click()",
+      );
+      expect(
+        await cdp.evaluate(
+          "document.querySelector('.diff-file')?.textContent.includes('README.md')",
+        ),
+      ).toBe(true);
+      await cdp.evaluate(
+        "Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Checks').click()",
+      );
+      expect(
+        await cdp.evaluate(
+          "document.querySelector('.verification-state')?.textContent",
+        ),
+      ).toBe("verified");
+
+      await cdp.evaluate(
+        `document.querySelector('[data-session-id="fixture-pending"]').click()`,
+      );
+      await waitForCondition(
+        cdp,
+        "!!document.querySelector('[data-model-choice]')",
+        "pending model controls",
+      );
+      await cdp.evaluate(
+        "(()=>{const s=document.querySelector('[data-model-choice]');s.value='paid';s.dispatchEvent(new Event('change',{bubbles:true}));})()",
+      );
+      expect(
+        await cdp.evaluate(
+          "Array.from(document.querySelectorAll('button')).find(b=>b.textContent.includes('Start session')).disabled",
+        ),
+      ).toBe(true);
+      await cdp.evaluate(
+        "(()=>{const i=document.querySelector('[aria-label=\"Paid model ID\"]');i.value='unknown-model';i.dispatchEvent(new Event('input',{bubbles:true}));})()",
+      );
+      expect(
+        await cdp.evaluate(
+          "document.querySelector('[data-paid-rates]').textContent",
+        ),
+      ).toContain("rates unavailable");
+      expect(
+        await cdp.evaluate(
+          "document.querySelector('.model-launch .check-label input').disabled",
+        ),
+      ).toBe(true);
+      await cdp.evaluate(
+        "(()=>{const i=document.querySelector('[aria-label=\"Paid model ID\"]');i.value='host-paid-model';i.dispatchEvent(new Event('input',{bubbles:true}));})()",
+      );
+      expect(
+        await cdp.evaluate(
+          "document.querySelector('[data-paid-rates]').textContent",
+        ),
+      ).toBe(
+        "host-paid-model via fixture: input $3 / 1M tokens · output $15 / 1M tokens.",
+      );
+      expect(
+        await cdp.evaluate(
+          "Array.from(document.querySelectorAll('button')).find(b=>b.textContent.includes('Start session')).disabled",
+        ),
+      ).toBe(true);
+      expect(
+        await cdp.evaluate("document.body.textContent.includes('$5 budget')"),
+      ).toBe(true);
+      await cdp.evaluate(
+        "(()=>{const i=document.querySelector('.model-launch .check-label input');i.checked=true;i.dispatchEvent(new Event('change',{bubbles:true}));})()",
+      );
+      expect(
+        await cdp.evaluate(
+          "Array.from(document.querySelectorAll('button')).find(b=>b.textContent.includes('Start session')).disabled",
+        ),
+      ).toBe(false);
+      await cdp.evaluate("window.marsUITest.setPaidOutputRate(30)");
+      await waitForCondition(
+        cdp,
+        "document.querySelector('[data-paid-rates]').textContent.includes('output $30 / 1M tokens')",
+        "updated host model rates",
+      );
+      expect(
+        await cdp.evaluate(
+          "document.querySelector('.model-launch .check-label input').checked",
+        ),
+      ).toBe(false);
+      expect(
+        await cdp.evaluate(
+          "Array.from(document.querySelectorAll('button')).find(b=>b.textContent.includes('Start session')).disabled",
+        ),
+      ).toBe(true);
+      await cdp.evaluate(
+        "(()=>{const i=document.querySelector('.model-launch .check-label input');i.checked=true;i.dispatchEvent(new Event('change',{bubbles:true}));Array.from(document.querySelectorAll('button')).find(b=>b.textContent.includes('Start session')).click();})()",
+      );
+      await waitForCondition(
+        cdp,
+        "window.marsUITest.starts.length === 1 && document.querySelector('.status-pill.running')",
+        "paid task launch",
+      );
+      expect(await cdp.evaluate("window.marsUITest.starts[0].model_id")).toBe(
+        "host-paid-model",
+      );
+      expect(
+        await cdp.evaluate(
+          "window.marsUITest.starts[0].approved_model_pricing",
+        ),
+      ).toEqual({
+        model_id: "host-paid-model",
+        provider_id: "fixture",
+        input_per_million_usd: 3,
+        output_per_million_usd: 30,
+      });
+
+      await cdp.evaluate(
+        "document.querySelector('[aria-label=\"New session\"]').click()",
+      );
+      expect(
+        await cdp.evaluate(
+          "document.querySelector('[data-model-choice]').value",
+        ),
+      ).toBe("default");
+      await cdp.evaluate(
+        "(()=>{const i=document.querySelector('.composer-input');i.value='Use the host default model';i.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('[data-send]').click();})()",
+      );
+      await waitForCondition(
+        cdp,
+        "window.marsUITest.starts.length === 2",
+        "default task launch",
+      );
+      expect(
+        await cdp.evaluate("'model_id' in window.marsUITest.starts[1]"),
+      ).toBe(false);
+      await cdp.evaluate("window.marsUITest.useLegacyHost()");
+      await waitForCondition(
+        cdp,
+        "window.marsUITest.legacyFallbacks > 0",
+        "legacy describe fallback",
+      );
+      await cdp.evaluate(
+        "document.querySelector('[aria-label=\"New session\"]').click()",
+      );
+      await cdp.evaluate(
+        "(()=>{const s=document.querySelector('[data-model-choice]');s.value='paid';s.dispatchEvent(new Event('change',{bubbles:true}));})()",
+      );
+      expect(
+        await cdp.evaluate(
+          "document.querySelector('[data-paid-rates]').textContent",
+        ),
+      ).toContain("rates unavailable");
+      expect(
+        await cdp.evaluate(
+          "document.querySelector('.model-launch .check-label input').disabled",
+        ),
+      ).toBe(true);
+      await cdp.evaluate(
+        "(()=>{const s=document.querySelector('[data-model-choice]');s.value='default';s.dispatchEvent(new Event('change',{bubbles:true}));const i=document.querySelector('.composer-input');i.value='Use an older host';i.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('[data-send]').click();})()",
+      );
+      await waitForCondition(
+        cdp,
+        "window.marsUITest.starts.length === 3",
+        "legacy host default task launch",
+      );
+      expect(
+        await cdp.evaluate(
+          "'approved_model_pricing' in window.marsUITest.starts[2] || 'model_id' in window.marsUITest.starts[2]",
+        ),
+      ).toBe(false);
+    } finally {
+      cdp?.close();
+      if (child && child.exitCode === null) child.kill("SIGTERM");
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+  30_000,
 );

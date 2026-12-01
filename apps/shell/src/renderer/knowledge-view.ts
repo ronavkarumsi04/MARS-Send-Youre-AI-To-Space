@@ -3,6 +3,16 @@ import { knowledgeSvg as svg } from "./knowledge-svg";
 import { untrusted } from "./untrusted";
 import type { ShellState } from "./view";
 
+type KnowledgeState = Pick<
+  ShellState,
+  | "tasks"
+  | "selectedTask"
+  | "knowledge"
+  | "onInspectContext"
+  | "onRefresh"
+  | "eventsError"
+>;
+
 type Node = { id: string; label: string; kind: string; detail: string };
 type Edge = {
   source: string;
@@ -20,7 +30,7 @@ export type KnowledgeViewState = {
 };
 
 /** Project source data into a display graph without inferring semantic links. */
-export function knowledgeData(state: ShellState): {
+export function knowledgeData(state: KnowledgeState): {
   nodes: Node[];
   edges: Edge[];
 } {
@@ -83,7 +93,7 @@ export function knowledgeData(state: ShellState): {
   return { nodes, edges };
 }
 
-function selectTask(doc: ShellDocument, state: ShellState): ShellElement {
+function selectTask(doc: ShellDocument, state: KnowledgeState): ShellElement {
   const select = h(
     doc,
     "select",
@@ -119,7 +129,7 @@ function selectTask(doc: ShellDocument, state: ShellState): ShellElement {
 
 export function renderKnowledge(
   doc: ShellDocument,
-  state: ShellState,
+  state: KnowledgeState,
 ): ShellElement {
   const data = knowledgeData(state);
   const map = state.selectedTask?.context_map;

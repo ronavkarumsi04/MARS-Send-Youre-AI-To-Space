@@ -93,7 +93,7 @@ export function mountWelcomeIntro(
     };
     const attach = () => {
       if (popup) {
-        const brand = doc.querySelector(".brand-row");
+        const brand = doc.querySelector(".brand-row, .desktop-brand");
         const bounds = brand?.getBoundingClientRect();
         const sidebar = brand?.closest(".sidebar")?.getBoundingClientRect();
         const anchor =
@@ -103,7 +103,7 @@ export function mountWelcomeIntro(
           bounds.bottom <=
             Math.min(win.innerHeight, sidebar?.bottom ?? win.innerHeight)
             ? brand
-            : doc.querySelector(".status-bar");
+            : doc.querySelector(".status-bar, .sidebar-footer, .topbar");
         if (!anchor) {
           cleanup();
           return;
@@ -121,7 +121,9 @@ export function mountWelcomeIntro(
       if (!staticPreview && canvas.parentElement !== next) next.append(canvas);
       const corner =
         popup ??
-        next.closest(".assistant-main")?.querySelector(".workspace-toolbar");
+        next
+          .closest(".assistant-main, .main-pane")
+          ?.querySelector(".workspace-toolbar, .topbar");
       if (corner && skip.parentElement !== corner) corner.append(skip);
     };
     const still =

@@ -38,7 +38,7 @@ import {
 } from "./session";
 import { layoutPath, loadWindowLayout, saveWindowLayout } from "./settings";
 import { createSetupJournal, observeBridge } from "./setup-journal";
-import { createTeamChatBridge } from "./team-chat-bridge";
+import { createDesktopTeamChat } from "./team-chat-connection";
 import { createLoopbackTransport } from "./transport";
 
 protocol.registerSchemesAsPrivileged([
@@ -52,6 +52,8 @@ app.enableSandbox();
 const trustedOrigin = "mars-shell://app";
 const indexPage = `${trustedOrigin}/index.html`;
 const recoveryPage = `${trustedOrigin}/recovery.html`;
+const teamChat = createDesktopTeamChat();
+delete process.env.MARS_DESKTOP_TEAM_TOKEN;
 const managed = app.isPackaged && !explicitConnection();
 const primary = !managed || app.requestSingleInstanceLock();
 if (!primary) app.quit();
@@ -198,11 +200,7 @@ app.on("ready", async () => {
     ),
     senderPolicy,
   );
-  registerTeamChatBridge(
-    ipcMain,
-    createTeamChatBridge({ disconnected: true }),
-    senderPolicy,
-  );
+  registerTeamChatBridge(ipcMain, teamChat, senderPolicy);
   registerAssistantBridge(
     ipcMain,
     createAssistant({

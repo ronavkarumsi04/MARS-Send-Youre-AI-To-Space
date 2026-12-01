@@ -24,6 +24,7 @@ import {
   ArtifactDataSchema,
   CheckpointRefSchema,
   type CreateOptions,
+  type DescribeOptions,
   type DescribeResult,
   DescribeResultSchema,
   type DiffResult,
@@ -57,7 +58,7 @@ import {
 
 export interface WorkbenchOperations {
   readonly scope: Scope;
-  describe(): Promise<DescribeResult>;
+  describe(options?: DescribeOptions): Promise<DescribeResult>;
   create(
     context: RequestContext,
     task: Task,
@@ -294,7 +295,7 @@ async function dispatch(
   request: RpcRequest,
 ): Promise<unknown> {
   if (request.method === "workbench.describe")
-    return DescribeResultSchema.parse(await api.describe());
+    return DescribeResultSchema.parse(await api.describe(request.params));
   const context = request.context;
   switch (request.method) {
     case "tasks.create":
