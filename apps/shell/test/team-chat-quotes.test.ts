@@ -175,7 +175,7 @@ test.skipIf(!Bun.which("git"))(
     const dir = await mkdtemp(join(tmpdir(), "mars-team-desktop-refs-"));
     const root = join(dir, "aliased-checkout");
     const file = "Café notes.ts".normalize("NFD");
-    const longFile = `long/${"n".repeat(251)}`;
+    const longFile = `long/${"n".repeat(249)}/😀.ts`;
     const token = crypto.randomUUID();
     const actor = { team_id: "desktop", user_id: "alice" };
     const observer = { ...actor, user_id: "bob" };
@@ -202,7 +202,7 @@ test.skipIf(!Bun.which("git"))(
       await writeFile(join(root, file), "first\nsecond\nthird\n");
       await writeFile(join(root, "other notes.ts"), "other\n");
       await writeFile(join(root, "2026"), "numeric name\n");
-      await mkdir(join(root, "long"));
+      await mkdir(join(root, "long", "n".repeat(249)), { recursive: true });
       await writeFile(join(root, longFile), "one\ntwo\n");
       const git = (...args: string[]) => {
         const result = Bun.spawnSync(
@@ -324,6 +324,9 @@ test.skipIf(!Bun.which("git"))(
       };
       type(query, "repo-fork::2026");
       await waitForCandidate(`repo-fork@${sha}:2026`);
+      expect(longFile.length).toBeGreaterThan(256);
+      type(query, longFile);
+      await waitForCandidate(`repo@${sha}:${longFile}`);
       const longQuery = `repo-fork::${longFile}:1-2`;
       expect(Number(query.getAttribute("maxlength"))).toBeGreaterThanOrEqual(
         longQuery.length,

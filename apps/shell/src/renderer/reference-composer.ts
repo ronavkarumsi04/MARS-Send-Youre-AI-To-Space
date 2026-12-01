@@ -1,4 +1,5 @@
 import type { MentionIndex, ReferenceInput } from "@mars/team-chat";
+import { MAX_PATH_LENGTH } from "../../../../packages/code-refs/src/path-rules";
 import {
   chipLabel,
   MAX_MENTION_CANDIDATES,
@@ -42,6 +43,15 @@ function codeQuery(value: string) {
         end: Number(range[2] ?? range[1]),
       }
     : { path: query, repo_id, start: null, end: null };
+}
+
+function codeSearchPrefix(path: string) {
+  // Match the service's normalization before applying its UTF-16 limit.
+  const normalized = path.normalize("NFC").toLowerCase();
+  let prefix = normalized.slice(0, TEAM_CHAT_MAX_CODE_QUERY_CHARS);
+  const last = prefix.charCodeAt(prefix.length - 1);
+  if (last >= 0xd800 && last <= 0xdbff) prefix = prefix.slice(0, -1);
+  return prefix.trimEnd();
 }
 
 function codeCandidate(
@@ -175,7 +185,7 @@ export function renderReferenceComposer(
     placeholder: "Person, agent, file, symbol, or path:10-20",
     "aria-label": "Find a person, agent, or code reference",
     maxlength: String(
-      TEAM_CHAT_MAX_CODE_QUERY_CHARS +
+      MAX_PATH_LENGTH +
         TEAM_CHAT_MAX_CODE_REPO_ID_CHARS +
         "::".length +
         ":10000000-10000000".length,
@@ -294,15 +304,16 @@ export function renderReferenceComposer(
   const updateResults = () => {
     const request = cancelSearch();
     const { path, repo_id } = codeQuery(query.value ?? "");
+    const prefix = codeSearchPrefix(path);
     const search = options.searchPaths;
-    const willSearch = Boolean(search && path);
+    const willSearch = Boolean(search && prefix);
     drawResults(
       [],
       willSearch ? "Searching accessible repositories…" : undefined,
     );
     if (!search || !willSearch) return;
     searchTimer = setTimeout(async () => {
-      const response = await search({ query: path, repo_id }).catch(
+      const response = await search({ query: prefix, repo_id }).catch(
         () => undefined,
       );
       if (!open || request !== version) return;
