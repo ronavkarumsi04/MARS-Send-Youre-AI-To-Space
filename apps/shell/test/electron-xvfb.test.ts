@@ -789,6 +789,29 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
           "document.querySelector('.rail-bottom [aria-label=Settings]').getBoundingClientRect().bottom < innerHeight",
         ),
       ).toBe(true);
+      await cdp.send("Emulation.setDeviceMetricsOverride", {
+        width: 1024,
+        height: 480,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
+      expect(
+        await cdp.evaluate(`(() => {
+          const rail = document.querySelector('.rail');
+          rail.scrollTop = rail.scrollHeight;
+          for (const label of ['Help', 'Profile menu']) {
+            const control = rail.querySelector('[aria-label="' + label + '"]');
+            const { x, y, width, height } = control.getBoundingClientRect();
+            if (!control.contains(document.elementFromPoint(x + width / 2, y + height / 2))) return false;
+          }
+          return true;
+        })()`),
+      ).toBe(true);
+      await click("Profile menu");
+      expect(
+        await cdp.evaluate("!!document.querySelector('.profile-menu')"),
+      ).toBe(true);
+      await click("Profile menu");
       await cdp.send("Emulation.clearDeviceMetricsOverride");
 
       // 1. Verify runtime Electron security & CSP invariants

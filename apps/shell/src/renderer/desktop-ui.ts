@@ -1143,6 +1143,16 @@ export function createDesktopUI(host: DesktopHost) {
     });
   }
   function rail() {
+    const profile = button(
+      data.profile.name.slice(0, 1).toUpperCase(),
+      () => {
+        profileOpen = !profileOpen;
+        render();
+      },
+      "profile-avatar",
+    );
+    profile.setAttribute("aria-label", "Profile menu");
+    profile.setAttribute("aria-expanded", String(profileOpen));
     const nav = (id: Page, label: string, glyph: string) => {
       const b = iconButton(
         label,
@@ -1179,14 +1189,7 @@ export function createDesktopUI(host: DesktopHost) {
         nav("customize", "Customizations", "customize"),
         nav("settings", "Settings", "settings"),
         nav("help", "Help", "help"),
-        button(
-          data.profile.name.slice(0, 1).toUpperCase(),
-          () => {
-            profileOpen = !profileOpen;
-            render();
-          },
-          "profile-avatar",
-        ),
+        profile,
       ),
     );
   }
@@ -2866,7 +2869,7 @@ export function createDesktopUI(host: DesktopHost) {
       doc.activeElement?.getAttribute("data-focus") ??
       doc.activeElement?.getAttribute("data-focus-key");
     const scrollSelector =
-      ".sidebar-scroll,.page-content,.conversation,.detail-body,.team-messages,.knowledge-main,.recorded-sample";
+      ".rail,.sidebar-scroll,.page-content,.conversation,.detail-body,.team-messages,.knowledge-main,.recorded-sample";
     const active = doc.activeElement;
     const selection =
       active instanceof HTMLTextAreaElement ||

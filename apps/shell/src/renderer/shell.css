@@ -246,6 +246,7 @@ pre {
 #app {
   display: grid;
   grid-template-columns: 52px 260px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
 }
 #app.sidebar-hidden {
   grid-template-columns: 52px minmax(0, 1fr);
@@ -256,6 +257,9 @@ pre {
   display: flex;
   align-items: center;
   flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
   padding: 14px 0 13px;
   z-index: 5;
 }
@@ -274,6 +278,7 @@ pre {
 .rail-main,
 .rail-bottom {
   display: flex;
+  flex: none;
   flex-direction: column;
   gap: 9px;
   align-items: center;
