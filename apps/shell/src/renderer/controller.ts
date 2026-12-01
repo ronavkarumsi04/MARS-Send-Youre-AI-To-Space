@@ -17,6 +17,7 @@ import {
 import type { AssistantViewState } from "./assistant-view";
 import type { ShellDocument, ShellElement } from "./dom";
 import type { ExtensionState, ExtensionsApi } from "./extensions-view";
+import type { KnowledgeViewState } from "./knowledge-view";
 import type { TeamChatViewState } from "./team-chat-view";
 import { sha256Hex, verifyArtifact } from "./verify";
 import {
@@ -157,6 +158,7 @@ export function createController(
     available: Boolean(extensions),
   };
   let page: WorkspacePage = assistant ? "chat" : "tasks";
+  let knowledge: KnowledgeViewState = { query: "", kind: "all" };
   let settingsError: string | undefined;
   let inspectorOpen = false;
   const emptyAssistant = (): AssistantViewState => ({
@@ -235,6 +237,7 @@ export function createController(
   let patchExport: ExportViewState = { busy: false };
   const selectTask = (id: string | undefined) => {
     if (id !== selectedId) {
+      knowledge = { query: "", kind: "all" };
       selectedId = id;
       patchExport = { busy: false };
     }
@@ -316,6 +319,17 @@ export function createController(
     state = {
       ...state,
       page,
+      knowledge,
+      onInspectContext: (taskId) => {
+        selectTask(taskId);
+        knowledge.pendingTaskId = taskId;
+        render();
+        void load().finally(() => {
+          if (knowledge.pendingTaskId !== taskId) return;
+          delete knowledge.pendingTaskId;
+          render();
+        });
+      },
       settingsError,
       inspectorOpen,
       onToggleInspector: () => {
@@ -2108,7 +2122,11 @@ export function createController(
       if (disposed || loadRequested || selectedId !== selected.task_id) return;
       state = nextState;
       refreshDelay = TASK_REFRESH_MS;
-      if (!background || (page === "tasks" && !teamState.open)) render();
+      if (
+        !background ||
+        ((page === "tasks" || page === "knowledge") && !teamState.open)
+      )
+        render();
     } catch (error) {
       if (disposed || loadRequested) return;
       if (background) {
