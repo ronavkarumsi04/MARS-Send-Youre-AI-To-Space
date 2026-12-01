@@ -37,6 +37,15 @@ const CAN_RUN_ELECTRON_XVFB = HAS_ELECTRON && HAS_XVFB;
 const REQUIRE_ELECTRON_XVFB = process.env.MARS_REQUIRE_ELECTRON_XVFB === "1";
 const PACKAGED_ELECTRON = process.env.MARS_PACKAGED_ELECTRON;
 
+function stopXvfb(child: ReturnType<typeof spawn> | undefined) {
+  if (child?.pid === undefined || child.exitCode !== null) return;
+  try {
+    process.kill(-child.pid, "SIGTERM");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+  }
+}
+
 test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
   "Chromium welcome timeline releases art, focus and input on every handoff",
   async () => {
@@ -375,6 +384,7 @@ test.skipIf(!PACKAGED_ELECTRON)(
           "--disable-gpu",
         ],
         {
+          detached: true,
           stdio: "ignore",
           env: {
             ...process.env,
@@ -584,8 +594,7 @@ test.skipIf(!PACKAGED_ELECTRON)(
       await quit(cdp, third.exited);
     } finally {
       cdp?.close();
-      for (const child of children)
-        if (child.exitCode === null) child.kill("SIGTERM");
+      for (const child of children) stopXvfb(child);
       await rm(home, { recursive: true, force: true });
     }
   },
@@ -633,6 +642,44 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
       const exportDirectory = join(workDir, "exports");
       await mkdir(exportDirectory);
       const api = createFixtureOperations(fixture);
+      const fixtureInspect = api.inspect;
+      api.inspect = async (context, taskId, includeContextMap) => {
+        const task = await fixtureInspect(context, taskId);
+        if (taskId !== verifiedId || !includeContextMap) return task;
+        return {
+          ...task,
+          context_map: {
+            memory: null,
+            graph: {
+              state: "ready",
+              revision: "sample-revision",
+              truncated: false,
+              nodes: [
+                {
+                  id: "readme",
+                  label: "README",
+                  kind: "file",
+                  source_file: "README.md",
+                },
+                {
+                  id: "parser",
+                  label: "parseRows",
+                  kind: "symbol",
+                  source_file: "src/parse.ts",
+                },
+              ],
+              edges: [
+                {
+                  source: "readme",
+                  target: "parser",
+                  relation: "documents",
+                  confidence: "EXTRACTED",
+                },
+              ],
+            },
+          },
+        };
+      };
       const fixtureExport = api.export;
       let exportCalls = 0;
       api.export = async (context, params) => {
@@ -691,6 +738,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
           "--disable-gpu",
         ],
         {
+          detached: true,
           stdio: ["ignore", "pipe", "pipe"],
           env: {
             ...process.env,
@@ -841,6 +889,21 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
       expect(await readdir(exportDirectory)).toEqual(folders);
 
       // Native task lifecycle, with default-deny write and execute approvals.
+      await open(verifiedId);
+      await click("Knowledge");
+      await waitForCondition(
+        cdp,
+        "!!document.querySelector('[data-knowledge-node=\"code:parser\"]') && document.querySelector('.graph-edge title')?.textContent.includes('documents')",
+        "code relationship from the attached workbench",
+      );
+      await cdp.evaluate(
+        "document.querySelector('[data-knowledge-list-node=\"code:parser\"]').click()",
+      );
+      expect(
+        await cdp.evaluate(
+          "document.querySelector('.graph-inspector').textContent",
+        ),
+      ).toContain("src/parse.ts");
       await open("fixture-pending");
       expect(
         await cdp.evaluate(
@@ -908,11 +971,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
     } finally {
       mainCdp?.close();
       cdp?.close();
-      if (electronProc && !electronProc.killed) {
-        electronProc.kill("SIGTERM");
-        await Bun.sleep(200);
-        if (electronProc.exitCode === null) electronProc.kill("SIGKILL");
-      }
+      stopXvfb(electronProc);
       workbench?.stop(true);
       await rm(workDir, { recursive: true, force: true });
     }
@@ -965,6 +1024,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
           "--disable-gpu",
         ],
         {
+          detached: true,
           stdio: "ignore",
           env: {
             ...process.env,
@@ -1007,8 +1067,17 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
       );
       await waitForCondition(
         cdp,
-        "document.body.textContent.includes('Continued the existing conversation')",
-        "continued host conversation",
+        "document.querySelector('.gen-skeleton') && document.body.textContent.includes('Continued the existing conversation')",
+        "incomplete assistant card to stream before the request finishes",
+      );
+      expect(
+        await cdp.evaluate("document.body.textContent.includes('Wrong turn')"),
+      ).toBe(false);
+      await cdp.evaluate("window.marsUITest.finishTurn()");
+      await waitForCondition(
+        cdp,
+        "!!document.querySelector('.gen-card') && !document.querySelector('.gen-skeleton')",
+        "the persisted card to replace the skeleton",
       );
       expect(await cdp.evaluate("window.marsUITest.sent[0].id")).toBe(
         "01234567-89ab-4cde-8fab-0123456789ab",
@@ -1021,6 +1090,31 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
           "JSON.parse(localStorage.getItem('mars.desktop.v1')).sessions[0].mode",
         ),
       ).toBe("chat");
+      const genAccept =
+        "Array.from(document.querySelectorAll('.gen-card button')).find(b => b.textContent === 'Accept')";
+      expect(await cdp.evaluate(`${genAccept}.disabled`)).toBe(true);
+      await cdp.evaluate(`(() => {
+        const consent = document.querySelector('[data-focus=chat-consent]');
+        consent.checked = true;
+        consent.dispatchEvent(new Event('change', { bubbles: true }));
+        const accept = ${genAccept};
+        if (accept.disabled) throw new Error('Card action stayed disabled after consent');
+        accept.click();
+      })()`);
+      await waitForCondition(
+        cdp,
+        "document.body.textContent.includes('Preview approval received')",
+        "the card response in the original conversation",
+      );
+      expect(await cdp.evaluate("window.marsUITest.sent[1]")).toMatchObject({
+        action: "interact",
+        id: "01234567-89ab-4cde-8fab-0123456789ab",
+        seenMessages: 4,
+        interaction: {
+          messageIndex: 3,
+          action: { componentId: "diff", event: "accept" },
+        },
+      });
 
       await cdp.evaluate(
         `document.querySelector('[data-session-id="fixture-completed-verified"]').click()`,
@@ -1231,7 +1325,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
       ).toBe(false);
     } finally {
       cdp?.close();
-      if (child && child.exitCode === null) child.kill("SIGTERM");
+      stopXvfb(child);
       await rm(directory, { recursive: true, force: true });
     }
   },

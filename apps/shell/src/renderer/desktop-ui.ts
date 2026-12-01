@@ -149,7 +149,18 @@ export function createDesktopUI(host: DesktopHost) {
   const approvals = { read: true, write: false, execute: false };
   const native = Boolean(host.marsWorkbench);
   let chatConsent = false;
+  let chatRevision = 0;
   const chatCards = new Map<string, CardDraft>();
+  let pendingChat:
+    | {
+        id: string;
+        turnId: string;
+        prompt: string;
+        view: StreamRenderer;
+        buffered: string;
+      }
+    | undefined;
+  let chatFrame: number | undefined;
   const shellDoc = doc as unknown as ShellDocument;
   const team = createTeamChatController(
     host.marsTeamChat,
@@ -350,6 +361,7 @@ export function createDesktopUI(host: DesktopHost) {
     if (busy) return;
     if (page === "team") team.close();
     stash();
+    const changed = sessionId !== id;
     sessionId = id;
     const s = localSession();
     botId = s?.botId ?? "mars";
@@ -368,7 +380,7 @@ export function createDesktopUI(host: DesktopHost) {
     approvals.write = false;
     approvals.execute = false;
     chatConsent = false;
-    chatCards.clear();
+    if (changed) chatCards.clear();
     render();
     void loadDetails();
   }
@@ -458,8 +470,14 @@ export function createDesktopUI(host: DesktopHost) {
         else if (!t.ok) notice = t.error.message;
       }
       if (host.marsAssistant && !busy) {
+        const revision = chatRevision;
         const r = await host.marsAssistant.request({ action: "load" });
-        if (disposed || generation !== workspaceGeneration) return;
+        if (
+          disposed ||
+          generation !== workspaceGeneration ||
+          revision !== chatRevision
+        )
+          return;
         if (r.ok) {
           configured = r.configured;
           chats = r.sessions;
@@ -682,6 +700,46 @@ export function createDesktopUI(host: DesktopHost) {
       render();
     }
   }
+  function clearPendingChat() {
+    pendingChat = undefined;
+    if (chatFrame !== undefined)
+      doc.defaultView?.cancelAnimationFrame(chatFrame);
+    chatFrame = undefined;
+  }
+  function beginPendingChat(id: string, prompt: string) {
+    const turnId = globalThis.crypto.randomUUID();
+    chatRevision++;
+    pendingChat = {
+      id,
+      turnId,
+      prompt,
+      view: new StreamRenderer(shellDoc),
+      buffered: "",
+    };
+    render();
+    const pane = doc.querySelector(".conversation");
+    if (pane) pane.scrollTop = pane.scrollHeight;
+    return turnId;
+  }
+  const stopChatDeltas = host.marsAssistant?.onDelta?.(({ turnId, text }) => {
+    const pending = pendingChat;
+    if (!pending || pending.turnId !== turnId || disposed) return;
+    pending.buffered += text;
+    const flush = () => {
+      chatFrame = undefined;
+      if (pendingChat !== pending || !pending.buffered) return;
+      const pane = doc.querySelector(".conversation");
+      const follow =
+        pane && pane.scrollHeight - pane.clientHeight - pane.scrollTop < 48;
+      pending.view.append(pending.buffered);
+      pending.buffered = "";
+      if (follow) pane.scrollTop = pane.scrollHeight;
+    };
+    const win = doc.defaultView;
+    if (!win) flush();
+    else if (chatFrame === undefined)
+      chatFrame = win.requestAnimationFrame(flush);
+  });
   async function interact(interaction: Interaction) {
     const assistant = host.marsAssistant;
     const session = chat();
@@ -697,7 +755,7 @@ export function createDesktopUI(host: DesktopHost) {
     const generation = workspaceGeneration;
     busy = true;
     notice = "";
-    render();
+    const turnId = beginPendingChat(session.id, describeAction(interaction));
     try {
       const result = await assistant.request({
         action: "interact",
@@ -705,6 +763,7 @@ export function createDesktopUI(host: DesktopHost) {
         id: session.id,
         seenMessages: session.messages.length,
         interaction,
+        turnId,
         consent: true,
       });
       if (disposed || generation !== workspaceGeneration) return;
@@ -720,9 +779,12 @@ export function createDesktopUI(host: DesktopHost) {
           ? error.message
           : "Could not send the card response.";
     } finally {
+      clearPendingChat();
       busy = false;
-      render();
-      void refresh();
+      if (!disposed) {
+        render();
+        void refresh();
+      }
     }
   }
   async function send() {
@@ -751,6 +813,7 @@ export function createDesktopUI(host: DesktopHost) {
       render();
       return;
     }
+    const generation = workspaceGeneration;
     busy = true;
     notice = "";
     render();
@@ -763,14 +826,17 @@ export function createDesktopUI(host: DesktopHost) {
           throw new Error(
             "Your message and bot instructions together must be under 8,000 characters.",
           );
+        const turnId = beginPendingChat(s.id, text);
         const r = await host.marsAssistant.request({
           action: "send",
           workspace: chatWorkspace,
           id: s.id,
           text: prompt,
           seenMessages: chat()?.messages.length ?? 0,
+          turnId,
           consent: true,
         });
+        if (disposed || generation !== workspaceGeneration) return;
         if (!r.ok) throw new Error(r.error);
         chats = r.sessions;
         configured = r.configured;
@@ -804,6 +870,7 @@ export function createDesktopUI(host: DesktopHost) {
             task: t,
             launch_key: id,
           });
+          if (disposed || generation !== workspaceGeneration) return;
           if (!r.ok) throw new Error(r.error.message);
           s.taskId = r.result.task_id;
           tasks.unshift(r.result);
@@ -819,15 +886,19 @@ export function createDesktopUI(host: DesktopHost) {
       s.updatedAt = Date.now();
       save();
     } catch (error) {
+      if (disposed || generation !== workspaceGeneration) return;
       notice =
         error instanceof Error
           ? error.message
           : "The session could not start. Your draft is saved.";
     } finally {
+      clearPendingChat();
       busy = false;
-      render();
-      await refresh();
-      void loadDetails();
+      if (!disposed) {
+        render();
+        await refresh();
+        void loadDetails();
+      }
     }
   }
   async function startTask() {
@@ -1616,25 +1687,47 @@ export function createDesktopUI(host: DesktopHost) {
       ),
     );
   }
+  function chatMessage(role: "user" | "assistant", content: Child) {
+    return el(
+      "article",
+      { class: `message ${role}` },
+      el(
+        "div",
+        { class: "message-avatar" },
+        role === "user" ? data.profile.name.slice(0, 1) : badge(activeBot()),
+      ),
+      el(
+        "div",
+        { class: "message-copy" },
+        el(
+          "strong",
+          {},
+          role === "user" ? data.profile.name : activeBot().name,
+        ),
+        el("div", { class: "message-text" }, content),
+      ),
+    );
+  }
   function sessionView() {
     const t = task();
     const c = chat();
+    const pending = pendingChat?.id === sessionId ? pendingChat : undefined;
     if (t) return taskView(t);
     const conversation = el("div", {
-      class: `conversation ${c ? "has-messages" : ""}`,
+      class: `conversation ${c || pending ? "has-messages" : ""}`,
     });
-    if (c) {
+    if (c || pending) {
       conversation.append(
         el(
           "div",
           { class: "messages" },
-          ...c.messages.map((m, index) => {
+          ...(c?.messages ?? []).map((m, index, messages) => {
             const reply =
               m.role === "assistant"
                 ? new StreamRenderer(
                     shellDoc,
                     useGenUIActions(
-                      c.messages,
+                      messages,
                       index,
                       busy
                         ? "Wait for the current reply."
@@ -1649,36 +1742,22 @@ export function createDesktopUI(host: DesktopHost) {
                   )
                 : undefined;
             reply?.append(m.content, true);
-            return el(
-              "article",
-              { class: `message ${m.role}` },
-              el(
-                "div",
-                { class: "message-avatar" },
-                m.role === "user"
-                  ? data.profile.name.slice(0, 1)
-                  : badge(activeBot()),
-              ),
-              el(
-                "div",
-                { class: "message-copy" },
-                el(
-                  "strong",
-                  {},
-                  m.role === "user" ? data.profile.name : activeBot().name,
-                ),
-                el(
-                  "div",
-                  { class: "message-text" },
-                  reply
-                    ? (reply.element as unknown as HTMLElement)
-                    : m.interaction
-                      ? describeAction(m.interaction)
-                      : m.content,
-                ),
-              ),
+            return chatMessage(
+              m.role,
+              reply
+                ? (reply.element as unknown as HTMLElement)
+                : m.interaction
+                  ? describeAction(m.interaction)
+                  : m.content,
             );
           }),
+          pending ? chatMessage("user", pending.prompt) : null,
+          pending
+            ? chatMessage(
+                "assistant",
+                pending.view.element as unknown as HTMLElement,
+              )
+            : null,
         ),
       );
     } else {
@@ -2951,6 +3030,7 @@ export function createDesktopUI(host: DesktopHost) {
   host.marsAssistant?.onWorkbenchChanged?.(() => {
     stash();
     workspaceGeneration++;
+    clearPendingChat();
     events = [];
     payloadCache.clear();
     detailsNeedRefresh = true;
@@ -2964,8 +3044,10 @@ export function createDesktopUI(host: DesktopHost) {
     clearContext();
     chats = [];
     chatCards.clear();
+    chatConsent = false;
     configured = false;
     chatWorkspace = undefined;
+    render();
     void refresh();
     if (page === "editor") void ide?.load();
   });
@@ -2988,6 +3070,8 @@ export function createDesktopUI(host: DesktopHost) {
     disposed = true;
     clearInterval(timer);
     stopExtensions?.();
+    stopChatDeltas?.();
+    clearPendingChat();
     ide?.dispose();
     intro?.dispose();
     team.close();
