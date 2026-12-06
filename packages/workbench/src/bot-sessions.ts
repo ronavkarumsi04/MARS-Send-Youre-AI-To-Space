@@ -25,6 +25,7 @@ export function botSessionTools(options: {
     context: ReturnType<typeof internalContext>,
     params: StartParams,
   ): Promise<Task>;
+  completion(taskId: string): Promise<void> | undefined;
 }): RuntimeBotSessions {
   const { parent, store } = options;
   const context = () => internalContext(parent.scope);
@@ -141,6 +142,8 @@ export function botSessionTools(options: {
       // Debit the parent’s durable ledger for the full child allowance.
       if (
         !store.reserveBudget ||
+        !store.acquireSlot ||
+        !store.releaseSlot ||
         parent.budget.max_depth <= 0 ||
         Date.now() >= options.deadline()
       )
@@ -149,13 +152,32 @@ export function botSessionTools(options: {
           status: task.status,
           start_error: "Parent session budget unavailable",
         };
+      const slotKey = `bot-session:${id}`;
+      const now = Date.now();
+      if (
+        !(await store.acquireSlot(context(), parent.task_id, slotKey, {
+          now,
+          expiresAt:
+            Math.max(now, options.deadline()) + task.budget.max_duration_ms,
+        }))
+      )
+        return {
+          task_id: id,
+          status: task.status,
+          start_error: "Parent session concurrency unavailable",
+        };
+      const release = store.releaseSlot.bind(
+        store,
+        context(),
+        parent.task_id,
+        slotKey,
+      );
+      let completion: Promise<void> | undefined;
       try {
-        await store.reserveBudget(
-          context(),
-          parent.task_id,
-          `bot-session:${id}`,
-          { tokens, usd: 0 },
-        );
+        await store.reserveBudget(context(), parent.task_id, slotKey, {
+          tokens,
+          usd: 0,
+        });
         const started = await options.start(context(), {
           task_id: id,
           expected_revision: 0,
@@ -166,6 +188,7 @@ export function botSessionTools(options: {
             execute: false,
           },
         });
+        completion = options.completion(id);
         return { task_id: id, status: started.status };
       } catch (error) {
         const latest = await store.inspect(context(), id);
@@ -175,6 +198,9 @@ export function botSessionTools(options: {
           start_error:
             error instanceof WorkbenchError ? error.code : "unavailable",
         };
+      } finally {
+        if (completion) void completion.finally(release).catch(() => undefined);
+        else await release().catch(() => undefined);
       }
     },
     async folders(input) {

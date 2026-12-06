@@ -2784,6 +2784,7 @@ export async function createWorkbenchHost(
       ),
       skillOutcomes: options.skillOutcomes,
       start: (context, params) => startSession(context, params),
+      completion: (taskId) => jobs.get(taskId),
     });
   const openLaunchRuntime = async (launch: {
     context: RequestContext;

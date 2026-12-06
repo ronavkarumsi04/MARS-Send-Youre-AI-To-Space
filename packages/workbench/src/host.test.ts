@@ -1106,7 +1106,7 @@ test("host exposes scoped session tools by default and auto-starts a free sessio
       ...parent,
       created_by_kind: "bot",
       created_by_bot_id: "bot",
-      budget: { ...parent.budget, max_duration_ms: 10_000 },
+      budget: { ...parent.budget, max_duration_ms: 10_000, max_concurrency: 2 },
     });
     await api.start(context(), {
       task_id: parent.task_id,
@@ -1144,6 +1144,16 @@ test("host exposes scoped session tools by default and auto-starts a free sessio
       start: true,
     })) as { task_id: string; status: string };
     expect(result.status).toBe("running");
+    await expect(
+      tools.create({
+        title: "Over the concurrency allowance",
+        prompt: "Perform work",
+        start: true,
+      }),
+    ).resolves.toMatchObject({
+      status: "pending",
+      start_error: "Parent session concurrency unavailable",
+    });
     const child = await api.inspect(context(), result.task_id);
     expect(child).toMatchObject({
       title: "Child",
