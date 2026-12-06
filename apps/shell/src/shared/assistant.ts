@@ -1,12 +1,22 @@
 import { z } from "zod";
+import { ActionSchema } from "../gen-ui/registry";
 import type { ModelHealth, SetupSummary } from "./setup";
 
 export const ASSISTANT_CHANNEL = "mars-shell:assistant";
 export const ASSISTANT_SETUP_CHANNEL = "mars-shell:assistant-setup";
+export const ASSISTANT_DELTA = "mars-shell:assistant-delta";
+export const MAX_ASSISTANT_REPLY = 32_000;
+const interaction = z
+  .object({
+    messageIndex: z.number().int().min(0).max(99),
+    action: ActionSchema,
+  })
+  .strict();
 export const AssistantMessageSchema = z
   .object({
     role: z.enum(["user", "assistant"]),
-    content: z.string().max(32_000),
+    content: z.string().max(MAX_ASSISTANT_REPLY),
+    interaction: interaction.optional(),
   })
   .strict();
 export const AssistantSessionSchema = z
@@ -17,19 +27,24 @@ export const AssistantSessionSchema = z
   })
   .strict();
 export type AssistantSession = z.infer<typeof AssistantSessionSchema>;
+const turn = {
+  workspace: z.string().regex(/^[a-f0-9]{64}$/),
+  seenMessages: z.number().int().min(0).max(100),
+  id: z.string().uuid(),
+  consent: z.literal(true),
+  streamId: z.string().uuid().optional(),
+};
 export const AssistantRequestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("load") }).strict(),
   z.object({ action: z.literal("settings") }).strict(),
   z
     .object({
       action: z.literal("send"),
-      workspace: z.string().regex(/^[a-f0-9]{64}$/),
-      seenMessages: z.number().int().min(0).max(100),
-      id: z.string().uuid(),
+      ...turn,
       text: z.string().trim().min(1).max(8000),
-      consent: z.literal(true),
     })
     .strict(),
+  z.object({ ...turn, action: z.literal("interact"), interaction }).strict(),
 ]);
 export type AssistantRequest = z.infer<typeof AssistantRequestSchema>;
 export type AssistantResult =
@@ -51,7 +66,9 @@ export type AssistantResult =
     };
 export type AssistantApi = {
   onWorkbenchChanged?(refresh: () => void): void;
+  onDelta?(receive: (delta: AssistantDelta) => void): () => void;
   request(payload: AssistantRequest): Promise<AssistantResult>;
   /** The local setup journal summary, read without Chat history. */
   setup?(): Promise<SetupSummary | undefined>;
 };
+export type AssistantDelta = { streamId: string; text: string };

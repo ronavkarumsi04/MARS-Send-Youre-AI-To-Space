@@ -6,6 +6,9 @@ import type {
   TeamResult,
 } from "@mars/team-chat";
 import { type ProjectionEvent, projectTranscript } from "@mars/ui-core";
+import type { CardDraft } from "../gen-ui/components";
+import { StreamRenderer } from "../gen-ui/StreamRenderer";
+import { describeAction, type Interaction } from "../gen-ui/useGenUIActions";
 import type { AssistantApi } from "../shared/assistant";
 import type { BridgeError, BridgeResult, ShellBridge } from "../shared/methods";
 import type { PatchHandoffApi } from "../shared/patch-handoff";
@@ -169,6 +172,15 @@ export function createController(
   let assistantState = emptyAssistant();
   // Only shelved drafts live here. No draft is written to disk or sent to the model.
   const assistantDrafts = new Map<string, string>();
+  const cardDrafts = new Map<string, Map<string, CardDraft>>();
+  const activeCardDrafts = () => {
+    const id = assistantState.activeId;
+    const existing = cardDrafts.get(id);
+    if (existing) return existing;
+    const drafts = new Map<string, CardDraft>();
+    cardDrafts.set(id, drafts);
+    return drafts;
+  };
   let artifactTriggerKey: string | undefined;
   const scrollPositions = new Map<
     string | null,
@@ -262,6 +274,15 @@ export function createController(
   ) => JSON.stringify([viewer, id]);
 
   let state: ShellState = { tasks: [], events: [], artifacts: [] };
+  const assistantNavigation = {
+    findTask: (id: string) => state.tasks.find((task) => task.task_id === id),
+    openTask: (id: string) => {
+      if (!state.onSelect || !state.tasks.some((task) => task.task_id === id))
+        return;
+      inspectorOpen = true;
+      state.onSelect(id);
+    },
+  };
   let teamContext = 0;
   let searchVersion = 0;
   const closeTeamChat = () => {
@@ -345,6 +366,8 @@ export function createController(
         ? {
             assistant: {
               ...assistantState,
+              cardDrafts: activeCardDrafts(),
+              navigation: assistantNavigation,
               unsentIds: assistantWorkspace
                 ? Array.from(assistantDrafts.keys()).filter(
                     (id) => !assistantState.sessions.some((s) => s.id === id),
@@ -370,6 +393,7 @@ export function createController(
                 render();
               },
               onSend: () => void sendAssistant(),
+              onInteraction: (interaction) => void sendAssistant(interaction),
               onArtifact: (id) => {
                 if (id && !assistantState.artifactId)
                   artifactTriggerKey =
@@ -631,6 +655,7 @@ export function createController(
       const changed = assistantWorkspace !== result.workspace;
       if (changed) {
         scopeGeneration++;
+        cardDrafts.clear();
         if (result.workspace !== draftWorkspace) assistantDrafts.clear();
         draftWorkspace = result.workspace;
         assistantState = { ...emptyAssistant(), setup: assistantState.setup };
@@ -684,6 +709,7 @@ export function createController(
           draft: assistantState.draft,
         };
       assistantWorkspace = undefined;
+      cardDrafts.clear();
       assistantLoaded = false;
       scopeGeneration++;
       assistantState = {
@@ -787,9 +813,11 @@ export function createController(
       doc.activeElement.scrollIntoView?.({ block: "nearest" });
   };
 
-  const sendAssistant = async () => {
+  const sendAssistant = async (interaction?: Interaction) => {
     if (!assistant || assistantState.busy || assistantState.loading) return;
-    const text = assistantState.draft.trim();
+    const text = interaction
+      ? describeAction(interaction)
+      : assistantState.draft.trim();
     if (!text) return;
     if (!assistantState.configured || !assistantState.consent) {
       assistantState = {
@@ -803,24 +831,37 @@ export function createController(
     const activeId = assistantState.activeId;
     if (!assistantWorkspace) return;
     const generation = scopeGeneration;
+    const streamId = globalThis.crypto.randomUUID();
     assistantState = {
       ...assistantState,
       busy: true,
-      pending: { id: activeId, text },
+      pending: {
+        id: activeId,
+        text,
+        streamId,
+        stream: new StreamRenderer(doc, () => ({
+          disabled: true,
+          draft: {},
+          onDispatchAction: () => {},
+          navigation: assistantNavigation,
+        })),
+      },
       validation: undefined,
       error: undefined,
     };
     render();
     try {
       const result = await assistant.request({
-        action: "send",
+        ...(interaction
+          ? { action: "interact", interaction }
+          : { action: "send", text }),
         workspace: assistantWorkspace,
         seenMessages:
           assistantState.sessions.find((s) => s.id === activeId)?.messages
             .length ?? 0,
         id: activeId,
-        text,
         consent: true,
+        streamId,
       });
       if (scopeGeneration !== generation) return;
       if (!result.ok && result.reloadHistory) {
@@ -845,7 +886,9 @@ export function createController(
             health: result.health,
             setup: result.setup ?? assistantState.setup,
             draft:
-              assistantState.activeId === activeId ? "" : assistantState.draft,
+              !interaction && assistantState.activeId === activeId
+                ? ""
+                : assistantState.draft,
             busy: false,
           }
         : {
@@ -860,12 +903,33 @@ export function createController(
       assistantState = {
         ...assistantState,
         busy: false,
-        error: "Could not send your message. Your draft is kept.",
+        error: interaction
+          ? "Could not send the action. Please try again."
+          : "Could not send your message. Your draft is kept.",
       };
     }
     assistantState = { ...assistantState, pending: undefined };
     render();
   };
+
+  const unsubscribeAssistant = assistant?.onDelta?.(({ streamId, text }) => {
+    const pending = assistantState.pending;
+    if (disposed || !pending || pending.streamId !== streamId || !text) return;
+    const pane = root.querySelectorAll("[data-chat-scroll]")[0];
+    const pinned =
+      pane &&
+      (pane.scrollHeight ?? 0) - (pane.clientHeight ?? 0) - pane.scrollTop < 80;
+    pending.stream.append(text);
+    if (!pending.receiving) {
+      assistantState = {
+        ...assistantState,
+        pending: { ...pending, receiving: true },
+      };
+      render();
+    } else if (pinned && pane) {
+      pane.scrollTop = pane.scrollHeight ?? 0;
+    }
+  });
 
   const displayError = (message: string) => {
     patchExport = { busy: false };
@@ -2158,6 +2222,7 @@ export function createController(
   const dispose = () => {
     unsubscribeLibrary?.();
     disposed = true;
+    unsubscribeAssistant?.();
     loadRequested = false;
     cancelRefresh?.();
     cancelRefresh = undefined;

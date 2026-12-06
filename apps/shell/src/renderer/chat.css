@@ -1,4 +1,204 @@
 /* Conversation and artifact workspace extend the shell's navy/orange system. */
+.gen-message,
+.gen-card,
+.gen-fields {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.gen-message {
+  gap: var(--space-4);
+  overflow-wrap: anywhere;
+}
+.gen-part {
+  min-width: 0;
+}
+.gen-part > :first-child,
+.gen-workbench h3,
+.gen-note,
+.gen-outcome {
+  margin: 0;
+}
+.gen-part > pre {
+  overflow: auto;
+  max-height: 18rem;
+  padding: var(--space-3);
+  background: var(--cardBg);
+  border-radius: var(--radius);
+}
+.gen-card {
+  padding: var(--space-4);
+  border: 1px solid var(--borderMuted);
+  border-radius: var(--radius-lg);
+  background: var(--infoBg);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 18%);
+}
+.gen-label {
+  font: 600 var(--text-sm) / 1.4 var(--display);
+  overflow-wrap: anywhere;
+}
+.gen-note,
+.gen-workbench-meta {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.gen-workbench {
+  border-inline-start: 3px solid var(--blue);
+}
+.gen-workbench-meta {
+  display: flex;
+  gap: var(--space-2) var(--space-3);
+  align-items: center;
+  flex-wrap: wrap;
+}
+.gen-artifact-list {
+  display: grid;
+  gap: var(--space-1);
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.gen-artifact-list li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: calc(var(--radius-lg) - var(--space-2));
+  background: var(--cardBg);
+  font: var(--text-xs) / 1.5 var(--mono);
+}
+.gen-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.gen-card button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.gen-card :is(button, input, select, pre),
+.gen-metrics > div {
+  border-radius: calc(var(--radius-lg) - var(--space-2));
+}
+.gen-card .gen-primary {
+  border: 1px solid var(--accent);
+  background: var(--orangeSoft);
+  justify-self: start;
+}
+.gen-badge,
+.gen-outcome,
+.gen-trend {
+  width: fit-content;
+  padding: var(--space-1) var(--space-2);
+  background: var(--blueSoft);
+  border-radius: var(--radius-lg);
+  font-size: var(--text-xs);
+  color: var(--fg);
+}
+.gen-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr));
+  gap: var(--space-2);
+  margin: 0;
+}
+.gen-metrics > div {
+  padding: var(--space-3);
+  background: var(--cardBg);
+  overflow-wrap: anywhere;
+}
+.gen-metrics > div dt,
+.gen-fields label,
+.gen-skeleton {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.gen-metrics > div dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--text-lg);
+}
+.gen-overflow,
+.gen-card pre {
+  overflow: auto;
+  max-height: 18rem;
+}
+.gen-diff {
+  margin-block: var(--space-2);
+}
+.gen-diff ~ .gen-note {
+  margin-block: var(--space-2);
+}
+.gen-card table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+.gen-table th[aria-sort="ascending"] button::after {
+  content: " ↑";
+}
+.gen-table th[aria-sort="descending"] button::after {
+  content: " ↓";
+}
+.gen-card :is(th, td) {
+  border-bottom: 1px solid var(--borderMuted);
+  padding: var(--space-2);
+  overflow-wrap: anywhere;
+}
+.gen-table tr[data-selected] {
+  background: var(--blueSoft);
+}
+.gen-fields label {
+  display: grid;
+  gap: var(--space-1);
+  overflow-wrap: anywhere;
+}
+.gen-readout {
+  margin-inline-start: var(--space-2);
+  color: var(--fg);
+  font-family: var(--mono);
+}
+.gen-card :is(input:not([type="checkbox"], [type="range"]), select, pre) {
+  min-width: 0;
+  padding: var(--space-2);
+  border: 1px solid var(--borderMuted);
+  color: var(--fg);
+  background: var(--cardBg);
+}
+.gen-fields input[type="checkbox"] {
+  justify-self: start;
+}
+.gen-card pre {
+  margin: 0;
+  font: var(--text-xs) / 1.6 var(--mono);
+}
+.gen-diff .added {
+  color: var(--success);
+}
+.gen-diff .removed,
+.gen-invalid p {
+  color: var(--error);
+}
+.gen-invalid p {
+  margin: 0;
+}
+.gen-invalid summary {
+  cursor: pointer;
+  color: var(--blue);
+  margin-bottom: var(--space-2);
+}
+.gen-skeleton span {
+  display: block;
+  width: 64%;
+  height: var(--space-3);
+  margin-top: var(--space-2);
+  border-radius: var(--radius-pill);
+  background: linear-gradient(90deg, var(--blueSoft), var(--accentSoft));
+}
 .assistant-main > .assistant-conversation {
   display: flex;
   flex: 1 1 auto;

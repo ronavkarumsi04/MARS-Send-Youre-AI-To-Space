@@ -1,7 +1,9 @@
 import { fail } from "@mars/team-chat";
 import {
   ASSISTANT_CHANNEL,
+  ASSISTANT_DELTA,
   ASSISTANT_SETUP_CHANNEL,
+  type AssistantDelta,
 } from "../shared/assistant";
 import { CLIPBOARD_CHANNEL, MAX_COPY_LENGTH } from "../shared/clipboard";
 import { BRIDGE_CHANNEL, bridgeFailure } from "../shared/methods";
@@ -17,7 +19,10 @@ import type { TeamChatBridge } from "./team-chat-bridge";
 
 export type IpcEventLike = {
   sender?: unknown;
-  senderFrame?: { url?: string } | null;
+  senderFrame?: {
+    url?: string;
+    send?(channel: string, delta: AssistantDelta): void;
+  } | null;
 };
 
 export type IpcContentsLike = {
@@ -72,7 +77,16 @@ export function registerAssistantBridge(
     if (!trustedSender(event, { ...options, pathname: "/index.html" }))
       return { ok: false, error: "Chat request refused." };
     try {
-      return await assistant.call(payload);
+      const frame = event.senderFrame;
+      return await assistant.call(payload, (delta) => {
+        if (!trustedSender(event, { ...options, pathname: "/index.html" }))
+          return;
+        try {
+          frame?.send?.(ASSISTANT_DELTA, delta);
+        } catch {
+          // The original frame can disappear while a provider reply is streaming.
+        }
+      });
     } catch {
       return { ok: false, error: "Chat is unavailable. Please try again." };
     }
