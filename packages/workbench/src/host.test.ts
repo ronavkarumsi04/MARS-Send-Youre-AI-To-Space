@@ -1120,6 +1120,15 @@ test("host exposes scoped session tools by default and auto-starts a free sessio
     });
     await expect(
       tools.create({
+        bot_id: "other",
+        title: "Spoof ownership",
+        prompt: "Perform work",
+        folder_name: "Spoofed",
+      }),
+    ).rejects.toMatchObject({ code: "forbidden" });
+    expect(await api.listFolders(context(), { bot_id: "other" })).toEqual([]);
+    await expect(
+      tools.create({
         title: "Paid",
         prompt: "Perform work",
         model_id: "fixture/paid",
@@ -1215,6 +1224,36 @@ test("host exposes scoped session tools by default and auto-starts a free sessio
     await expect(
       tools.folders({ action: "delete", folder_id: foreign.folder_id }),
     ).rejects.toMatchObject({ code: "not_found" });
+  } finally {
+    await api.close();
+  }
+});
+
+test("personal sessions cannot claim a bot identity through runtime tools", async () => {
+  const f = await fixture();
+  const api = await f.makeHost();
+  try {
+    const parent = task();
+    await api.create(context(), parent);
+    await api.start(context(), {
+      task_id: parent.task_id,
+      expected_revision: 0,
+      approvals: { read: true, write: false, execute: false },
+    });
+    const tools = required(required(f.sessions[0]).options.botSessions);
+    await expect(
+      tools.create({
+        bot_id: "bot",
+        title: "Claim bot ownership",
+        prompt: "Perform work",
+        folder_name: "Spoofed",
+      }),
+    ).rejects.toMatchObject({ code: "forbidden" });
+    await expect(
+      tools.folders({ action: "create", name: "Spoofed" }),
+    ).rejects.toMatchObject({ code: "forbidden" });
+    expect(await api.listFolders(context(), { bot_id: "bot" })).toEqual([]);
+    expect(await api.list(context())).toHaveLength(1);
   } finally {
     await api.close();
   }

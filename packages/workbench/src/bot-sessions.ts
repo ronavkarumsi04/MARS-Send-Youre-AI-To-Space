@@ -59,8 +59,8 @@ export function botSessionTools(options: {
       };
     },
     async create(input) {
-      const botId = owner ?? input.bot_id;
-      if (!botId || (owner && input.bot_id && input.bot_id !== owner))
+      const botId = owner;
+      if (!botId || (input.bot_id !== undefined && input.bot_id !== botId))
         throw new WorkbenchError("forbidden");
       if (input.model_id) {
         const model = options
