@@ -8,7 +8,7 @@ Copy uses a dedicated, write-only, length-bounded native clipboard bridge restri
 
 ## Desktop installer releases
 
-On Ronav's fork, pushing a `vMAJOR.MINOR.PATCH` tag from a commit with the desktop release workflow publishes the Apple Silicon and Intel macOS disk images and the Ubuntu/Debian x64 package on [GitHub Releases](https://github.com/ronavkarumsi04/MARS-Send-Youre-AI-To-Space/releases) after the full installer matrix passes. PR, `main` branch, and manual runs still upload Actions artifacts without publishing a release.
+On Ronav's fork, pushing a `vMAJOR.MINOR.PATCH` tag from a commit with the desktop release workflow publishes the Apple Silicon and Intel macOS disk images and the Ubuntu/Debian x64 package on [GitHub Releases](https://github.com/ronavkarumsi04/MARS-Send-Youre-AI-To-Space/releases) after the full installer matrix passes. Pull requests verify the installers without uploading them; `main` and manual runs retain Actions artifacts for 14 days without publishing a release.
 
 ## Editor decision document
 
@@ -53,6 +53,22 @@ Gate: one bug report → one verified, exportable patch. State: **live model smo
 - Real sandbox evidence (opt-in): `MARS_WORKSPACES_BUN_TEST_IMAGE=oven/bun@sha256:5148f6742ac31fac28e6eab391ab1f11f6dfc0c8512c7a3679b374ec470f5982 bun test packages/workspaces/tests/docker-check.test.ts` — buggy candidate fails, candidate `bunfig.toml` preload is excluded, the fix passes (Docker, no network, read-only root).
 - Done after #190: `tasks.evidence` takes `include_host_verification: true` and returns `host_verification` beside the Watch `verify_records` (separate fields, so assurance never mixes); per-model `requestTimeoutMs` in `models.json` (default 60 s, bounded by the task deadline); runtime `failure_code` (`provider_timeout`, `deadline_exceeded`, `budget_exhausted`, `provider_error`, `no_response`) in `RuntimeOutcome` and the `runtime.result` event; export and restore of one task are mutually exclusive and an export whose candidate moves is refused (`restore never overlaps verification or export of the same candidate`).
 - The [November 20 OpenRouter CSV smoke](documentation/evidence/live-openrouter-bugfix.txt) recorded nine successful model requests, a host-verified patch, and a verified export. Use the [runbook](documentation/LOCAL_WORKBENCH.md#repeat-the-live-csv-bug-fix-smoke) to repeat it; preflight needs no model credential. The full flow through a real VS Code window remains unverified. VS Code loads the host verdict and advisory Watch records from `tasks.evidence` (falling back to `tasks.verification` on older hosts).
+
+## Desktop: verification example and project setup (PRs #265 and #268)
+
+State: **scripted real-Docker service path verified; model-backed export in the UI and native macOS interaction remain unverified**. See [Shell install and first-run workflow](documentation/SHELL.md) for operator steps.
+
+- **Project → Open Verification Example** seeds a small shell-script bug with host-owned protected checks outside the project. **Project → Set Up Verification Sandbox…** explicitly downloads `mirror.gcr.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec`; the workbench never auto-pulls. The composer reports readiness before launch; missing prerequisites keep the project usable with Execute disabled.
+- Paths with spaces (including macOS `Application Support`) can be mounted; unsafe paths such as those with commas leave verification unavailable unless the example can use its private `0700` fallback at `~/.mars/desktop-workbench`. Main resolves the Docker executable and local endpoint (`DOCKER_HOST`, else the active context); sandbox runs receive the validated local endpoint, not Docker registry credentials.
+- The example always enables explicit verified-only export, including degraded/no-image startup; other projects retain their existing policy. The gated service test proves baseline failure/export refusal, a fixed candidate's passing verdict and exact exported patch SHA-256, and stale-candidate export refusal. This is scripted-model evidence, not a model-backed UI acceptance claim.
+- For supported projects, the desktop offers to review `test`, `lint`, and `typecheck` commands and their lifecycle hooks. Approval ties the manifest snapshot to the selected folder and stores it outside the checkout; replacing or removing checks discards old snapshots. Execute still requires task-level approval. Check Sandbox refreshes stale readiness and picks up Docker context changes without losing drafts. `desktop-sandbox-refresh.test.ts` covers the workbench replacement and deferring refresh while `tasks.start` awaits a reply.
+- For the guided project real-Docker regression, pull `oven/bun@sha256:5148f6742ac31fac28e6eab391ab1f11f6dfc0c8512c7a3679b374ec470f5982`, then run `MARS_PROJECT_VERIFICATION_DOCKER_TEST=1 bun test packages/workbench/src/service.test.ts -t 'guided project verification'`. If Docker Hub is rate-limited, set `MARS_PROJECT_VERIFICATION_DOCKER_IMAGE` to the same digest pulled from `mirror.gcr.io/oven/bun`.
+
+## Desktop: reviewer diff, checks and patch handoff (PR #266)
+
+- Desktop shows per-check outcomes and redacted sandbox excerpts beside the diff. VS Code can also request logs without adding output to standard verdict records.
+- Native Save checks the exact verified patch, successful round trip and matching source snapshot, then saves the patch and receipt outside the source. Host-side preparation is not a training export. MARS never applies or pushes the patch.
+- PR CI packages all preview installers and smoke-tests the installed Linux app; only main and manual runs publish downloads. Native save-dialog acceptance is separate from those checks.
 
 ## Milestone 2: shared research allowance (first offline slice)
 

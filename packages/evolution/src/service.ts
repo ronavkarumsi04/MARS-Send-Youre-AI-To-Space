@@ -228,17 +228,17 @@ export class EvolutionService {
   }
 
   private keepLeaseAlive(runId: string, lease: number) {
+    this.store.assertLease(runId, lease, this.now());
     const lost = new AbortController();
     const timer = setInterval(
       () => {
         try {
-          const token = this.store.acquireLease(
+          this.store.renewLease(
             runId,
-            this.options.holder,
+            lease,
             this.now(),
             this.options.leaseTtlMs,
           );
-          if (token !== lease) lost.abort();
         } catch {
           lost.abort();
         }
@@ -717,11 +717,12 @@ export class EvolutionService {
         );
         if (signal.aborted || performance.now() >= evaluationDeadline)
           fail("deadline_exceeded", "evaluation returned after its deadline");
+        await verifyControlDigests(control.control_digests, "after evaluation");
+        this.store.assertLease(runId, lease, this.now());
       } finally {
         heartbeat.stop();
         signal.removeEventListener("abort", onAbort);
       }
-      await verifyControlDigests(control.control_digests, "after evaluation");
       if (
         outcome.evaluator_digest !== control.evaluator_digest ||
         this.options.evaluator.digest !== control.evaluator_digest

@@ -341,6 +341,13 @@
   border-left: 1px solid var(--borderMuted);
   background: var(--cardBg);
 }
+.session-workspace > .artifact-workspace {
+  flex: 1 1 50%;
+}
+.conversation > .artifacts-toggle {
+  align-self: flex-end;
+  margin-top: var(--space-3);
+}
 .artifact-workspace-header {
   display: flex;
   align-items: center;
@@ -640,7 +647,7 @@
   .assistant-main.has-artifact {
     display: flex;
   }
-  .has-artifact > .assistant-conversation {
+  .has-artifact > :is(.assistant-conversation, .conversation) {
     display: none;
   }
   .artifact-workspace {

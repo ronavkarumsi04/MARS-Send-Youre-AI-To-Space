@@ -1,10 +1,18 @@
 import { fail } from "@mars/team-chat";
-import { ASSISTANT_CHANNEL } from "../shared/assistant";
+import {
+  ASSISTANT_CHANNEL,
+  ASSISTANT_SETUP_CHANNEL,
+} from "../shared/assistant";
 import { CLIPBOARD_CHANNEL, MAX_COPY_LENGTH } from "../shared/clipboard";
 import { BRIDGE_CHANNEL, bridgeFailure } from "../shared/methods";
+import {
+  PATCH_HANDOFF_CHANNEL,
+  type PatchHandoffResult,
+} from "../shared/patch-handoff";
 import { TEAM_CHAT_CHANNEL } from "../shared/team-chat";
 import type { createAssistant } from "./assistant";
 import type { Bridge } from "./bridge";
+import { RendererExportParamsSchema } from "./protocol";
 import type { TeamChatBridge } from "./team-chat-bridge";
 
 export type IpcEventLike = {
@@ -69,6 +77,15 @@ export function registerAssistantBridge(
       return { ok: false, error: "Chat is unavailable. Please try again." };
     }
   });
+  ipcMain.handle(ASSISTANT_SETUP_CHANNEL, async (event) => {
+    if (!trustedSender(event, { ...options, pathname: "/index.html" }))
+      return undefined;
+    try {
+      return await assistant.setup();
+    } catch {
+      return undefined;
+    }
+  });
 }
 
 export function registerClipboardBridge(
@@ -123,11 +140,28 @@ export function registerBridge(
         return bridgeFailure("refused");
       const request = requestPayload(payload);
       if (!request) return bridgeFailure("refused");
+      if (request.method === "tasks.export") {
+        const parsed = RendererExportParamsSchema.safeParse(request.params);
+        if (!parsed.success) return bridgeFailure("protocol");
+        return await bridge.call(request.method, parsed.data);
+      }
       return await bridge.call(request.method, request.params);
     } catch {
       return bridgeFailure("protocol");
     }
   });
+}
+
+export function registerPatchHandoff(
+  ipcMain: IpcMainLike,
+  save: (payload: unknown) => Promise<PatchHandoffResult>,
+  options: SenderOptions,
+): void {
+  ipcMain.handle(PATCH_HANDOFF_CHANNEL, async (event, payload) =>
+    trustedSender(event, { ...options, pathname: "/index.html" })
+      ? save(payload)
+      : { status: "blocked", reason: "Patch handoff request refused." },
+  );
 }
 
 export function registerTeamChatBridge(

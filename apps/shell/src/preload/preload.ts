@@ -1,7 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import { ASSISTANT_CHANNEL, type AssistantApi } from "../shared/assistant";
 import { CLIPBOARD_CHANNEL, type ClipboardApi } from "../shared/clipboard";
-import { MODEL_CHANGED } from "../shared/desktop-model";
 import {
   BRIDGE_CHANNEL,
   BRIDGE_GLOBAL,
@@ -9,11 +7,16 @@ import {
   type ShellBridge,
 } from "../shared/methods";
 import {
+  PATCH_HANDOFF_CHANNEL,
+  type PatchHandoffApi,
+} from "../shared/patch-handoff";
+import {
   TEAM_CHAT_CHANNEL,
   TEAM_CHAT_GLOBAL,
   TEAM_CHAT_METHODS,
   type TeamChatBridgeApi,
 } from "../shared/team-chat";
+import { createAssistantPreloadApi } from "./assistant";
 
 export type Invoke = (channel: string, payload: unknown) => Promise<unknown>;
 
@@ -43,17 +46,18 @@ if (typeof contextBridge?.exposeInMainWorld === "function") {
   contextBridge.exposeInMainWorld(BRIDGE_GLOBAL, createPreloadApi(invoke));
   contextBridge.exposeInMainWorld(
     "marsAssistant",
-    Object.freeze({
-      onModelChanged: (refresh: () => void) => {
-        ipcRenderer.on(MODEL_CHANGED, () => refresh());
-      },
-      request: (payload: Parameters<AssistantApi["request"]>[0]) =>
-        invoke(ASSISTANT_CHANNEL, payload),
-    }),
+    createAssistantPreloadApi(ipcRenderer),
   );
   contextBridge.exposeInMainWorld(
     TEAM_CHAT_GLOBAL,
     createTeamChatPreloadApi(invoke),
+  );
+  contextBridge.exposeInMainWorld(
+    "marsPatchHandoff",
+    Object.freeze({
+      save: (params: Parameters<PatchHandoffApi["save"]>[0]) =>
+        invoke(PATCH_HANDOFF_CHANNEL, params),
+    }),
   );
   contextBridge.exposeInMainWorld(
     "marsClipboard",

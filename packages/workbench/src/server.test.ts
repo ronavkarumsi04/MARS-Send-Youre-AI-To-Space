@@ -267,6 +267,37 @@ test("loopback RPC requires authentication even for describe and never reflects 
   expect(ok.headers.has("access-control-allow-origin")).toBe(false);
 });
 
+test("paid model descriptions require an explicit opt-in on the wire", async () => {
+  const rates = [
+    {
+      model_id: "paid",
+      provider_id: "fixture",
+      input_per_million_usd: 3,
+      output_per_million_usd: 15,
+    },
+  ];
+  const { send } = fixture({
+    async describe(options) {
+      return {
+        scope,
+        workspaceLabel: "fixture",
+        capabilities: { execute: false, checkpoint: true },
+        ...(options?.include_paid_models ? { paid_models: rates } : {}),
+      };
+    },
+  });
+  const legacy = await (
+    await send({ method: "workbench.describe", params: {} })
+  ).json();
+  expect("paid_models" in legacy.result).toBe(false);
+  const priced = await send({
+    method: "workbench.describe",
+    params: { include_paid_models: true },
+  });
+  expect(priced.status).toBe(200);
+  expect((await priced.json()).result.paid_models).toEqual(rates);
+});
+
 test("RPC rejects browser origins, rebind hosts, query strings and other HTTP routes", async () => {
   const { send, url, calls } = fixture();
   const body = { method: "workbench.describe", params: {} };

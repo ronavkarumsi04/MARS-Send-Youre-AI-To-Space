@@ -1,4 +1,9 @@
 import type { AssistantSession } from "../shared/assistant";
+import {
+  HEALTH_LABEL,
+  type ModelHealth,
+  type SetupSummary,
+} from "../shared/setup";
 import { type ArtifactMode, renderArtifactWorkspace } from "./artifact-view";
 import { h, type ShellDocument, type ShellElement } from "./dom";
 import { chatArtifacts, copyButton, renderMarkdown } from "./rich-content";
@@ -16,6 +21,8 @@ export type AssistantViewState = {
   error?: string | undefined;
   validation?: "key" | "consent" | undefined;
   pending?: { id: string; text: string } | undefined;
+  health?: ModelHealth | undefined;
+  setup?: SetupSummary | undefined;
   artifactId?: string | undefined;
   artifactMode?: ArtifactMode | undefined;
   onArtifact?: ((id: string | undefined) => void) | undefined;
@@ -73,6 +80,15 @@ export function renderAssistant(
   const selectedArtifact = artifacts.find(
     (item) => item.id === state.artifactId,
   );
+  const health = state.health?.state ?? "unchecked";
+  const healthy = health === "ok" || health === "unchecked";
+  // The live composer does not re-render on each keystroke.
+  const startTask = () => state.onTask?.((input.value ?? state.draft).trim());
+  const startTaskAction = (key: string) => {
+    const el = action(doc, "Start a coding task  ↗", "start-task", startTask);
+    el.setAttribute("data-focus-key", key);
+    return el;
+  };
   const input = h(doc, "textarea", {
     id: "assistant-composer-input",
     rows: "2",
@@ -193,8 +209,20 @@ export function renderAssistant(
         doc,
         "span",
         { class: "composer-model" },
-        state.configured ? "OpenRouter · Free" : "No model connected",
-        state.configured ? h(doc, "span", { class: "model-dot" }, "●") : null,
+        state.configured
+          ? `OpenRouter · Free${health === "unchecked" ? "" : ` · ${HEALTH_LABEL[health]}`}`
+          : "No model connected",
+        state.configured
+          ? h(
+              doc,
+              "span",
+              {
+                class: `model-dot${healthy ? "" : " model-dot-warn"}`,
+                "data-model-health": health,
+              },
+              "●",
+            )
+          : null,
       ),
       send,
     ),
@@ -241,6 +269,7 @@ export function renderAssistant(
             return button;
           })()
         : h(doc, "span", { class: "mode-badge" }, "Chat"),
+      startTaskAction("start-task-toolbar"),
     ),
     h(
       doc,
@@ -272,6 +301,36 @@ export function renderAssistant(
                 "p",
                 { class: "welcome-subtitle" },
                 "Explore an idea, plan a build, or talk through code.",
+              ),
+              h(
+                doc,
+                "div",
+                { class: "mode-explainer", "aria-label": "Chat and tasks" },
+                h(
+                  doc,
+                  "div",
+                  {},
+                  h(doc, "strong", {}, "Chat  ·  talk it through"),
+                  h(
+                    doc,
+                    "p",
+                    {},
+                    "Answers questions and drafts plans. It can’t read your files, run commands, or change code.",
+                  ),
+                ),
+                h(
+                  doc,
+                  "div",
+                  {},
+                  h(doc, "strong", {}, "Task  ·  do the work"),
+                  h(
+                    doc,
+                    "p",
+                    {},
+                    "An agent edits your project with the approvals you grant, runs your checks, and hands back a patch.",
+                  ),
+                  startTaskAction("start-task-welcome"),
+                ),
               ),
             ),
           ]
@@ -371,6 +430,14 @@ export function renderAssistant(
             { class: "chat-cost" },
             consent,
             "Send this conversation to OpenRouter’s free model route",
+          )
+        : null,
+      state.configured
+        ? h(
+            doc,
+            "p",
+            { class: "composer-footnote", "data-cost-note": "chat" },
+            "Chat costs nothing: the free route has shared rate limits and daily caps. Paid models are only used by tasks you approve, within each task’s budget.",
           )
         : null,
       h(
