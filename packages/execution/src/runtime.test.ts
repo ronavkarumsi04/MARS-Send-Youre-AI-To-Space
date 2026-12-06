@@ -2109,6 +2109,83 @@ test("mars_apply_patch is not declared without read approval, without write appr
   }
 }, 30000);
 
+test("bot runtime tools advertise and validate session and folder calls", async () => {
+  const f = await fixture();
+  const created: unknown[] = [];
+  const folders: unknown[] = [];
+  const calls = [
+    ["mars_list_models_and_skills", {}],
+    [
+      "mars_create_bot_session",
+      {
+        title: "New",
+        prompt: "Do work",
+        skill_ids: ["review"],
+        folder_name: "Work",
+      },
+    ],
+    [
+      "mars_manage_session_folder",
+      { action: "move_session", task_id: "task", folder_id: null },
+    ],
+    [
+      "mars_manage_session_folder",
+      { action: "set_icon", folder_id: "folder", icon: "<script>" },
+    ],
+  ] as const;
+  let count = 0;
+  try {
+    const session = await f.open({
+      task: { ...f.task, budget: { ...f.task.budget, max_tokens: 400_000 } },
+      botSessions: {
+        catalog: async () => ({ models: [{ model_id: "fixture/free" }] }),
+        async create(input) {
+          created.push(input);
+          return { status: "pending" };
+        },
+        async folders(input) {
+          folders.push(input);
+          return { moved: true };
+        },
+      },
+      fetch: async (_url, init) => {
+        const body = JSON.parse(String(init?.body));
+        const call = calls[count++];
+        if (!call) return sse({ content: "Done." });
+        const [name, args] = call;
+        expect(
+          body.tools.map(
+            (tool: { function: { name: string } }) => tool.function.name,
+          ),
+        ).toContain(name);
+        return sse(
+          {
+            tool_calls: [
+              {
+                index: 0,
+                id: `call_${count}`,
+                type: "function",
+                function: {
+                  name,
+                  arguments: JSON.stringify(args),
+                },
+              },
+            ],
+          },
+          "tool_calls",
+        );
+      },
+    });
+    expect(await session.run(f.task.request)).toMatchObject({
+      status: "completed",
+    });
+    expect(created).toEqual([calls[1][1]]);
+    expect(folders).toEqual([calls[2][1]]);
+  } finally {
+    await f.cleanup();
+  }
+});
+
 test("openRuntimeSession declares every capability's tools in a fixed order and gates them on approvals", async () => {
   const f = await fixture(32000, { editFormat: "apply_patch" });
   const declared: string[][] = [];

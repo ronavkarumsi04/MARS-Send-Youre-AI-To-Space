@@ -217,5 +217,8 @@ test("read method names are server RPC discriminators", () => {
     "tasks.verification",
     "tasks.evidence",
     "tasks.journal",
+    "models.list",
+    "skills.list",
+    "folders.list",
   ]);
 });

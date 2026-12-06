@@ -19,6 +19,83 @@ import { loadFixtureData } from "./test-utils";
 
 const TOKEN = "fixture-token-0123456789abcdefghijklmnopqrstuvwxyz";
 
+test("desktop catalog and folder RPC round trip with bot launch metadata", async () => {
+  const data = await loadFixtureData();
+  const server = serveWorkbench({
+    api: createFixtureOperations(data, true),
+    token: TOKEN,
+    port: 0,
+  });
+  try {
+    const bridge = createBridge({
+      transport: createLoopbackTransport({
+        url: `http://127.0.0.1:${server.port}`,
+        token: TOKEN,
+      }),
+      connectionScope: data.describe.scope,
+    });
+    expect(await bridge.call("models.list", {})).toMatchObject({
+      ok: true,
+      result: { default_model_id: "fixture-free" },
+    });
+    expect(await bridge.call("skills.list", {})).toMatchObject({
+      ok: true,
+      result: [{ name: "flight-review" }, { name: "orbit-planning" }],
+    });
+    expect(
+      await bridge.call("folders.list", { bot_id: "mission-control" }),
+    ).toMatchObject({ ok: true, result: [{ icon: "🛰️" }] });
+    const folder = await bridge.call("folders.update", {
+      folder_id: "fixture-orbit",
+      name: "Moon",
+      icon: "🌙",
+    });
+    expect(folder).toMatchObject({
+      ok: true,
+      result: { name: "Moon", icon: "🌙" },
+    });
+    const task = data.tasks.find((task) => task.status === "pending");
+    if (!task) throw new Error("Missing task template");
+    const task_id = "bridge-bot-session";
+    const created = await bridge.call("tasks.create", {
+      task: { ...task, task_id, session_id: task_id },
+      created_by_kind: "bot",
+      created_by_bot_id: "mars",
+      folder_id: "fixture-orbit",
+      model_id: "fixture-free",
+      skill_ids: ["flight-review"],
+    });
+    expect(created).toMatchObject({
+      ok: true,
+      result: {
+        task_id,
+        created_by_kind: "bot",
+        created_by_bot_id: "mars",
+        folder_id: "fixture-orbit",
+        requested_model_id: "fixture-free",
+        requested_skill_ids: ["flight-review"],
+      },
+    });
+    expect(
+      await bridge.call("tasks.start", {
+        task_id,
+        expected_revision: task.revision,
+        approvals: { read: true, write: false, execute: false },
+        model_id: "fixture-free",
+        skill_ids: ["flight-review"],
+      }),
+    ).toMatchObject({ ok: true, result: { status: "running" } });
+    expect(
+      await bridge.call("folders.assign_session", { task_id, folder_id: null }),
+    ).toMatchObject({ ok: true, result: { task_id, folder_id: null } });
+    expect(
+      await bridge.call("folders.delete", { folder_id: "fixture-orbit" }),
+    ).toEqual({ ok: true, result: { deleted: true } });
+  } finally {
+    await server.stop(true);
+  }
+});
+
 test("size errors distinguish task start from patch export", async () => {
   const data = await loadFixtureData();
   const bridge = createBridge({

@@ -1,3 +1,5 @@
+import type { SessionFolder, Task } from "@mars/contracts";
+
 export type Bot = {
   id: string;
   name: string;
@@ -118,6 +120,62 @@ export function taskPrompt(bot: Bot, request: string): string {
   return bot.instructions.trim()
     ? `Bot instructions:\n${bot.instructions.trim()}\n\nRequest:\n${request.trim()}`
     : request.trim();
+}
+
+export function botOwner(task: Task): string | undefined {
+  return task.created_by_kind === "bot" ? task.created_by_bot_id : undefined;
+}
+
+export function scopedTasks(tasks: Task[], botId?: string): Task[] {
+  return tasks.filter((task) =>
+    botId === undefined
+      ? task.created_by_kind !== "bot"
+      : botOwner(task) === botId,
+  );
+}
+
+export function botDashboard(
+  bots: Bot[],
+  tasks: Task[],
+  folders: SessionFolder[],
+) {
+  const sessions = tasks.filter((task) => botOwner(task) !== undefined);
+  const ids = new Set([
+    ...bots.map((bot) => bot.id),
+    ...sessions.flatMap((task) => botOwner(task) ?? []),
+  ]);
+  const summaries = [...ids].map((id) => {
+    const rows = scopedTasks(sessions, id);
+    const counts = {
+      pending: 0,
+      running: 0,
+      paused: 0,
+      completed: 0,
+      cancelled: 0,
+      failed: 0,
+    };
+    for (const row of rows) counts[row.status]++;
+    return {
+      id,
+      name: bots.find((bot) => bot.id === id)?.name ?? id,
+      counts,
+      total: rows.length,
+      lastActivity:
+        rows
+          .map((row) => row.updated_at ?? "")
+          .sort()
+          .at(-1) || undefined,
+      folderCount: folders.filter((folder) => folder.bot_id === id).length,
+      status: counts.running
+        ? "running"
+        : counts.paused
+          ? "needs_attention"
+          : counts.failed
+            ? "failed"
+            : "idle",
+    };
+  });
+  return { sessions, summaries };
 }
 
 export function containsModelKey(value: string): boolean {

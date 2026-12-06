@@ -35,6 +35,7 @@ import type {
   EvidenceResult,
   InspectResult,
 } from "../src/shared/methods";
+import { seedBotFixture } from "./bot-fixture";
 
 type FixtureDetail = {
   verification: VerificationView;
@@ -118,8 +119,10 @@ export function sha256Hex(bytes: Buffer): string {
 
 export function createFixtureOperations(
   input: FixtureData,
+  includeBotDemo = false,
 ): WorkbenchOperations {
   const data = structuredClone(input);
+  const demo = includeBotDemo ? seedBotFixture(data) : undefined;
   let nextEventNumber = 1;
   const launchKeys = new Map<string, string>();
 
@@ -179,12 +182,47 @@ export function createFixtureOperations(
 
   const operations = {
     scope: data.describe.scope as Scope,
+    async checkpoint() {
+      throw new WorkbenchError("forbidden");
+    },
+    async restore() {
+      throw new WorkbenchError("forbidden");
+    },
     async describe() {
       return data.describe;
     },
     async list(_context: RequestContext) {
       return data.tasks;
     },
+    ...(demo
+      ? {
+          listModels: async () => demo.models,
+          skills: async () => demo.skills,
+          listFolders: async (_context: RequestContext, bot?: string) =>
+            demo.list(bot),
+          createFolder: async (
+            _context: RequestContext,
+            input: Parameters<typeof demo.create>[0],
+          ) => demo.create(input),
+          updateFolder: async (
+            _context: RequestContext,
+            id: string,
+            patch: Parameters<typeof demo.update>[1],
+          ) => demo.update(id, patch),
+          reorderFolders: async (
+            _context: RequestContext,
+            bot: string,
+            ids: string[],
+          ) => demo.reorder(bot, ids),
+          deleteFolder: async (_context: RequestContext, id: string) =>
+            demo.remove(id),
+          assignTaskFolder: async (
+            _context: RequestContext,
+            task: string,
+            folder: string | null,
+          ) => demo.assign(task, folder),
+        }
+      : {}),
     async inspect(_context: RequestContext, taskId: string) {
       const { task } = findTask(taskId);
       const detail = operation(taskId);
@@ -258,7 +296,11 @@ export function createFixtureOperations(
       }
       if (data.tasks.some((candidate) => candidate.task_id === task.task_id))
         throw new WorkbenchError("conflict");
-      const created: Task = structuredClone(task);
+      const created: Task = structuredClone(
+        task.created_by_kind === "bot"
+          ? { ...task, updated_at: new Date().toISOString() }
+          : task,
+      );
       data.tasks.unshift(created);
       const workspaceId =
         created.scope.workspace_id ??
@@ -467,7 +509,7 @@ export async function runFixtureWorkbench(): Promise<string> {
   const data = await loadFixture();
   const token = randomBytes(32).toString("base64url");
   const server = serveWorkbench({
-    api: createFixtureOperations(data),
+    api: createFixtureOperations(data, true),
     token,
     port,
   });

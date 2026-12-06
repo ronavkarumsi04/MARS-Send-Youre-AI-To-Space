@@ -23,6 +23,26 @@ function skill(overrides: Partial<SkillRecord> = {}): SkillRecord {
   };
 }
 
+test("explicit skill selection is ordered, excludes archived and unrelated skills, and rejects unknown IDs", () => {
+  const skills = [
+    skill(),
+    skill({ name: "second" }),
+    skill({ name: "old", status: "archived" }),
+  ];
+  const freeze = (requestedIds: string[]) =>
+    freezeSkills(skills, "rev", "Task", 1_000_000, {
+      query: "verifier",
+      requestedIds,
+    });
+  expect(freeze(["second", "old", "run-verifier"]).skills).toEqual([
+    "second",
+    "run-verifier",
+  ]);
+  expect(freeze(["second"]).skills).toEqual(["second"]);
+  expect(freeze([]).skills).toEqual([]);
+  expect(() => freeze(["unknown"])).toThrow("Requested skill does not exist");
+});
+
 test("frozen skills render active then stale, omit archived, and carry a digest independent of the live store", () => {
   const stale = skill({ name: "aaa-stale", status: "stale", content: "Old." });
   const archived = skill({

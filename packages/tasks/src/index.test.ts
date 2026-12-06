@@ -64,6 +64,93 @@ function makeRoot(): string {
   return root;
 }
 
+test("bot session provenance and folder ordering persist across a reopen", async () => {
+  const rootDir = makeRoot();
+  const store = await createTaskStore({ rootDir });
+  const first = await store.createFolder(context(), {
+    bot_id: "bot",
+    name: " First ",
+  });
+  const second = await store.createFolder(context(), {
+    bot_id: "bot",
+    name: "Second",
+    icon: "🚀",
+  });
+  const botTask = await store.create(context(), {
+    ...makeTask(),
+    created_by_kind: "bot",
+    created_by_bot_id: "bot",
+    folder_id: first.folder_id,
+    requested_model_id: "model",
+    requested_skill_ids: ["skill"],
+  });
+  expect(first.name).toBe("First");
+  await expect(
+    store.assignTaskFolder(
+      context(),
+      botTask.task_id,
+      (await store.createFolder(context(), { bot_id: "other", name: "Other" }))
+        .folder_id,
+    ),
+  ).rejects.toThrow();
+  await store.reorderFolders(context(), "bot", [second.folder_id]);
+  await store.close();
+  const reopened = await createTaskStore({ rootDir });
+  try {
+    expect(
+      (await reopened.listFolders(context(), "bot")).map(
+        (folder) => folder.folder_id,
+      ),
+    ).toEqual([second.folder_id, first.folder_id]);
+    expect(await reopened.inspect(context(), botTask.task_id)).toEqual(botTask);
+    const listed = (await reopened.list(context())).find(
+      (task) => task.task_id === botTask.task_id,
+    );
+    expect(listed?.updated_at).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    await reopened.deleteFolder(context(), first.folder_id);
+    expect(
+      (await reopened.inspect(context(), botTask.task_id)).folder_id,
+    ).toBeNull();
+  } finally {
+    await reopened.close();
+  }
+});
+
+test("opening a legacy task database adds metadata columns without rewriting task records", async () => {
+  const rootDir = makeRoot();
+  const original = await createTaskStore({ rootDir });
+  const task = await original.create(context(), makeTask());
+  await original.close();
+  const db = new Database(path.join(rootDir, "tasks.sqlite"));
+  try {
+    db.exec(`
+      ALTER TABLE tasks DROP COLUMN created_by_kind;
+      ALTER TABLE tasks DROP COLUMN created_by_bot_id;
+      ALTER TABLE tasks DROP COLUMN folder_id;
+      ALTER TABLE tasks DROP COLUMN requested_model_id;
+      ALTER TABLE tasks DROP COLUMN requested_skill_ids;
+      ALTER TABLE tasks DROP COLUMN updated_at;
+      DROP TABLE session_folders;
+    `);
+  } finally {
+    db.close();
+  }
+  const migrated = await createTaskStore({ rootDir });
+  try {
+    expect(await migrated.list(context())).toEqual([task]);
+    expect(await migrated.listFolders(context())).toEqual([]);
+    expect(
+      await migrated.create(context("new"), {
+        ...makeTask("new"),
+        created_by_kind: "bot",
+        created_by_bot_id: "bot",
+      }),
+    ).toMatchObject({ created_by_bot_id: "bot" });
+  } finally {
+    await migrated.close();
+  }
+});
+
 async function collect<T>(iterable: AsyncIterable<T>): Promise<T[]> {
   const values: T[] = [];
   for await (const value of iterable) values.push(value);

@@ -1330,11 +1330,191 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
           "'approved_model_pricing' in window.marsUITest.starts[2] || 'model_id' in window.marsUITest.starts[2]",
         ),
       ).toBe(false);
+      const botScreenshots = process.env.MARS_BOT_SESSION_SCREENSHOTS;
+      const captureBotView = async (name: string) => {
+        if (!botScreenshots || !cdp) return;
+        const screenshot = (await cdp.send("Page.captureScreenshot", {
+          format: "png",
+        })) as { data: string };
+        await writeFile(
+          join(botScreenshots, `${name}.png`),
+          Buffer.from(screenshot.data, "base64"),
+        );
+      };
+      if (botScreenshots)
+        await cdp.send("Emulation.setDeviceMetricsOverride", {
+          width: 1440,
+          height: 1050,
+          deviceScaleFactor: 1,
+          mobile: false,
+        });
+      await cdp.evaluate(
+        `[...document.querySelectorAll('.bot-row')].find(b=>b.textContent.includes('MARS')).click()`,
+      );
+      const sidebar = await cdp.evaluate<string>(
+        "document.querySelector('.sidebar-scroll').textContent",
+      );
+      expect(sidebar).toContain("Review the orbit plan");
+      expect(sidebar).toContain("Approve launch checklist");
+      expect(sidebar).not.toContain("Existing chat");
+      expect(sidebar).not.toContain("Validate flight telemetry");
+      expect(sidebar).not.toContain("Diagnose antenna signal");
+      expect(
+        await cdp.evaluate(
+          "document.querySelector('.page-content').textContent",
+        ),
+      ).not.toContain("Existing chat");
+      await cdp.evaluate(
+        `document.querySelector('.page-content [aria-label="Move Launch checks up"]').click()`,
+      );
+      await waitForCondition(
+        cdp,
+        `document.querySelector('.page-content .folder-heading strong').textContent==='Launch checks'`,
+        "folder reorder",
+      );
+      await cdp.evaluate(`(()=>{
+        const headings=document.querySelectorAll('.page-content .folder-heading');
+        const dataTransfer=new DataTransfer();
+        headings[1].dispatchEvent(new DragEvent('dragstart',{dataTransfer,bubbles:true}));
+        headings[0].dispatchEvent(new DragEvent('drop',{dataTransfer,bubbles:true,cancelable:true}));
+      })()`);
+      await waitForCondition(
+        cdp,
+        `document.querySelector('.page-content .folder-heading strong').textContent==='Orbit planning'`,
+        "folder drag reorder",
+      );
+      await cdp.evaluate(`document.querySelector('.page-content [aria-label="Edit Orbit planning"]').click();
+        document.querySelector('[role=dialog] [aria-label="Folder name"]').value='Orbital work';
+        document.querySelector('[aria-label="Folder icon: custom"]').click();
+        document.querySelector('[aria-label="Custom folder icon"]').value='🌙';
+        [...document.querySelectorAll('[role=dialog] button')].find(b=>b.textContent==='Save folder').click()`);
+      await waitForCondition(
+        cdp,
+        `document.querySelector('.page-content [aria-label="Orbital work"]').textContent.includes('🌙')`,
+        "folder rename and icon",
+      );
+      await cdp.evaluate(
+        `[...document.querySelectorAll('.page-content button')].find(b=>b.textContent.includes('New bot session')).click()`,
+      );
+      await waitForCondition(
+        cdp,
+        `!!document.querySelector('[aria-label="Session model"]')`,
+        "bot launch catalogs",
+      );
+      expect(
+        await cdp.evaluate(
+          `document.querySelector('[aria-label="Approve paid model usage"]').getClientRects().length`,
+        ),
+      ).toBe(0);
+      await captureBotView("bot-session-composer");
+      await cdp.evaluate(`(()=>{
+        document.querySelector('[aria-label="Session title"]').value='Launch from catalog';
+        document.querySelector('[aria-label="Session prompt"]').value='Check the telemetry.';
+        document.querySelector('.skill-options input[value="orbit-planning"]').checked=true;
+        const model=document.querySelector('[aria-label="Session model"]');model.value='host-paid-model';model.dispatchEvent(new Event('change'));
+        document.querySelector('[aria-label="Session folder"]').value='fixture-orbit';
+        [...document.querySelectorAll('[role=dialog] button')].find(b=>b.textContent==='Create and start').click();
+      })()`);
+      await waitForCondition(
+        cdp,
+        `document.querySelector('[role=dialog] [role=status]').textContent.includes('Approve the paid model')`,
+        "paid model consent guard",
+      );
+      await cdp.evaluate(`document.querySelector('[aria-label="Approve paid model usage"]').checked=true;
+        [...document.querySelectorAll('[role=dialog] button')].find(b=>b.textContent==='Create and start').click()`);
+      await waitForCondition(
+        cdp,
+        `!document.querySelector('[role=dialog]') && document.querySelector('.task-title h1')?.textContent==='Launch from catalog'`,
+        "bot launch",
+      );
+      expect(
+        await cdp.evaluate("window.marsUITest.starts.at(-1)"),
+      ).toMatchObject({
+        model_id: "host-paid-model",
+        skill_ids: ["orbit-planning"],
+        approved_model_pricing: {
+          model_id: "host-paid-model",
+          input_per_million_usd: 3,
+          output_per_million_usd: 15,
+        },
+      });
+      await cdp.evaluate(`document.querySelector('.rail [aria-label="Sessions"]').click();
+        const s=document.querySelector('[aria-label="Move Launch from catalog to folder"]');s.value='fixture-launch';s.dispatchEvent(new Event('change'))`);
+      await waitForCondition(
+        cdp,
+        `document.querySelector('.page-content [aria-label="Launch checks"]').textContent.includes('Launch from catalog')`,
+        "session folder assignment",
+      );
+      await cdp.evaluate(`document.querySelector('.page-content [aria-label="Delete Launch checks"]').click();
+        [...document.querySelectorAll('[role=dialog] button')].find(b=>b.textContent==='Delete folder').click()`);
+      await waitForCondition(
+        cdp,
+        `document.querySelector('.page-content [aria-label=Unfiled]').textContent.includes('Launch from catalog')`,
+        "unfile on delete",
+      );
+      await cdp.evaluate(`[...document.querySelectorAll('.page-content button')].find(b=>b.textContent.includes('Create folder')).click();
+        document.querySelector('[aria-label="Folder name"]').value='Payload';
+        document.querySelector('[aria-label="Folder icon: shield"]').click();
+        [...document.querySelectorAll('[role=dialog] button')].find(b=>b.textContent==='Save folder').click()`);
+      await waitForCondition(
+        cdp,
+        `!!document.querySelector('.page-content [aria-label=Payload] svg')`,
+        "create curated folder",
+      );
+      await cdp.evaluate(
+        `document.querySelector('.rail [aria-label="Dashboard"]').click()`,
+      );
+      const dashboard = await cdp.evaluate<string>(
+        "document.querySelector('.dashboard').textContent",
+      );
+      await captureBotView("bot-session-dashboard");
+      expect(dashboard).toContain("Review the orbit plan");
+      expect(dashboard).toContain("Validate flight telemetry");
+      expect(dashboard).toContain("Launch from catalog");
+      expect(dashboard).toContain("orbit-planning");
+      expect(dashboard).not.toContain("Existing chat");
+      await cdp.evaluate(
+        `const botFilter=document.querySelector('[aria-label="Filter dashboard by bot"]');botFilter.value='mission-control';botFilter.dispatchEvent(new Event('change'))`,
+      );
+      expect(
+        await cdp.evaluate(
+          "document.querySelector('.dashboard-table tbody').textContent",
+        ),
+      ).not.toContain("Launch from catalog");
+      await cdp.evaluate(
+        `document.querySelector('[data-focus="dashboard-status:completed"]').click()`,
+      );
+      expect(
+        await cdp.evaluate(
+          "document.querySelector('.dashboard-table tbody').textContent",
+        ),
+      ).not.toContain("Diagnose antenna signal");
+      await cdp.evaluate(
+        `[...document.querySelectorAll('.dashboard-session')].find(b=>b.textContent==='Validate flight telemetry').click()`,
+      );
+      expect(
+        await cdp.evaluate(
+          "document.querySelector('.sidebar-scroll').textContent",
+        ),
+      ).not.toContain("Launch from catalog");
+      await cdp.evaluate(
+        `[...document.querySelectorAll('.bot-row')].find(b=>b.textContent.includes('My Sessions')).click()`,
+      );
+      expect(
+        await cdp.evaluate(
+          "document.querySelector('.page-content').textContent",
+        ),
+      ).toContain("Continue the earlier request");
+      expect(
+        await cdp.evaluate(
+          "document.querySelector('.page-content').textContent",
+        ),
+      ).not.toContain("Validate flight telemetry");
     } finally {
       cdp?.close();
       if (child && child.exitCode === null) child.kill("SIGTERM");
       await rm(directory, { recursive: true, force: true });
     }
   },
-  30_000,
+  45_000,
 );

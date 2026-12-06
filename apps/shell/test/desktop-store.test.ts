@@ -1,10 +1,53 @@
 import { expect, test } from "bun:test";
+import type { Task } from "@mars/contracts";
+import rawFixture from "../fixtures/workbench.json";
+import { seedBotFixture } from "../scripts/bot-fixture";
+import type { FixtureData } from "../scripts/fixture-workbench";
 import {
+  botDashboard,
   defaultDesktopData,
   parseDesktopData,
+  scopedTasks,
   serializeDesktopData,
   taskPrompt,
 } from "../src/renderer/desktop-store";
+
+test("only durable bot provenance determines scope and dashboard ownership", () => {
+  const data = structuredClone(rawFixture) as unknown as FixtureData;
+  const demo = seedBotFixture(data);
+  const legacy = data.tasks.find((task) => !task.created_by_kind) as Task;
+  const user = {
+    ...legacy,
+    task_id: "personal",
+    created_by_kind: "user",
+  } as const;
+  const tasks = [...data.tasks, user];
+  expect(scopedTasks(tasks, "mars").map((task) => task.task_id)).toEqual([
+    "fixture-bot-orbit",
+    "fixture-bot-launch",
+  ]);
+  expect(scopedTasks(tasks)).toContain(user);
+  expect(scopedTasks(tasks)).toContain(legacy);
+  const dashboard = botDashboard(defaultDesktopData().bots, tasks, demo.list());
+  expect(dashboard.sessions).toHaveLength(4);
+  expect(dashboard.summaries).toMatchObject([
+    {
+      id: "mars",
+      total: 2,
+      status: "running",
+      folderCount: 2,
+      counts: { running: 1, paused: 1 },
+      lastActivity: "2026-03-01T12:00:00.000Z",
+    },
+    {
+      id: "mission-control",
+      total: 2,
+      status: "failed",
+      folderCount: 1,
+      counts: { completed: 1, failed: 1 },
+    },
+  ]);
+});
 
 test("desktop defaults to the fork theme without overriding saved appearances", () => {
   expect(parseDesktopData(null).appearance).toBe("dark");
