@@ -144,6 +144,9 @@
 .gen-table th[aria-sort="descending"] button::after {
   content: " ↓";
 }
+.gen-table :is(th, td) button {
+  overflow-wrap: break-word;
+}
 .gen-card :is(th, td) {
   border-bottom: 1px solid var(--borderMuted);
   padding: var(--space-2);
@@ -198,6 +201,117 @@
   margin-top: var(--space-2);
   border-radius: var(--radius-pill);
   background: linear-gradient(90deg, var(--blueSoft), var(--accentSoft));
+}
+.gen-decision {
+  --decision-outer: calc(var(--radius) + var(--space-4));
+  grid-template-columns: minmax(0, 1fr);
+  border-radius: var(--decision-outer);
+  background:
+    linear-gradient(145deg, var(--blueSoft), transparent 65%), var(--infoBg);
+}
+.gen-decision > .gen-label {
+  color: var(--accent);
+}
+.gen-decision > h3 {
+  margin: 0;
+}
+.gen-decision-content,
+.gen-plan-steps,
+.gen-command-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  margin: 0;
+}
+.gen-decision-content {
+  gap: var(--space-3);
+}
+.gen-plan-steps,
+.gen-command-fields {
+  padding: var(--space-3);
+  border: 1px solid var(--borderMuted);
+  border-radius: var(--radius);
+  background: var(--cardBg);
+}
+.gen-plan-steps {
+  list-style: none;
+}
+.gen-plan-step + .gen-plan-step {
+  border-top: 1px solid var(--borderMuted);
+  padding-top: var(--space-2);
+}
+.gen-step-heading,
+.gen-permissions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+}
+.gen-step-heading > strong {
+  min-width: 0;
+}
+.gen-step-status,
+.gen-command-risk {
+  text-transform: capitalize;
+}
+.gen-step-status[data-status="running"],
+.gen-command-risk[data-risk="medium"] {
+  color: var(--warning);
+  background: var(--orangeSoft);
+}
+.gen-step-status[data-status="passed"],
+.gen-command-risk[data-risk="low"] {
+  color: var(--success);
+}
+.gen-step-status[data-status="failed"],
+.gen-command-risk[data-risk="high"] {
+  color: var(--error);
+}
+.gen-step-status[data-status="skipped"] {
+  color: var(--muted);
+}
+.gen-step-notes {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.gen-step-notes > summary {
+  width: fit-content;
+  min-height: 24px;
+  cursor: pointer;
+  color: var(--blue);
+}
+.gen-step-notes > p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.gen-decision .gen-command-fields > dt {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.gen-decision .gen-command-fields > dd {
+  margin: 0 0 var(--space-1);
+}
+.gen-decision .gen-command-fields > dd:last-child {
+  margin-bottom: 0;
+}
+.gen-card .gen-command-code {
+  max-height: 10rem;
+  border-radius: calc(var(--radius) - var(--space-2));
+  background: var(--infoBg);
+}
+.gen-command-fields code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.gen-permissions {
+  justify-content: flex-start;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.gen-decision .gen-buttons > button {
+  border-radius: var(--radius);
 }
 .assistant-main > .assistant-conversation {
   display: flex;

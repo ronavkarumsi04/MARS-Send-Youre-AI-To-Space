@@ -21,6 +21,14 @@ export function describeAction({ action }: Interaction) {
       return "Approved the diff preview";
     case "reject":
       return "Rejected the diff preview";
+    case "approvePlan":
+      return "Approved the plan";
+    case "requestPlanChanges":
+      return "Requested changes to the plan";
+    case "allowCommandOnce":
+      return "Chose Allow Once for the command preview";
+    case "denyCommand":
+      return "Denied the command preview";
   }
 }
 export function useGenUIActions(
