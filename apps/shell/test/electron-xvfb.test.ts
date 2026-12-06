@@ -1546,6 +1546,29 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
       expect(
         await cdp.evaluate(`"skill_ids" in window.marsUITest.starts.at(-1)`),
       ).toBe(false);
+      await cdp.evaluate(`document.querySelector('[aria-label="Bots"]').click();
+        document.querySelector('[aria-label="Edit Mission Control"]').click()`);
+      await waitForCondition(
+        cdp,
+        `document.querySelector('.bot-editor input[value="flight-review"]')?.checked === true`,
+        "saved parent skill in bot editor",
+      );
+      await cdp.evaluate(`document.querySelector('.bot-editor input[value="flight-review"]').click();
+        [...document.querySelectorAll('.bot-editor button')].find(b=>b.textContent==='Save changes').click();
+        [...document.querySelectorAll('.bot-row')].find(b=>b.textContent.includes('Mission Control')).click();
+        [...document.querySelectorAll('.page-content button')].find(b=>b.textContent.includes('New bot session')).click()`);
+      await waitForCondition(
+        cdp,
+        `!!document.querySelector('.parent-skills input')`,
+        "load composer after clearing saved parent skills",
+      );
+      expect(
+        await cdp.evaluate(`(()=>{
+        const all=document.querySelector('.parent-skills input');
+        all.click();
+        return [all.disabled, all.checked, all.parentElement.textContent, document.querySelectorAll('.skill-options input:checked').length];
+      })()`),
+      ).toEqual([true, false, "All skills from parent bot (0)", 0]);
     } finally {
       cdp?.close();
       if (child && child.exitCode === null) child.kill("SIGTERM");

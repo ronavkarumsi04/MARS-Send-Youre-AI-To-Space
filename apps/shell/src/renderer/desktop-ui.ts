@@ -3167,7 +3167,7 @@ export function createDesktopUI(host: DesktopHost) {
       const available = availableSkillIds(skills);
       const picker = skillPicker(available);
       const configured = data.bots.find((b) => b.id === id)?.skillIds;
-      const parentIds = configured?.length ? configured : available;
+      const parentIds = configured ?? available;
       const parentInputs = parentIds.flatMap((skillId) => {
         const input = picker.inputs.get(skillId);
         return input ? [input] : [];
