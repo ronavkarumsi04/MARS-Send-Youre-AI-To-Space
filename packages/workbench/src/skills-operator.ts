@@ -1,4 +1,4 @@
-import type { RequestContext } from "@mars/contracts";
+import type { RequestContext, SkillRecord } from "@mars/contracts";
 import {
   acceptWithGate,
   decidingGate,
@@ -12,7 +12,6 @@ import {
   SkillError,
   type SkillGateResult,
   type SkillOutcomeLedger,
-  type SkillRecord,
   type SkillStore,
 } from "@mars/skills";
 import type {

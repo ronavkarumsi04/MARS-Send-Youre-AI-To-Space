@@ -1,5 +1,5 @@
 import type { SessionFolder, Task } from "@mars/contracts";
-import { DEFAULT_BOT, type Bot } from "../src/renderer/desktop-store";
+import { type Bot, DEFAULT_BOT } from "../src/renderer/desktop-store";
 import type { ParamsFor, ResultFor } from "../src/shared/methods";
 import type { FixtureData } from "./fixture-workbench";
 

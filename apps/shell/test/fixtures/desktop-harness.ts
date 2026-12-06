@@ -2,8 +2,8 @@
 
 import rawFixture from "../../fixtures/workbench.json";
 import { fixtureBots, seedBotFixture } from "../../scripts/bot-fixture";
-import { defaultDesktopData } from "../../src/renderer/desktop-store";
 import type { FixtureData } from "../../scripts/fixture-workbench";
+import { defaultDesktopData } from "../../src/renderer/desktop-store";
 import { createDesktopUI } from "../../src/renderer/desktop-ui";
 import type {
   AssistantApi,
