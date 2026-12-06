@@ -274,7 +274,10 @@ export function createController(
   const assistantNavigation = {
     findTask: (id: string) => state.tasks.find((task) => task.task_id === id),
     openTask: (id: string) => {
-      if (state.tasks.some((task) => task.task_id === id)) state.onSelect?.(id);
+      if (!state.onSelect || !state.tasks.some((task) => task.task_id === id))
+        return;
+      inspectorOpen = true;
+      state.onSelect(id);
     },
   };
   let teamContext = 0;

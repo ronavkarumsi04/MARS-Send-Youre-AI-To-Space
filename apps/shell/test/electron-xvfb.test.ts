@@ -472,8 +472,13 @@ async function verifyGenUI(cdp: CdpClient, buildDir: string) {
   await waitForCondition(
     cdp,
     "document.querySelector('[data-task-id=fixture-completed-verified]')?.getAttribute('aria-pressed') === 'true'",
-    "task inspector opened through the native card",
+    "workbench task selected through the native card",
   );
+  expect(
+    await cdp.evaluate(
+      "Boolean(document.querySelector('[data-scroll-key=\"inspector:fixture-completed-verified\"] .task-artifacts')?.getBoundingClientRect().width)",
+    ),
+  ).toBe(true);
 }
 
 test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
