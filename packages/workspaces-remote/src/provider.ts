@@ -356,7 +356,32 @@ export async function createRemoteWorkspaceProvider(
           await client.stopCommand(id).catch(() => undefined);
           break;
         }
-        const page = await client.searchOutput(id, after, pageId);
+        let page: {
+          items: Awaited<
+            ReturnType<AgentServerClient["searchOutput"]>
+          >["items"];
+          next_page_id: string | null;
+        };
+        try {
+          page = await client.searchOutput(id, after, pageId, {
+            ...(signal ? { signal } : {}),
+            deadlineMs: deadline,
+          });
+        } catch (error) {
+          if (signal?.aborted || closed) stopReason = "cancel";
+          else if (Date.now() >= deadline) stopReason = "timeout";
+          if (stopReason) {
+            await client.stopCommand(id).catch(() => undefined);
+            break;
+          }
+          throw error;
+        }
+        if (signal?.aborted || closed) stopReason = "cancel";
+        else if (Date.now() >= deadline) stopReason = "timeout";
+        if (stopReason) {
+          await client.stopCommand(id).catch(() => undefined);
+          break;
+        }
         for (const event of page.items.sort((a, b) => a.order - b.order)) {
           if (event.order <= lastOrder) continue;
           lastOrder = event.order;

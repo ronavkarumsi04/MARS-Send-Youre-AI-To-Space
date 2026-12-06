@@ -303,3 +303,93 @@ test("remote runCheck rejects invalid timeouts and stop aborts an in-flight chec
     await fx.close();
   }
 }, 30_000);
+
+test("remote output poll Retry-After does not bypass command deadline or report late success", async () => {
+  let inject429 = false;
+  let searchPolls = 0;
+  const fx = await remoteFixture({
+    client: {
+      retries: 2,
+      requestTimeoutMs: 5_000,
+      fetch: async (input, init) => {
+        if (input.endsWith("/start_bash_command")) {
+          const body = typeof init?.body === "string" ? init.body : "";
+          if (body.includes("echo") && body.includes("ok")) inject429 = true;
+        }
+        if (inject429 && input.includes("/bash_events/search")) {
+          searchPolls += 1;
+          if (searchPolls === 1) {
+            return new Response("rate limited", {
+              status: 429,
+              headers: { "retry-after": "5" },
+            });
+          }
+        }
+        return fetch(input, init);
+      },
+    },
+  });
+  try {
+    const ws = await fx.provider.prepare(context, "remote-retry-deadline");
+    const startedAt = Date.now();
+    const result = await fx.provider.runCheck(context, ws, {
+      argv: ["echo", "ok"],
+      overlay: [],
+      timeoutMs: 120,
+    });
+    const elapsed = Date.now() - startedAt;
+    expect(result.timed_out).toBe(true);
+    expect(result.exit_code).toBe(124);
+    expect(elapsed).toBeLessThan(2_000);
+  } finally {
+    await fx.close();
+  }
+}, 30_000);
+
+test("remote output poll Retry-After aborts immediately when stop is requested", async () => {
+  let inject429 = false;
+  let saw429!: () => void;
+  const saw429Promise = new Promise<void>((resolve) => {
+    saw429 = resolve;
+  });
+  let injected = false;
+  const fx = await remoteFixture({
+    client: {
+      retries: 2,
+      requestTimeoutMs: 5_000,
+      fetch: async (input, init) => {
+        if (input.endsWith("/start_bash_command")) {
+          const body = typeof init?.body === "string" ? init.body : "";
+          if (body.includes("echo") && body.includes("ok")) inject429 = true;
+        }
+        if (inject429 && !injected && input.includes("/bash_events/search")) {
+          injected = true;
+          saw429();
+          return new Response("rate limited", {
+            status: 429,
+            headers: { "retry-after": "5" },
+          });
+        }
+        return fetch(input, init);
+      },
+    },
+  });
+  try {
+    const ws = await fx.provider.prepare(context, "remote-retry-stop");
+    const startedAt = Date.now();
+    const pending = fx.provider.runCheck(context, ws, {
+      argv: ["echo", "ok"],
+      overlay: [],
+      timeoutMs: 10_000,
+    });
+    await saw429Promise;
+    await fx.provider.stop(context, ws);
+    const result = await pending;
+    const elapsed = Date.now() - startedAt;
+    expect(result.cancelled).toBe(true);
+    expect(result.exit_code).toBe(130);
+    expect(elapsed).toBeLessThan(2_000);
+  } finally {
+    await fx.close();
+  }
+}, 30_000);
