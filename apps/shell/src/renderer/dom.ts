@@ -51,6 +51,7 @@ type Child = ShellElement | ShellText | string | number | null | undefined;
 const TAGS = new Set([
   "article",
   "blockquote",
+  "br",
   "aside",
   "button",
   "code",
@@ -68,6 +69,8 @@ const TAGS = new Set([
   "h2",
   "h3",
   "h4",
+  "h5",
+  "h6",
   "hr",
   "input",
   "label",

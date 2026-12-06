@@ -1,7 +1,23 @@
+import type { CardDraft } from "../gen-ui/components";
+import {
+  renderSavedReply,
+  type StreamRenderer,
+} from "../gen-ui/StreamRenderer";
+import {
+  describeAction,
+  type Interaction,
+  useGenUIActions,
+} from "../gen-ui/useGenUIActions";
+import type { WorkbenchNavigation } from "../gen-ui/workbenchCards";
 import type { AssistantSession } from "../shared/assistant";
 import { type ArtifactMode, renderArtifactWorkspace } from "./artifact-view";
 import { h, type ShellDocument, type ShellElement } from "./dom";
-import { chatArtifacts, copyButton, renderMarkdown } from "./rich-content";
+import {
+  chatArtifacts,
+  copyButton,
+  parseMessage,
+  renderMarkdown,
+} from "./rich-content";
 
 export type AssistantViewState = {
   sessions: AssistantSession[];
@@ -15,7 +31,15 @@ export type AssistantViewState = {
   loading: boolean;
   error?: string | undefined;
   validation?: "key" | "consent" | undefined;
-  pending?: { id: string; text: string } | undefined;
+  pending?:
+    | {
+        id: string;
+        text: string;
+        streamId: string;
+        stream: StreamRenderer;
+        receiving?: boolean;
+      }
+    | undefined;
   artifactId?: string | undefined;
   artifactMode?: ArtifactMode | undefined;
   onArtifact?: ((id: string | undefined) => void) | undefined;
@@ -23,6 +47,9 @@ export type AssistantViewState = {
   onDraft?: (draft: string) => void;
   onConsent?: (consent: boolean) => void;
   onSend?: () => void;
+  onInteraction?: (interaction: Interaction) => void;
+  cardDrafts?: Map<string, CardDraft>;
+  navigation?: WorkbenchNavigation;
   onSettings?: () => void;
   onRetryLoad?: () => void;
   onNew?: () => void;
@@ -39,6 +66,47 @@ function action(
   const button = h(doc, "button", { type: "button", class: className }, text);
   button.addEventListener("click", () => fn?.());
   return button;
+}
+
+function savedReply(
+  doc: ShellDocument,
+  content: string,
+  index: number,
+  state: AssistantViewState,
+  messages: AssistantSession["messages"],
+) {
+  let artifactOffset = 0;
+  const disabled =
+    state.busy || state.loading || !state.onInteraction
+      ? "Actions are unavailable while the chat is busy."
+      : !state.configured
+        ? "Connect a model to send a component action."
+        : !state.consent
+          ? "Allow sharing this chat with OpenRouter to send an action."
+          : undefined;
+  const controls = useGenUIActions(
+    messages,
+    index,
+    disabled,
+    state.cardDrafts ?? new Map(),
+    (interaction) => state.onInteraction?.(interaction),
+  );
+  return renderSavedReply(
+    doc,
+    content,
+    (id) => ({ ...controls(id), navigation: state.navigation }),
+    (prose) => {
+      const element = renderMarkdown(doc, prose, {
+        messageIndex: index,
+        artifactOffset,
+        onArtifact: state.onArtifact,
+      });
+      artifactOffset += parseMessage(prose).filter(
+        (block) => block.kind === "code",
+      ).length;
+      return element;
+    },
+  );
 }
 
 export function renderAssistant(
@@ -62,14 +130,21 @@ export function renderAssistant(
   );
   connect.setAttribute("data-focus-key", "connect-model");
   const session = state.sessions.find((item) => item.id === state.activeId);
-  const messages = [
-    ...(session?.messages ?? []),
-    ...(state.pending?.id === state.activeId
-      ? [{ role: "user" as const, content: state.pending.text }]
-      : []),
-  ];
+  const saved = session?.messages ?? [];
+  const pending =
+    state.pending?.id === state.activeId ? state.pending : undefined;
+  const messages: AssistantSession["messages"] = pending
+    ? [
+        ...saved,
+        { role: "user", content: pending.text },
+        ...(pending.receiving
+          ? [{ role: "assistant" as const, content: "" }]
+          : []),
+      ]
+    : saved;
+  const streamingIndex = pending?.receiving ? saved.length + 1 : -1;
   const empty = messages.length === 0;
-  const artifacts = chatArtifacts(messages);
+  const artifacts = chatArtifacts(saved);
   const selectedArtifact = artifacts.find(
     (item) => item.id === state.artifactId,
   );
@@ -297,12 +372,24 @@ export function renderAssistant(
                   message.role === "user" ? "You" : "MARS",
                 ),
                 message.role === "assistant"
-                  ? renderMarkdown(doc, message.content, {
-                      messageIndex,
-                      onArtifact: state.onArtifact,
-                    })
-                  : h(doc, "p", { class: "message-content" }, message.content),
-                message.role === "assistant"
+                  ? messageIndex === streamingIndex
+                    ? pending?.stream.element
+                    : savedReply(
+                        doc,
+                        message.content,
+                        messageIndex,
+                        state,
+                        saved,
+                      )
+                  : h(
+                      doc,
+                      "p",
+                      { class: "message-content" },
+                      message.interaction
+                        ? describeAction(message.interaction)
+                        : message.content,
+                    ),
+                message.role === "assistant" && messageIndex !== streamingIndex
                   ? h(
                       doc,
                       "div",
@@ -316,7 +403,7 @@ export function renderAssistant(
               ),
             ),
           )),
-      state.busy
+      state.busy && streamingIndex < 0
         ? h(
             doc,
             "p",
