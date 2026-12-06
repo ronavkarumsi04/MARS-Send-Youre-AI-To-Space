@@ -6,8 +6,10 @@ import type {
   TeamResult,
 } from "@mars/team-chat";
 import { type ProjectionEvent, projectTranscript } from "@mars/ui-core";
-import { actionLabels, type GenUIInteraction } from "../gen-ui/useGenUIActions";
-import { type AssistantApi, MAX_ASSISTANT_REPLY } from "../shared/assistant";
+import type { CardDraft } from "../gen-ui/components";
+import { StreamRenderer } from "../gen-ui/StreamRenderer";
+import { describeAction, type Interaction } from "../gen-ui/useGenUIActions";
+import type { AssistantApi } from "../shared/assistant";
 import type { BridgeError, BridgeResult, ShellBridge } from "../shared/methods";
 import {
   TEAM_CHAT_MAX_MESSAGE_CHARS,
@@ -167,6 +169,15 @@ export function createController(
   let assistantState = emptyAssistant();
   // Only shelved drafts live here. No draft is written to disk or sent to the model.
   const assistantDrafts = new Map<string, string>();
+  const cardDrafts = new Map<string, Map<string, CardDraft>>();
+  const activeCardDrafts = () => {
+    const id = assistantState.activeId;
+    const existing = cardDrafts.get(id);
+    if (existing) return existing;
+    const drafts = new Map<string, CardDraft>();
+    cardDrafts.set(id, drafts);
+    return drafts;
+  };
   let artifactTriggerKey: string | undefined;
   const scrollPositions = new Map<
     string | null,
@@ -260,6 +271,12 @@ export function createController(
   ) => JSON.stringify([viewer, id]);
 
   let state: ShellState = { tasks: [], events: [], artifacts: [] };
+  const assistantNavigation = {
+    findTask: (id: string) => state.tasks.find((task) => task.task_id === id),
+    openTask: (id: string) => {
+      if (state.tasks.some((task) => task.task_id === id)) state.onSelect?.(id);
+    },
+  };
   let teamContext = 0;
   let searchVersion = 0;
   const closeTeamChat = () => {
@@ -336,6 +353,8 @@ export function createController(
         ? {
             assistant: {
               ...assistantState,
+              cardDrafts: activeCardDrafts(),
+              navigation: assistantNavigation,
               unsentIds: assistantWorkspace
                 ? Array.from(assistantDrafts.keys()).filter(
                     (id) => !assistantState.sessions.some((s) => s.id === id),
@@ -601,6 +620,7 @@ export function createController(
       const changed = assistantWorkspace !== result.workspace;
       if (changed) {
         scopeGeneration++;
+        cardDrafts.clear();
         if (result.workspace !== draftWorkspace) assistantDrafts.clear();
         draftWorkspace = result.workspace;
         assistantState = emptyAssistant();
@@ -652,6 +672,7 @@ export function createController(
           draft: assistantState.draft,
         };
       assistantWorkspace = undefined;
+      cardDrafts.clear();
       assistantLoaded = false;
       scopeGeneration++;
       assistantState = {
@@ -725,10 +746,10 @@ export function createController(
       doc.activeElement.scrollIntoView?.({ block: "nearest" });
   };
 
-  const sendAssistant = async (interaction?: GenUIInteraction) => {
+  const sendAssistant = async (interaction?: Interaction) => {
     if (!assistant || assistantState.busy || assistantState.loading) return;
     const text = interaction
-      ? `Component action: ${actionLabels[interaction.action.event]}`
+      ? describeAction(interaction)
       : assistantState.draft.trim();
     if (!text) return;
     if (!assistantState.configured || !assistantState.consent) {
@@ -747,7 +768,17 @@ export function createController(
     assistantState = {
       ...assistantState,
       busy: true,
-      pending: { id: activeId, text, streamId },
+      pending: {
+        id: activeId,
+        text,
+        streamId,
+        stream: new StreamRenderer(doc, () => ({
+          disabled: true,
+          draft: {},
+          onDispatchAction: () => {},
+          navigation: assistantNavigation,
+        })),
+      },
       validation: undefined,
       error: undefined,
     };
@@ -809,10 +840,20 @@ export function createController(
   const unsubscribeAssistant = assistant?.onDelta?.(({ streamId, text }) => {
     const pending = assistantState.pending;
     if (disposed || !pending || pending.streamId !== streamId || !text) return;
-    const reply = ((pending.reply ?? "") + text).slice(0, MAX_ASSISTANT_REPLY);
-    if (reply === pending.reply) return;
-    assistantState = { ...assistantState, pending: { ...pending, reply } };
-    render();
+    const pane = root.querySelectorAll("[data-chat-scroll]")[0];
+    const pinned =
+      pane &&
+      (pane.scrollHeight ?? 0) - (pane.clientHeight ?? 0) - pane.scrollTop < 80;
+    pending.stream.append(text);
+    if (!pending.receiving) {
+      assistantState = {
+        ...assistantState,
+        pending: { ...pending, receiving: true },
+      };
+      render();
+    } else if (pinned && pane) {
+      pane.scrollTop = pane.scrollHeight ?? 0;
+    }
   });
 
   const displayError = (message: string) => {

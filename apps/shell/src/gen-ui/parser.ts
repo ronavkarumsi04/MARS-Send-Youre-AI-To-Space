@@ -1,155 +1,169 @@
-import {
-  type GenUIAction,
-  type GenUIComponent,
-  validateComponent,
-  validFieldValue,
-} from "./registry";
+import { parser } from "@lezer/markdown";
+import { type Component, Id, validateComponent } from "./registry";
 
-export type StreamPart =
-  | { kind: "markdown"; text: string }
-  | { kind: "pending"; name: string }
-  | { kind: "error"; name: string; reason: string; raw: string }
-  | { kind: "component"; id: string; component: GenUIComponent };
-
-const opener = "<gen-ui";
-const closer = "</gen-ui>";
-const header =
-  /^<gen-ui\s+name="([A-Za-z][\w-]{0,63})"\s+id="([A-Za-z][\w-]{0,63})"\s*>$/;
-
-/** Parse an accumulated stream snapshot; withheld tag prefixes never flash as prose. */
-export function parseGenUI(text: string, streaming = false): StreamPart[] {
-  const parts: StreamPart[] = [];
-  const ids = new Set<string>();
-  // Match the shell Markdown subset: fenced and inline code are literal.
-  const tokens =
-    /^[ \t]{0,3}(`{3,}|~{3,})[^\r\n]*|`[^`\r\n]+`|<(?:gen-ui(?=[\s>]|$)|(?=(?:g|ge|gen|gen-|gen-u)?$))/gm;
-  let prose = 0;
-  const flush = (end: number) => {
-    if (end > prose)
-      parts.push({ kind: "markdown", text: text.slice(prose, end) });
-  };
-  for (let token = tokens.exec(text); token; token = tokens.exec(text)) {
-    const marker = token[1];
-    if (marker) {
-      const end = new RegExp(
-        `^[ \t]{0,3}${marker[0]}{${marker.length},}[ \t]*\r?$`,
-        "gm",
-      );
-      end.lastIndex = tokens.lastIndex;
-      tokens.lastIndex = end.exec(text) ? end.lastIndex : text.length;
-      continue;
+const startsCard = /^ {0,3}<gen-ui(?=[\s>])/;
+const closesCard = /<\/gen-ui>[ \t\r]*$/;
+const opening = /^<gen-ui\s+name="([A-Za-z][\w]*)"(?:\s+id="([^"]+)")?\s*>/;
+const closeTag = "</gen-ui>";
+const MAX_CARD_CHARS = 20_000;
+// Tag text inside a JSON string is data, not a card boundary.
+function cardBoundary(
+  text: string,
+  start: number,
+  json = { depth: 0, complete: false },
+) {
+  let quoted = false;
+  for (let i = start; i < text.length; i++) {
+    const c = text[i];
+    if (!quoted && c === "<") {
+      if (text.startsWith(closeTag, i)) return i + closeTag.length;
+      if (/^<gen-ui[\s>]/.test(text.slice(i, i + 8))) return i;
     }
-    if (token[0].startsWith("`")) continue;
-    const at = token.index;
-    if (!text.startsWith(opener, at)) {
-      if (streaming && opener.startsWith(text.slice(at))) {
-        flush(at);
-        return parts;
-      }
-      continue;
-    }
-    const openEnd = text.indexOf(">", at + opener.length);
-    if (openEnd === -1) {
-      if (streaming) {
-        flush(at);
-        return parts;
-      }
-      break;
-    }
-    flush(at);
-    const [, name = "Unknown component", id] =
-      header.exec(text.slice(at, openEnd + 1)) ?? [];
-    const closeStart = text.indexOf(closer, openEnd + 1);
-    const raw = text.slice(
-      openEnd + 1,
-      closeStart === -1 ? undefined : closeStart,
-    );
-    if (closeStart === -1) {
-      parts.push(
-        streaming
-          ? { kind: "pending", name }
-          : {
-              kind: "error",
-              name,
-              reason: "The component was not closed.",
-              raw,
-            },
-      );
-      return parts;
-    }
-    parts.push(readBlock(name, id, raw, ids));
-    prose = closeStart + closer.length;
-    tokens.lastIndex = prose;
+    if (c === '"') quoted = !quoted;
+    else if (quoted && text[i] === "\\") i++;
+    else if (text[i] === "\n") quoted = false;
+    else if (!quoted && (c === "{" || c === "[")) json.depth++;
+    else if (!quoted && (c === "}" || c === "]") && --json.depth === 0)
+      json.complete = true;
   }
-  flush(text.length);
-  return parts;
+  return -1;
 }
-
-function readBlock(
-  name: string,
-  id: string | undefined,
-  raw: string,
-  ids: Set<string>,
-): StreamPart {
-  const error = (reason: string): StreamPart => ({
-    kind: "error",
-    name,
-    reason,
-    raw,
-  });
-  if (!id) return error("Expected name and id attributes in the opening tag.");
-  if (ids.has(id))
-    return error("This component ID is already in use in this message.");
-  ids.add(id);
-  let data: unknown;
-  try {
-    data = JSON.parse(raw);
-  } catch {
-    return error("The component data is not valid JSON.");
-  }
-  const component = validateComponent(name, data);
-  return component
-    ? { kind: "component", id, component }
-    : error("The component name or data does not match the registry.");
-}
-
-export function validateGenUIAction(
-  content: string,
-  action: GenUIAction,
-): boolean {
-  const part = parseGenUI(content).find(
-    (part) => part.kind === "component" && part.id === action.componentId,
-  );
-  if (part?.kind !== "component") return false;
-  const { component } = part;
-  switch (component.name) {
-    case "MetricGrid":
-      return false;
-    case "ActionGroup":
-      return (
-        action.event === "choose" &&
-        component.props.actions.some((choice) => choice.id === action.payload)
-      );
-    case "InteractiveTable":
-      return (
-        action.event === "select" &&
-        Number.isInteger(action.payload) &&
-        action.payload >= 0 &&
-        action.payload < component.props.rows.length
-      );
-    case "DiffViewer":
-      return action.event === "accept" || action.event === "reject";
-    case "ParameterForm": {
-      if (action.event !== "submit") return false;
-      const { payload } = action;
-      return (
-        Object.keys(payload).length === component.props.fields.length &&
-        component.props.fields.every(
-          (field) =>
-            Object.hasOwn(payload, field.id) &&
-            validFieldValue(field, payload[field.id]),
+export const chatParser = parser.configure({
+  defineNodes: [{ name: "GenUI", block: true }, "InlineGenUI"],
+  parseInline: [
+    {
+      name: "InlineGenUI",
+      before: "HTMLTag",
+      parse(cx, char, pos) {
+        if (
+          char !== 60 ||
+          !/^<gen-ui[\s>]/.test(cx.slice(pos, Math.min(cx.end, pos + 8)))
         )
-      );
+          return -1;
+        const end = cardBoundary(cx.text, pos - cx.offset + 7);
+        return cx.addElement(
+          cx.elt("InlineGenUI", pos, end < 0 ? cx.end : cx.offset + end),
+        );
+      },
+    },
+  ],
+  parseBlock: [
+    {
+      name: "GenUI",
+      before: "HTMLBlock",
+      endLeaf: (_cx, line) => line.basePos === 0 && startsCard.test(line.text),
+      parse(cx, line) {
+        if (cx.depth !== 1 || !startsCard.test(line.text)) return false;
+        const from = cx.lineStart + line.pos;
+        let start = line.pos + 7;
+        const json = { depth: 0, complete: false };
+        for (;;) {
+          const end = cardBoundary(line.text, start, json);
+          const to = cx.lineStart + (end < 0 ? line.text.length : end);
+          const tail = end < 0 ? "" : line.text.slice(end);
+          const more = cx.nextLine();
+          const next = line.text.trimStart();
+          if (
+            !more ||
+            end >= 0 ||
+            startsCard.test(line.text) ||
+            (json.complete &&
+              !closeTag.startsWith(next) &&
+              !next.startsWith(closeTag))
+          ) {
+            cx.addElement(cx.elt("GenUI", from, to));
+            if (tail.trim())
+              cx.addElement(
+                cx.elt(
+                  "Paragraph",
+                  to,
+                  to + tail.length,
+                  cx.parser.parseInline(tail, to),
+                ),
+              );
+            break;
+          }
+          start = 0;
+        }
+        return true;
+      },
+    },
+  ],
+});
+
+export type ChatNode = ReturnType<typeof chatParser.parse>["topNode"];
+export function* messageParts(root: ChatNode) {
+  for (let node = root.firstChild; node; node = node.nextSibling) {
+    let from = node.from;
+    if (node.name === "Paragraph") {
+      for (const card of node.getChildren("InlineGenUI")) {
+        if (from < card.from) yield { node, from, to: card.from, card: false };
+        yield { node: card, from: card.from, to: card.to, card: true };
+        from = card.to;
+      }
     }
+    if (from < node.to)
+      yield { node, from, to: node.to, card: node.name === "GenUI" };
+  }
+}
+
+export function* chatSections(text: string) {
+  let from = 0;
+  for (const part of messageParts(chatParser.parse(text).topNode)) {
+    if (!part.card) continue;
+    if (from < part.from)
+      yield { text: text.slice(from, part.from), from, card: false };
+    yield { text: text.slice(part.from, part.to), from: part.from, card: true };
+    from = part.to;
+  }
+  if (from < text.length) yield { text: text.slice(from), from, card: false };
+}
+export type Card =
+  | { kind: "loading" }
+  | { kind: "invalid"; raw: string }
+  | { kind: "ready"; id: string; component: Component };
+export function readCard(
+  raw: string,
+  offset: number,
+  streaming: boolean,
+  ids: Set<string>,
+): Card {
+  if (raw.length > MAX_CARD_CHARS) {
+    return {
+      kind: "invalid",
+      raw: `${raw.slice(0, 4096)}\n… Raw data truncated: card exceeds ${MAX_CARD_CHARS} characters.`,
+    };
+  }
+  const head = opening.exec(raw);
+  const end = closesCard.exec(raw);
+  if (!end && streaming) return { kind: "loading" };
+  const invalid = { kind: "invalid" as const, raw };
+  if (!head || !end || !head[1]) return invalid;
+  const id = head[2] ?? `card-${offset}`;
+  if (!Id.safeParse(id).success || ids.has(id)) return invalid;
+  ids.add(id);
+  try {
+    const component = validateComponent(
+      head[1],
+      JSON.parse(raw.slice(head[0].length, end.index)),
+    );
+    return component ? { kind: "ready", component, id } : invalid;
+  } catch {
+    return invalid;
+  }
+}
+
+// Main-process action validation uses the identical grammar (including Markdown code fences).
+export function findComponent(text: string, id: string) {
+  const ids = new Set<string>();
+  for (const part of messageParts(chatParser.parse(text).topNode)) {
+    if (!part.card) continue;
+    const card = readCard(
+      text.slice(part.from, part.to),
+      part.from,
+      false,
+      ids,
+    );
+    if (card.kind === "ready" && card.id === id) return card.component;
   }
 }

@@ -1,4 +1,4 @@
-import { parseGenUI } from "../gen-ui/parser";
+import { chatSections } from "../gen-ui/parser";
 import type { ClipboardApi } from "../shared/clipboard";
 import {
   h,
@@ -111,10 +111,8 @@ export function chatArtifacts(
   return messages.flatMap((message, messageIndex) =>
     message.role !== "assistant"
       ? []
-      : parseGenUI(message.content)
-          .flatMap((part) =>
-            part.kind === "markdown" ? parseMessage(part.text) : [],
-          )
+      : Array.from(chatSections(message.content))
+          .flatMap((part) => (part.card ? [] : parseMessage(part.text)))
           .filter((block) => block.kind === "code")
           .map(({ title, language, content }, index) => ({
             id: `${messageIndex}:${index}`,

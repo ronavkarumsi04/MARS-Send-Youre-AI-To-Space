@@ -5,8 +5,10 @@ import {
   BUILTIN_PROVIDERS,
   createOpenAICompatibleAdapter,
 } from "@mars/providers";
-import { validateGenUIAction } from "../gen-ui/parser";
+import { findComponent } from "../gen-ui/parser";
+import { acceptsAction } from "../gen-ui/registry";
 import { buildGenUISystemPrompt } from "../gen-ui/systemPrompt";
+import { actionText } from "../gen-ui/useGenUIActions";
 import {
   type AssistantDelta,
   AssistantRequestSchema,
@@ -100,7 +102,7 @@ export function createAssistant(options: Options) {
         request.action === "send"
           ? request.text
           : request.action === "interact"
-            ? JSON.stringify({ type: "gen_ui_action", ...request.interaction })
+            ? actionText(request.interaction)
             : "";
       if (/sk-or-v1-[A-Za-z0-9_-]{20,}/.test(text)) {
         return {
@@ -187,9 +189,13 @@ export function createAssistant(options: Options) {
           request.action === "interact" ? request.interaction : undefined;
         if (interaction) {
           const source = existing?.messages[interaction.messageIndex];
+          const component =
+            source?.role === "assistant"
+              ? findComponent(source.content, interaction.action.componentId)
+              : undefined;
           if (
-            source?.role !== "assistant" ||
-            !validateGenUIAction(source.content, interaction.action) ||
+            !component ||
+            !acceptsAction(component, interaction.action) ||
             existing?.messages.some(
               ({ interaction: prior }) =>
                 prior?.messageIndex === interaction.messageIndex &&

@@ -2,7 +2,7 @@
 
 ## Generative UI in desktop chat
 
-Desktop Assistant responses stream safe Markdown and Zod-validated native components through the existing chat IPC boundary. Component actions are validated against the original saved response, sent as structured chat turns under existing provider consent, and restored from local history. The diff component records a review decision, not a workspace write. The Xvfb test exercises the real provider-stream adapter and Electron IPC against a deterministic offline provider fixture.
+Desktop Assistant ports the Generative UI registry, Lezer stream renderer, actions and system prompt from [upstream PR #278](https://github.com/tanaypatel917-lab/MARS-Send-Youre-AI-To-Space/pull/278). The fork adds workspace-resolved task and artifact cards and preserves the existing Markdown artifact workspace. Component actions are validated against the original saved response and restored with the conversation. A diff decision does not edit files or authorize tools. The Xvfb test covers the provider-stream adapter and Electron IPC against an offline fixture.
 
 ## Chat and artifacts
 

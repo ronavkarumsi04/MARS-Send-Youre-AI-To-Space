@@ -1,34 +1,51 @@
+import type { AssistantSession } from "../shared/assistant";
+import type { CardControls, CardDraft } from "./components";
 import type { GenUIAction } from "./registry";
 
-export type GenUIInteraction = { messageIndex: number; action: GenUIAction };
-
-export const actionLabels: Record<GenUIAction["event"], string> = {
-  choose: "Choice sent",
-  select: "Row selected",
-  submit: "Parameters submitted",
-  accept: "Approved",
-  reject: "Rejected",
-};
-
-export function completedActions(
-  messages: readonly { interaction?: GenUIInteraction | undefined }[],
-) {
-  const completed = new Map<number, GenUIAction[]>();
-  for (const { interaction } of messages) {
-    if (!interaction) continue;
-    const { messageIndex, action } = interaction;
-    const actions = completed.get(messageIndex);
-    if (actions) actions.push(action);
-    else completed.set(messageIndex, [action]);
+export type Interaction = { messageIndex: number; action: GenUIAction };
+export const actionText = (i: Interaction) =>
+  JSON.stringify({
+    type: "gen-ui.action",
+    messageIndex: i.messageIndex,
+    ...i.action,
+  });
+export function describeAction({ action }: Interaction) {
+  switch (action.event) {
+    case "choose":
+      return "Chose " + action.payload.id;
+    case "selectRow":
+      return "Selected row " + (action.payload.rowIndex + 1);
+    case "submit":
+      return "Submitted parameters";
+    case "accept":
+      return "Approved the diff preview";
+    case "reject":
+      return "Rejected the diff preview";
   }
-  return completed;
 }
-
-export function bindGenUIActions(
+export function useGenUIActions(
+  messages: AssistantSession["messages"],
   messageIndex: number,
-  dispatch?: (interaction: GenUIInteraction) => void,
+  disabledReason: string | undefined,
+  drafts: Map<string, CardDraft>,
+  send: (i: Interaction) => void,
 ) {
-  return dispatch
-    ? (action: GenUIAction) => dispatch({ messageIndex, action })
-    : undefined;
+  return (id: string): CardControls => {
+    const key = messageIndex + ":" + id;
+    const draft = drafts.get(key) ?? {};
+    drafts.set(key, draft);
+    const saved = messages.findLast(
+      (m) =>
+        m.role === "user" &&
+        m.interaction?.messageIndex === messageIndex &&
+        m.interaction.action.componentId === id,
+    )?.interaction?.action;
+    return {
+      disabled: Boolean(disabledReason),
+      disabledReason,
+      draft,
+      saved,
+      onDispatchAction: (action) => send({ messageIndex, action }),
+    };
+  };
 }

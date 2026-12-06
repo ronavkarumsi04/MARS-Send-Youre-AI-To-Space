@@ -373,11 +373,13 @@ test.skipIf(!PACKAGED_ELECTRON)(
 );
 
 async function verifyGenUI(cdp: CdpClient, buildDir: string) {
-  const capture = async (name: string) => {
+  const capture = async (name: string, showWorkbench = false) => {
     const directory = process.env.MARS_GEN_UI_SCREENSHOTS;
     if (!directory) return;
     await cdp.evaluate(
-      "document.querySelector('.assistant-scroll').scrollTop = 0",
+      showWorkbench
+        ? "document.querySelector('.gen-workbench').scrollIntoView({ block: 'start' })"
+        : "document.querySelector('.assistant-scroll').scrollTop = 0",
     );
     const screenshot = (await cdp.send("Page.captureScreenshot", {
       format: "png",
@@ -402,13 +404,13 @@ async function verifyGenUI(cdp: CdpClient, buildDir: string) {
   await cdp.evaluate(`(() => {
     document.querySelector('[data-focus-key=chat-consent]').click();
     const input = document.querySelector('.assistant-input');
-    input.value = 'Show the deployment review';
+    input.value = 'Show the deployment review for fixture-completed-verified';
     input.dispatchEvent(new Event('input', { bubbles: true }));
     document.querySelector('.assistant-send').click();
   })()`);
   await waitForCondition(
     cdp,
-    "document.querySelector('.rich-content strong')?.textContent === 'healthy' && !!document.querySelector('.gen-ui-skeleton')",
+    "document.querySelector('.gen-message strong')?.textContent === 'healthy' && !!document.querySelector('.gen-skeleton')",
     "live Markdown and inline component skeleton",
   );
   await capture("01-streaming");
@@ -416,7 +418,7 @@ async function verifyGenUI(cdp: CdpClient, buildDir: string) {
   await waitForCondition(
     cdp,
     `(() => {
-    const cards = [...document.querySelectorAll('.gen-ui-card')];
+    const cards = [...document.querySelectorAll('.gen-card')];
     return cards.length === 3 && cards[0].textContent.includes('24 / 24') &&
       cards[1].textContent.includes('config/staging.json') &&
       cards[2].querySelector('summary')?.textContent === 'View Raw Data' &&
@@ -424,28 +426,54 @@ async function verifyGenUI(cdp: CdpClient, buildDir: string) {
   })()`,
     "valid inline components and an invalid fallback in order",
   );
-  await cdp.evaluate("document.querySelector('.gen-ui-raw summary').click()");
+  await cdp.evaluate("document.querySelector('.gen-invalid summary').click()");
   expect(
     await cdp.evaluate(
-      "document.querySelector('.gen-ui-raw[open] pre')?.textContent",
+      "document.querySelector('.gen-invalid details[open] pre')?.textContent",
     ),
-  ).toBe('{"actions":"not an array"}');
+  ).toContain('{"actions":"not an array"}');
   await capture("02-complete-with-fallback");
   await cdp.evaluate(
-    "[...document.querySelectorAll('.gen-ui-card button')].find((btn) => btn.textContent === 'Accept').click()",
+    "[...document.querySelectorAll('.gen-card button')].find((btn) => btn.textContent === 'Accept').click()",
   );
   await waitForCondition(
     cdp,
-    "document.querySelector('.gen-ui-status')?.textContent === 'Approved' && document.body.textContent.includes('Approval received.')",
-    "persisted approval and agent follow-up",
+    "document.querySelector('.assistant-input')?.disabled === false && document.querySelector('.gen-outcome')?.textContent === 'Approved' && document.body.textContent.includes('Approval received.')",
+    "saved approval and completed agent follow-up",
   );
   await cdp.send("Page.reload");
   await waitForCondition(
     cdp,
-    "document.querySelector('.gen-ui-status')?.textContent === 'Approved'",
+    "document.querySelector('.gen-outcome')?.textContent === 'Approved'",
     "approval restored after Electron renderer reload",
   );
   await capture("03-approval-after-reload");
+  await waitForCondition(
+    cdp,
+    "!!document.querySelector('.gen-workbench .gen-badge')",
+    "locally resolved workbench task",
+  );
+  expect(
+    await cdp.evaluate(`[...document.querySelectorAll('.gen-workbench')].map(
+      card => [card.getAttribute('aria-label'), card.querySelector('.gen-badge')?.textContent, [...card.querySelectorAll('.gen-artifact-list li span:first-child')].map(item => item.textContent)],
+    )`),
+  ).toEqual([
+    ["Workbench task", "completed", []],
+    [
+      "Task artifacts",
+      "completed",
+      ["text/plain", "text/plain", "text/plain", "text/x-diff"],
+    ],
+  ]);
+  await capture("04-workbench-cards", true);
+  await cdp.evaluate(
+    "[...document.querySelectorAll('.gen-workbench button')].find((button) => button.textContent === 'Open task inspector').click()",
+  );
+  await waitForCondition(
+    cdp,
+    "document.querySelector('[data-task-id=fixture-completed-verified]')?.getAttribute('aria-pressed') === 'true'",
+    "task inspector opened through the native card",
+  );
 }
 
 test.skipIf(!CAN_RUN_ELECTRON_XVFB)(

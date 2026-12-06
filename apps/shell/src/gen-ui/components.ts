@@ -1,173 +1,153 @@
 import { h, type ShellDocument, type ShellElement } from "../renderer/dom";
-import type {
-  ComponentName,
-  ComponentProps,
-  Field,
-  FormValues,
-  GenUIAction,
-} from "./registry";
-import { actionLabels } from "./useGenUIActions";
+import type { Component, GenUIAction, Props } from "./registry";
+import {
+  renderWorkbenchCard,
+  type WorkbenchNavigation,
+} from "./workbenchCards";
 
-export type Controls = {
-  id: string;
-  completed: GenUIAction | undefined;
-  onDispatchAction: ((action: GenUIAction) => void) | undefined;
+type FormValues = Record<string, string | number | boolean>;
+export type CardDraft = {
+  values?: FormValues;
+  filter?: string;
+  sort?: { column: number; direction: 1 | -1 };
+};
+export type CardControls = {
+  disabled: boolean;
+  disabledReason?: string | undefined;
+  saved?: GenUIAction | undefined;
+  draft: CardDraft;
+  onDispatchAction: (action: GenUIAction) => void;
+  navigation?: WorkbenchNavigation | undefined;
+};
+const titles = {
+  MetricGrid: "Metrics",
+  InteractiveTable: "Data table",
+  ActionGroup: "Quick reply",
+  ParameterForm: "Parameters",
+  DiffViewer: "Diff preview",
 };
 
 function button(
   doc: ShellDocument,
   label: string,
-  run?: () => void,
+  click: () => void,
+  disabled = false,
   primary = false,
 ) {
-  const node = h(
+  const el = h(
     doc,
     "button",
-    {
-      type: "button",
-      disabled: !run,
-      class: primary ? "gen-ui-primary" : "",
-    },
+    { type: "button", disabled, ...(primary ? { class: "gen-primary" } : {}) },
     label,
   );
-  if (run) node.addEventListener("click", run);
-  return node;
+  el.addEventListener("click", click);
+  return el;
 }
 
-function eventButton(
-  doc: ShellDocument,
-  label: string,
-  controls: Controls,
-  action: GenUIAction,
-  primary = false,
-) {
-  return button(
-    doc,
-    label,
-    controls.onDispatchAction && (() => controls.onDispatchAction?.(action)),
-    primary,
+type Cell = Props<"InteractiveTable">["rows"][number][number];
+function numericCell(value: Cell | undefined) {
+  if (typeof value !== "number" && typeof value !== "string") return;
+  const match = /^([+-]?)(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(
+    String(value).trim(),
   );
+  if (!match || (!match[2] && !match[3])) return;
+  const fraction = match[3] ?? "";
+  const digits = ((match[2] ?? "") + fraction).replace(/^0+/, "");
+  // Compare the written decimal, without rounding long IDs or expanding exponents.
+  return {
+    sign: !digits ? 0 : match[1] === "-" ? -1 : 1,
+    order: BigInt(digits.length - fraction.length) + BigInt(match[4] ?? 0),
+    digits: digits.replace(/0+$/, ""),
+  };
 }
 
-function status(doc: ShellDocument, action: GenUIAction | undefined) {
-  return action
-    ? h(
-        doc,
-        "span",
-        { class: "gen-ui-status", role: "status" },
-        actionLabels[action.event],
-      )
-    : null;
+function compareCells(left: Cell | undefined, right: Cell | undefined) {
+  const a = numericCell(left),
+    b = numericCell(right);
+  if (a && b) {
+    if (a.sign !== b.sign) return a.sign - b.sign;
+    const order =
+      a.order < b.order
+        ? -1
+        : a.order > b.order
+          ? 1
+          : a.digits < b.digits
+            ? -1
+            : a.digits > b.digits
+              ? 1
+              : 0;
+    return a.sign * order;
+  }
+  if (a !== undefined) return -1;
+  if (b !== undefined) return 1;
+  return String(left ?? "").localeCompare(String(right ?? ""), undefined, {
+    numeric: true,
+  });
 }
 
-export function card(
+function table(
   doc: ShellDocument,
-  title: string,
-  ...children: (ShellElement | null)[]
+  props: Props<"InteractiveTable">,
+  id: string,
+  controls: CardControls,
 ) {
-  return h(
-    doc,
-    "section",
-    { class: "gen-ui-card", "aria-label": title },
-    h(doc, "strong", { class: "gen-ui-title" }, title),
-    ...children,
-  );
-}
-
-function metricGrid(doc: ShellDocument, props: ComponentProps<"MetricGrid">) {
-  const trends = { up: "↑ Up", down: "↓ Down", flat: "→ Flat" };
-  return card(
-    doc,
-    props.title ?? "Metrics",
-    h(
-      doc,
-      "dl",
-      { class: "gen-ui-metrics" },
-      ...props.metrics.map(({ label, value, trend }) =>
-        h(
-          doc,
-          "div",
-          { class: "gen-ui-metric" },
-          h(doc, "dt", {}, label),
-          h(
-            doc,
-            "dd",
-            {},
-            value,
-            trend
-              ? h(doc, "span", { class: "gen-ui-trend" }, trends[trend])
-              : null,
-          ),
-        ),
-      ),
-    ),
-  );
-}
-
-function interactiveTable(
-  doc: ShellDocument,
-  props: ComponentProps<"InteractiveTable">,
-  controls: Controls,
-) {
+  const { draft } = controls;
   const search = h(doc, "input", {
     type: "search",
-    "aria-label": "Search rows",
     placeholder: "Search rows…",
+    "aria-label": "Search rows",
+    maxlength: "400",
   });
+  search.value = draft.filter ?? "";
   const body = h(doc, "tbody", {});
-  const items = props.rows.map((row, index) => ({ row, index }));
-  const headings: ShellElement[] = [];
-  let sort: { column: number; direction: number } | undefined;
-  const update = () => {
-    const query = (search.value ?? "").toLowerCase();
-    const matches = items.filter(({ row }) =>
-      row.some((value) => String(value).toLowerCase().includes(query)),
-    );
-    if (sort) {
-      const { column, direction } = sort;
-      matches.sort(
-        (a, b) =>
-          direction *
-          String(a.row[column]).localeCompare(
-            String(b.row[column]),
-            undefined,
-            { numeric: true },
-          ),
+  const header = h(doc, "tr", {});
+  const paint = () => {
+    const query = search.value?.toLowerCase() ?? "";
+    const rows = props.rows
+      .map((row, index) => ({ row, index }))
+      .filter(({ row }) =>
+        row.some((cell) =>
+          String(cell ?? "")
+            .toLowerCase()
+            .includes(query),
+        ),
       );
-    }
-    for (const [column, heading] of headings.entries()) {
-      if (sort?.column === column)
-        heading.setAttribute(
-          "aria-sort",
-          sort.direction === 1 ? "ascending" : "descending",
-        );
-      else heading.removeAttribute("aria-sort");
-    }
+    const sort = draft.sort;
+    if (sort)
+      rows.sort(
+        (a, b) =>
+          sort.direction * compareCells(a.row[sort.column], b.row[sort.column]),
+      );
     body.replaceChildren(
-      ...matches.map(({ row, index }) =>
-        h(
+      ...rows.map(({ row, index }) => {
+        const selected =
+          controls.saved?.event === "selectRow" &&
+          controls.saved.payload.rowIndex === index;
+        const pick = button(
+          doc,
+          selected ? "Selected" : "Select",
+          () =>
+            controls.onDispatchAction({
+              componentId: id,
+              event: "selectRow",
+              payload: { rowIndex: index },
+            }),
+          controls.disabled || Boolean(controls.saved),
+        );
+        pick.setAttribute(
+          "aria-label",
+          `${selected ? "Selected" : "Select"} row ${index + 1}`,
+        );
+        return h(
           doc,
           "tr",
-          controls.completed?.payload === index
-            ? { class: "gen-ui-selected" }
-            : {},
-          ...row.map((value) => h(doc, "td", {}, String(value))),
-          controls.completed
-            ? null
-            : h(
-                doc,
-                "td",
-                {},
-                eventButton(doc, `Select row ${index + 1}`, controls, {
-                  componentId: controls.id,
-                  event: "select",
-                  payload: index,
-                }),
-              ),
-        ),
-      ),
+          { "data-selected": selected },
+          ...row.map((cell) => h(doc, "td", {}, String(cell ?? "—"))),
+          h(doc, "td", {}, pick),
+        );
+      }),
     );
-    if (matches.length === 0)
+    if (!rows.length)
       body.append(
         h(
           doc,
@@ -176,256 +156,296 @@ function interactiveTable(
           h(
             doc,
             "td",
-            {
-              colspan: String(
-                props.columns.length + (controls.completed ? 0 : 1),
-              ),
-            },
-            "No matching rows",
+            { colspan: String(props.columns.length + 1) },
+            "No matching rows.",
           ),
         ),
       );
   };
-  for (const [column, label] of props.columns.entries()) {
-    headings.push(
-      h(
-        doc,
-        "th",
-        { scope: "col" },
-        button(doc, label, () => {
-          sort = {
-            column,
-            direction: sort?.column === column ? -sort.direction : 1,
-          };
-          update();
-        }),
-      ),
-    );
-  }
-  search.addEventListener("input", update);
-  update();
-  return card(
+  const headings = props.columns.map((name, column) => {
+    const sort = button(doc, name, () => {
+      draft.sort = {
+        column,
+        direction:
+          draft.sort?.column === column && draft.sort.direction === 1 ? -1 : 1,
+      };
+      updateHeaders();
+      paint();
+    });
+    return h(doc, "th", { scope: "col" }, sort);
+  });
+  const updateHeaders = () =>
+    headings.forEach((el, column) => {
+      el.setAttribute(
+        "aria-sort",
+        draft.sort?.column === column
+          ? draft.sort.direction === 1
+            ? "ascending"
+            : "descending"
+          : "none",
+      );
+    });
+  updateHeaders();
+  header.append(...headings, h(doc, "th", { scope: "col" }, "Row"));
+  search.addEventListener("input", () => {
+    draft.filter = search.value ?? "";
+    paint();
+  });
+  paint();
+  return h(
     doc,
-    props.title ?? "Data table",
+    "div",
+    { class: "gen-table" },
     search,
     h(
       doc,
       "div",
-      { class: "gen-ui-table-scroll" },
-      h(
-        doc,
-        "table",
-        {},
-        h(
-          doc,
-          "thead",
-          {},
-          h(
-            doc,
-            "tr",
-            {},
-            ...headings,
-            controls.completed
-              ? null
-              : h(doc, "th", { scope: "col" }, "Action"),
-          ),
-        ),
-        body,
-      ),
+      { class: "gen-overflow" },
+      h(doc, "table", {}, h(doc, "thead", {}, header), body),
     ),
-    status(doc, controls.completed),
   );
 }
 
-function actionGroup(
+function form(
   doc: ShellDocument,
-  props: ComponentProps<"ActionGroup">,
-  controls: Controls,
+  props: Props<"ParameterForm">,
+  id: string,
+  controls: CardControls,
 ) {
-  return card(
-    doc,
-    props.title ?? "Choose an action",
-    controls.completed
-      ? status(doc, controls.completed)
-      : h(
-          doc,
-          "div",
-          { class: "gen-ui-actions" },
-          ...props.actions.map((choice, index) =>
-            eventButton(
-              doc,
-              choice.label,
-              controls,
-              {
-                componentId: controls.id,
-                event: "choose",
-                payload: choice.id,
-              },
-              index === 0,
-            ),
-          ),
-        ),
-  );
-}
-
-function fieldInput(doc: ShellDocument, field: Field, enabled: boolean) {
-  const attrs = { disabled: !enabled };
-  if (field.type === "toggle") {
-    const control = h(doc, "input", { ...attrs, type: "checkbox" });
-    control.checked = field.value;
-    return { control, read: () => Boolean(control.checked) };
-  }
-  if (field.type === "select") {
-    const control = h(
-      doc,
-      "select",
-      attrs,
-      ...field.options.map(({ id, label }) =>
-        h(doc, "option", { value: id }, label),
-      ),
-    );
-    control.value = field.value;
-    return { control, read: () => control.value ?? "" };
-  }
-  if (field.type === "slider") {
-    const control = h(doc, "input", {
-      ...attrs,
-      type: "range",
-      min: String(field.min),
-      max: String(field.max),
-      step: String(field.step),
-    });
-    control.value = String(field.value);
-    return { control, read: () => Number(control.value) };
-  }
-  const control = h(doc, "input", { ...attrs, type: "text", maxlength: "500" });
-  control.value = field.value;
-  return { control, read: () => control.value ?? "" };
-}
-
-function parameterForm(
-  doc: ShellDocument,
-  props: ComponentProps<"ParameterForm">,
-  controls: Controls,
-) {
-  const title = props.title ?? "Configure parameters";
-  if (controls.completed)
-    return card(doc, title, status(doc, controls.completed));
-  const inputs = props.fields.map((field) => ({
-    field,
-    ...fieldInput(doc, field, Boolean(controls.onDispatchAction)),
-  }));
-  const form = h(
+  const submitted =
+    controls.saved?.event === "submit"
+      ? controls.saved.payload.values
+      : undefined;
+  controls.draft.values ??= {};
+  const values = submitted ?? controls.draft.values;
+  const disabled = controls.disabled || Boolean(submitted);
+  const fields = props.fields.map((f) => {
+    const input =
+      f.type === "select"
+        ? h(
+            doc,
+            "select",
+            { disabled: Boolean(submitted) },
+            ...f.options.map((o) => h(doc, "option", { value: o }, o)),
+          )
+        : h(doc, "input", {
+            type:
+              f.type === "toggle"
+                ? "checkbox"
+                : f.type === "slider"
+                  ? "range"
+                  : "text",
+            disabled: Boolean(submitted),
+            ...(f.type === "slider"
+              ? { min: String(f.min), max: String(f.max), step: "1" }
+              : { maxlength: "256" }),
+          });
+    const initial =
+      values[f.id] ??
+      f.value ??
+      (f.type === "toggle"
+        ? false
+        : f.type === "slider"
+          ? f.min
+          : f.type === "select"
+            ? f.options[0]
+            : "") ??
+      "";
+    const displayed =
+      f.type === "text" ? String(initial).replace(/[\r\n]/g, "") : initial;
+    values[f.id] = displayed;
+    input.value = String(displayed);
+    if (f.type === "toggle") input.checked = Boolean(initial);
+    const readout =
+      f.type === "slider"
+        ? h(doc, "span", { class: "gen-readout" }, String(initial))
+        : null;
+    const read = () => {
+      values[f.id] =
+        f.type === "toggle"
+          ? Boolean(input.checked)
+          : f.type === "slider"
+            ? Number(input.value)
+            : (input.value ?? "");
+      if (readout) readout.textContent = String(values[f.id]);
+    };
+    input.addEventListener("input", read);
+    input.addEventListener("change", read);
+    return h(doc, "label", {}, h(doc, "span", {}, f.label, readout), input);
+  });
+  const el = h(
     doc,
     "form",
-    { class: "gen-ui-form" },
-    ...inputs.map(({ field, control, read }) => {
-      const value =
-        field.type === "slider"
-          ? h(
-              doc,
-              "span",
-              { class: "gen-ui-value", "aria-hidden": "true" },
-              String(read()),
-            )
-          : null;
-      if (value)
-        control.addEventListener("input", () => {
-          value.textContent = String(read());
-        });
-      return h(
-        doc,
-        "label",
-        {},
-        h(doc, "span", {}, field.label, value),
-        control,
-      );
-    }),
+    { class: "gen-fields" },
+    ...fields,
     h(
       doc,
       "button",
-      {
-        type: "submit",
-        class: "gen-ui-primary",
-        disabled: !controls.onDispatchAction,
-      },
-      "Submit",
+      { type: "submit", disabled, class: "gen-primary" },
+      submitted ? "Submitted" : "Submit",
     ),
   );
-  form.addEventListener("submit", (event) => {
-    event.preventDefault?.();
-    const payload: FormValues = Object.fromEntries(
-      inputs.map(({ field, read }) => [field.id, read()]),
-    );
-    controls.onDispatchAction?.({
-      componentId: controls.id,
-      event: "submit",
-      payload,
-    });
+  el.addEventListener("submit", (e) => {
+    e.preventDefault?.();
+    if (!disabled)
+      controls.onDispatchAction({
+        componentId: id,
+        event: "submit",
+        payload: { values: { ...values } },
+      });
   });
-  return card(doc, title, form);
+  return el;
 }
 
-function diffViewer(
+export function renderComponent(
   doc: ShellDocument,
-  props: ComponentProps<"DiffViewer">,
-  controls: Controls,
+  id: string,
+  component: Component,
+  controls: CardControls,
 ) {
-  return card(
-    doc,
-    props.path,
-    h(
+  if (component.name === "WorkbenchTask" || component.name === "TaskArtifacts")
+    return renderWorkbenchCard(
       doc,
-      "pre",
-      { class: "gen-ui-diff", tabindex: "0", "aria-label": "Unified diff" },
-      ...props.diff.split("\n").map((line) =>
+      component.name,
+      component.props.taskId,
+      controls.navigation,
+    );
+  const title = titles[component.name];
+  const card = h(
+    doc,
+    "section",
+    { class: "gen-card", "aria-label": component.props.title ?? title },
+    h(doc, "span", { class: "gen-label" }, title),
+    component.props.title ? h(doc, "h3", {}, component.props.title) : null,
+  );
+  let content: ShellElement;
+  switch (component.name) {
+    case "MetricGrid":
+      content = h(
+        doc,
+        "dl",
+        { class: "gen-metrics" },
+        ...component.props.metrics.map((m) =>
+          h(
+            doc,
+            "div",
+            {},
+            h(doc, "dt", {}, m.label),
+            h(
+              doc,
+              "dd",
+              {},
+              m.value,
+              m.trend
+                ? h(
+                    doc,
+                    "span",
+                    { class: `gen-trend ${m.trend}` },
+                    { up: "↑ Up", down: "↓ Down", flat: "→ Flat" }[m.trend],
+                  )
+                : null,
+            ),
+          ),
+        ),
+      );
+      break;
+    case "InteractiveTable":
+      content = table(doc, component.props, id, controls);
+      break;
+    case "ActionGroup":
+      content = h(
+        doc,
+        "div",
+        { class: "gen-buttons" },
+        ...component.props.actions.map((a) =>
+          button(
+            doc,
+            (controls.saved?.event === "choose" &&
+            controls.saved.payload.id === a.id
+              ? "Selected · "
+              : "") + a.label,
+            () =>
+              controls.onDispatchAction({
+                componentId: id,
+                event: "choose",
+                payload: { id: a.id },
+              }),
+            controls.disabled || Boolean(controls.saved),
+          ),
+        ),
+      );
+      break;
+    case "ParameterForm":
+      content = form(doc, component.props, id, controls);
+      break;
+    case "DiffViewer": {
+      const { file, diff } = component.props;
+      content = h(
+        doc,
+        "div",
+        {},
+        h(doc, "strong", {}, file),
         h(
           doc,
-          "span",
-          {
-            class: line.startsWith("+")
-              ? "gen-ui-add"
-              : line.startsWith("-")
-                ? "gen-ui-remove"
-                : "",
-          },
-          line,
-          "\n",
-        ),
-      ),
-    ),
-    controls.completed
-      ? status(doc, controls.completed)
-      : h(
-          doc,
-          "div",
-          { class: "gen-ui-actions" },
-          eventButton(
-            doc,
-            "Accept",
-            controls,
-            { componentId: controls.id, event: "accept", payload: null },
-            true,
+          "pre",
+          { class: "gen-diff" },
+          ...diff.split("\n").map((line) =>
+            h(
+              doc,
+              "span",
+              {
+                class: line.startsWith("+")
+                  ? "added"
+                  : line.startsWith("-")
+                    ? "removed"
+                    : "context",
+              },
+              line + "\n",
+            ),
           ),
-          eventButton(doc, "Reject", controls, {
-            componentId: controls.id,
-            event: "reject",
-            payload: null,
-          }),
         ),
-  );
+        h(
+          doc,
+          "p",
+          { class: "gen-note" },
+          "Preview only. Your decision is sent to chat; no files are changed.",
+        ),
+        controls.saved
+          ? h(
+              doc,
+              "p",
+              { class: "gen-outcome" },
+              controls.saved.event === "accept" ? "Approved" : "Rejected",
+            )
+          : h(
+              doc,
+              "div",
+              { class: "gen-buttons" },
+              ...(["accept", "reject"] as const).map((event) =>
+                button(
+                  doc,
+                  event === "accept" ? "Accept" : "Reject",
+                  () =>
+                    controls.onDispatchAction({
+                      componentId: id,
+                      event,
+                      payload: null,
+                    }),
+                  controls.disabled,
+                  event === "accept",
+                ),
+              ),
+            ),
+      );
+      break;
+    }
+  }
+  card.append(content);
+  if (
+    component.name !== "MetricGrid" &&
+    controls.disabledReason &&
+    !controls.saved
+  )
+    card.append(h(doc, "p", { class: "gen-note" }, controls.disabledReason));
+  return card;
 }
-
-export const componentRenderers: {
-  [K in ComponentName]: (
-    doc: ShellDocument,
-    props: ComponentProps<K>,
-    controls: Controls,
-  ) => ShellElement;
-} = {
-  MetricGrid: metricGrid,
-  InteractiveTable: interactiveTable,
-  ActionGroup: actionGroup,
-  ParameterForm: parameterForm,
-  DiffViewer: diffViewer,
-};

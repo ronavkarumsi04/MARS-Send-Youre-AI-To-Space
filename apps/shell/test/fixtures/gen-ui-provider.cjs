@@ -12,15 +12,16 @@ globalThis.fetch = async (url, options) => {
       "Expected a streamed request with the Gen UI system prompt",
     );
   const reply = messages.at(-1).content;
-  const initial = reply === "Show the deployment review";
+  const initial =
+    reply === "Show the deployment review for fixture-completed-verified";
   if (!initial) {
     const event = JSON.parse(reply);
     if (
-      event.type !== "gen_ui_action" ||
+      event.type !== "gen-ui.action" ||
       event.messageIndex !== 1 ||
-      event.action.componentId !== "patch" ||
-      event.action.event !== "accept" ||
-      event.action.payload !== null
+      event.componentId !== "patch" ||
+      event.event !== "accept" ||
+      event.payload !== null
     )
       throw new Error("Expected a structured approval of the displayed diff");
   }
@@ -52,7 +53,7 @@ globalThis.fetch = async (url, options) => {
           );
           emit("ui>\n\nReview this proposed change before continuing.\n\n");
           emit(
-            '<gen-ui name="DiffViewer" id="patch">{"path":"config/staging.json","diff":"- \\"replicas\\": 2\\n+ \\"replicas\\": 3"}</gen-ui>',
+            '<gen-ui name="DiffViewer" id="patch">{"file":"config/staging.json","diff":"- \\"replicas\\": 2\\n+ \\"replicas\\": 3"}</gen-ui>',
           );
           emit(
             '\n\n<gen-ui name="ActionGroup" id="invalid">{"actions":"not an array"}</gen-ui>\n\nNo files were changed.',
@@ -60,6 +61,12 @@ globalThis.fetch = async (url, options) => {
         } else {
           emit(
             "**Approval received.** The review is recorded; no files were changed.",
+          );
+          emit(
+            '\n\n<gen-ui name="WorkbenchTask" id="task">{"taskId":"fixture-completed-verified"}</gen-ui>\n\n',
+          );
+          emit(
+            '<gen-ui name="TaskArtifacts" id="artifacts">{"taskId":"fixture-completed-verified"}</gen-ui>',
           );
         }
         source.enqueue(encoder.encode("data: [DONE]\n\n"));

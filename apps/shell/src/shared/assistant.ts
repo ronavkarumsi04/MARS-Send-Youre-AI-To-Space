@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { GenUIActionSchema } from "../gen-ui/registry";
+import { ActionSchema } from "../gen-ui/registry";
 
 export const ASSISTANT_CHANNEL = "mars-shell:assistant";
 export const ASSISTANT_DELTA = "mars-shell:assistant-delta";
@@ -7,7 +7,7 @@ export const MAX_ASSISTANT_REPLY = 32_000;
 const interaction = z
   .object({
     messageIndex: z.number().int().min(0).max(99),
-    action: GenUIActionSchema,
+    action: ActionSchema,
   })
   .strict();
 export const AssistantMessageSchema = z
