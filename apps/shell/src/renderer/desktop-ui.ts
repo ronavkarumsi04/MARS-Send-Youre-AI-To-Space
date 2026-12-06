@@ -1964,6 +1964,30 @@ export function createDesktopUI(host: DesktopHost) {
                   {},
                   `Up to $${t.budget.max_usd} · ${Math.round(t.budget.max_duration_ms / 60000)} minutes`,
                 ),
+                el(
+                  "section",
+                  { class: "task-artifacts" },
+                  el("h3", {}, `Artifacts · ${t.artifacts.length}`),
+                  t.artifacts.length
+                    ? el(
+                        "ul",
+                        {},
+                        ...t.artifacts.map(
+                          ({ artifact_id, media_type, byte_length }) =>
+                            el(
+                              "li",
+                              {},
+                              el("strong", {}, artifact_id),
+                              el(
+                                "p",
+                                { class: "muted" },
+                                `${media_type} · ${byte_length.toLocaleString()} B`,
+                              ),
+                            ),
+                        ),
+                      )
+                    : el("p", { class: "muted" }, "No artifacts yet."),
+                ),
               )
             : detailTab === "changes"
               ? el(

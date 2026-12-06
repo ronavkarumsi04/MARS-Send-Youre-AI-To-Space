@@ -482,7 +482,14 @@ async function verifyGenUI(cdp: CdpClient, buildDir: string) {
     [
       "Task artifacts",
       "completed",
-      ["text/plain", "text/plain", "text/plain", "text/x-diff"],
+      [
+        "text/plain",
+        "text/plain",
+        "text/plain",
+        "text/plain",
+        "text/plain",
+        "text/plain",
+      ],
     ],
   ]);
   await capture("04-workbench-cards", true);
@@ -499,6 +506,16 @@ async function verifyGenUI(cdp: CdpClient, buildDir: string) {
       "Boolean(document.querySelector('[aria-label=\"Session details\"]')?.getBoundingClientRect().width)",
     ),
   ).toBe(true);
+  expect(
+    await cdp.evaluate(
+      "document.querySelectorAll('.detail-body .task-artifacts li').length",
+    ),
+  ).toBe(7);
+  expect(
+    await cdp.evaluate(
+      "document.querySelector('.detail-body .task-artifacts li:last-child')?.textContent",
+    ),
+  ).toContain("export-patch-fixture-completed-verified-");
 }
 
 test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
@@ -527,6 +544,16 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
         await readFile(fixtureUrl, "utf8"),
       ) as FixtureData;
       const verifiedId = "fixture-completed-verified";
+      const task = fixture.tasks.find((entry) => entry.task_id === verifiedId);
+      const sampleArtifact = task?.artifacts[0];
+      if (!task || !sampleArtifact)
+        throw new Error("Missing task artifact fixture");
+      for (const index of [1, 2, 3]) {
+        task.artifacts.push({
+          ...sampleArtifact,
+          artifact_id: `gen-ui-overflow-${index}`,
+        });
+      }
       const detail = fixture.details[verifiedId];
       const record = detail?.verification.record;
       if (!detail?.diff || !record?.candidate || !record.checks[0])
