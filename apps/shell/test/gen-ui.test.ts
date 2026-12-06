@@ -8,6 +8,7 @@ import {
 import { StreamRenderer } from "../src/gen-ui/StreamRenderer";
 import { buildGenUISystemPrompt } from "../src/gen-ui/systemPrompt";
 import { renderWorkbenchCard } from "../src/gen-ui/workbenchCards";
+import { chatArtifacts } from "../src/renderer/rich-content";
 import { findAll, MiniDocument, type MiniElement } from "./mini-dom";
 
 const block = (name: string, id: string, props: unknown) =>
@@ -197,6 +198,31 @@ test("unclosed cards yield to later prose and cards without consuming their clos
     if (before.includes(prose)) expect(one("p", prose)).toBeDefined();
     expect(findComponent(input, "patch")?.name).toBe("DiffViewer");
   }
+});
+
+test("an interrupted JSON payload does not consume following Markdown artifacts", () => {
+  const card = '<gen-ui name="MetricGrid" id="bad">\n{"metrics": [';
+  const fence = "```ts example.ts\nexport const ready = true;\n```";
+  for (const after of [`\n${fence}`, `\n\n**Next steps**\n\n${fence}`]) {
+    const input = card + after;
+    const { renderer, one, all } = harness();
+    renderer.append(input, true);
+    expect(all("summary")).toHaveLength(1);
+    if (after.includes("Next steps"))
+      expect(one("strong", "Next steps")).toBeDefined();
+    expect(chatArtifacts([{ role: "assistant", content: input }])).toEqual([
+      {
+        id: "0:0",
+        title: "example.ts",
+        language: "ts",
+        content: "export const ready = true;",
+      },
+    ]);
+  }
+  expect(
+    findComponent(metrics.replace('"metrics":', '\n\n  "metrics":'), "metrics")
+      ?.name,
+  ).toBe("MetricGrid");
 });
 
 test("a card interrupts a lazy list or quote continuation", () => {
