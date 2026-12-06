@@ -2944,6 +2944,7 @@ export function createDesktopUI(host: DesktopHost) {
       return;
     }
     const generation = workspaceGeneration;
+    const botApprovals = { read: true, write: false, execute: false };
     const title = el("input", {
       class: "field-input",
       "aria-label": "Session title",
@@ -3063,7 +3064,7 @@ export function createDesktopUI(host: DesktopHost) {
               bridge?.["tasks.start"]({
                 task_id: created.task_id,
                 expected_revision: created.revision,
-                approvals: { read: true, write: false, execute: false },
+                approvals: { ...botApprovals },
                 model_id: selection.modelId,
                 skill_ids: selection.skillIds,
                 ...(selection.pricing
@@ -3187,6 +3188,22 @@ export function createDesktopUI(host: DesktopHost) {
           el("label", {}, "Model", model),
           consentRow,
           picker.node,
+          el(
+            "fieldset",
+            { class: "skill-options" },
+            el("legend", {}, "Permissions"),
+            checkbox("Edit files", false, (value) => {
+              botApprovals.write = value;
+            }),
+            checkbox(
+              "Run commands",
+              false,
+              (value) => {
+                botApprovals.execute = value;
+              },
+              !description?.capabilities.execute,
+            ),
+          ),
           el("label", {}, "Folder", folder),
           el("label", { class: "inline-check" }, add, "Create a new folder"),
           fields.node,

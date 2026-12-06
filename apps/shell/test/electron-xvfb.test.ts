@@ -1411,6 +1411,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
         document.querySelector('[aria-label="Session title"]').value='Launch from catalog';
         document.querySelector('[aria-label="Session prompt"]').value='Check the telemetry.';
         document.querySelector('.parent-skills input').click();
+        [...document.querySelectorAll('[role=dialog] label')].find(l=>l.textContent==='Edit files').querySelector('input').click();
         const model=document.querySelector('[aria-label="Session model"]');model.value='host-paid-model';model.dispatchEvent(new Event('change'));
         document.querySelector('[aria-label="Session folder"]').value='fixture-orbit';
         [...document.querySelectorAll('[role=dialog] button')].find(b=>b.textContent==='Create and start').click();
@@ -1432,6 +1433,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
       ).toMatchObject({
         model_id: "host-paid-model",
         skill_ids: ["orbit-planning", "flight-review"],
+        approvals: { read: true, write: true, execute: false },
         approved_model_pricing: {
           model_id: "host-paid-model",
           input_per_million_usd: 3,
