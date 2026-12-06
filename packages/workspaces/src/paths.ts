@@ -68,6 +68,9 @@ export async function resolveSafePath(
   root: string,
   relativePath: string,
 ): Promise<string> {
+  if (!isAbsolute(root) || relativePathProblem(relativePath) !== null) {
+    throw new WorkspacePolicyError("Invalid relative workspace path");
+  }
   const segments = relativePath.split("/");
   let current = root;
   for (let i = 0; i < segments.length; i += 1) {

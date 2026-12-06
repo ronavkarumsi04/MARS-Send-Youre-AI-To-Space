@@ -191,15 +191,21 @@ export function createAgentServerClient(
     const reader = response.body.getReader();
     const chunks: Uint8Array[] = [];
     let total = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > limit) {
-        await reader.cancel().catch(() => undefined);
-        throw new LimitExceededError("Agent Server response exceeds its bound");
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > limit) {
+          await reader.cancel().catch(() => undefined);
+          throw new LimitExceededError(
+            "Agent Server response exceeds its bound",
+          );
+        }
+        chunks.push(value);
       }
-      chunks.push(value);
+    } finally {
+      reader.releaseLock();
     }
     const out = new Uint8Array(total);
     let offset = 0;
@@ -208,6 +214,18 @@ export function createAgentServerClient(
       offset += chunk.byteLength;
     }
     return out;
+  }
+
+  function parseRetryAfterMs(header: string | null): number | null {
+    const trimmed = header?.trim();
+    if (!trimmed) return null;
+    const seconds = Number(trimmed);
+    if (Number.isFinite(seconds) && seconds >= 0) {
+      return Math.min(Math.round(seconds * 1000), requestTimeoutMs);
+    }
+    const timestamp = Date.parse(trimmed);
+    if (Number.isNaN(timestamp)) return null;
+    return Math.min(Math.max(0, timestamp - Date.now()), requestTimeoutMs);
   }
 
   /**
@@ -223,11 +241,13 @@ export function createAgentServerClient(
   ): Promise<Uint8Array | null> {
     const attempts = init.idempotent ? retries + 1 : 1;
     let lastError: unknown;
+    let nextRetryDelayMs: number | null = null;
     for (let attempt = 0; attempt < attempts; attempt += 1) {
-      if (attempt > 0)
-        await new Promise((resolve) =>
-          setTimeout(resolve, retryDelayMs * 2 ** (attempt - 1)),
-        );
+      if (attempt > 0) {
+        const delayMs = nextRetryDelayMs ?? retryDelayMs * 2 ** (attempt - 1);
+        nextRetryDelayMs = null;
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      }
       const controller = new AbortController();
       const timer = setTimeout(
         () => controller.abort(new Error("timeout")),
@@ -242,6 +262,9 @@ export function createAgentServerClient(
           redirect: "error",
         });
         if (response.status >= 500 || response.status === 429) {
+          nextRetryDelayMs = parseRetryAfterMs(
+            response.headers.get("retry-after"),
+          );
           await response.body?.cancel().catch(() => undefined);
           lastError = new HttpStatusError(response.status);
           continue;

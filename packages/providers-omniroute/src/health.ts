@@ -107,7 +107,10 @@ async function fetchModels(
       `${omnirouteBaseUrl(options.url ?? OMNIROUTE_DEFAULT_URL)}/models`,
       { method: "GET", headers, signal: controller.signal },
     );
-    if (!response.ok) return { status: response.status, rows: null };
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      return { status: response.status, rows: null };
+    }
     const payload: unknown = await response.json().catch(() => undefined);
     return { status: response.status, rows: readModelRows(payload) };
   } catch {

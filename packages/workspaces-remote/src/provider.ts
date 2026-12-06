@@ -312,6 +312,17 @@ export async function createRemoteWorkspaceProvider(
     signal?: AbortSignal,
     onStart?: (commandId: string) => void,
   ): Promise<RemoteRun> {
+    if (signal?.aborted) {
+      return {
+        exitCode: 130,
+        stdout: new Uint8Array(),
+        stderr: new Uint8Array(),
+        stdoutTruncated: false,
+        stderrTruncated: false,
+        timedOut: false,
+        cancelled: true,
+      };
+    }
     const deadline = Date.now() + timeoutMs;
     const id = await client.startCommand(command, cwd, timeoutMs / 1000 + 1);
     try {
@@ -1188,6 +1199,11 @@ export async function createRemoteWorkspaceProvider(
             throw new RevisionConflictError();
           if (!isValidArgv(request.argv))
             throw new WorkspacePolicyError("Invalid command arguments");
+          if (
+            !Number.isSafeInteger(request.timeoutMs) ||
+            request.timeoutMs <= 0
+          )
+            throw new WorkspacePolicyError("Invalid check timeout");
           await verifyRemote(row);
           const files = await mirrorFiles(row);
           const excluded = (path: string): boolean =>
@@ -1238,13 +1254,34 @@ export async function createRemoteWorkspaceProvider(
               throw new IntegrityError(
                 "Remote check copy does not match the candidate",
               );
-            const run = await runRemote(
-              `cd -- ${shellQuote(checkRoot)} && ${request.argv.map(shellQuote).join(" ")}`,
-              remoteRoot,
-              Math.min(request.timeoutMs, limits.maxExecutionMs),
-              limits.maxOutputBytes,
-              request.signal,
+            const controller = new AbortController();
+            const onAbort = () => controller.abort(request.signal?.reason);
+            request.signal?.addEventListener("abort", onAbort, { once: true });
+            if (request.signal?.aborted) onAbort();
+            if (closed) controller.abort(new Error("Provider closed"));
+            let finish!: () => void;
+            activeDone.set(
+              row.workspace_id,
+              new Promise<void>((resolve) => {
+                finish = resolve;
+              }),
             );
+            active.set(row.workspace_id, controller);
+            let run: RemoteRun;
+            try {
+              run = await runRemote(
+                `cd -- ${shellQuote(checkRoot)} && ${request.argv.map(shellQuote).join(" ")}`,
+                remoteRoot,
+                Math.min(request.timeoutMs, limits.maxExecutionMs),
+                limits.maxOutputBytes,
+                controller.signal,
+              );
+            } finally {
+              request.signal?.removeEventListener("abort", onAbort);
+              active.delete(row.workspace_id);
+              activeDone.delete(row.workspace_id);
+              finish();
+            }
             // The check had no OS isolation from the candidate; prove it left it alone.
             const after = await scan(treeRoot(row));
             if (after.manifest.digest !== row.manifest.digest)

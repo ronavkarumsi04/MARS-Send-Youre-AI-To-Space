@@ -5,6 +5,7 @@ import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { WorkspacePolicyError } from "@mars/workspaces";
 import { createAgentServerClient } from "../src/client";
 import { openRemoteWorkspaceStore } from "../src/store";
 import { context } from "./conformance";
@@ -183,3 +184,122 @@ test("remote state database symlinks cannot modify an outside database", async (
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("Agent Server client honors Retry-After on 429 and clamps to requestTimeoutMs", async () => {
+  const timestamps: number[] = [];
+  let calls = 0;
+  const client = createAgentServerClient({
+    url: "https://agent.invalid",
+    apiKey: "fixture-key",
+    retries: 2,
+    retryDelayMs: 5,
+    requestTimeoutMs: 60,
+    fetch: async () => {
+      timestamps.push(Date.now());
+      calls += 1;
+      if (calls === 1) {
+        return new Response("slow down", {
+          status: 429,
+          headers: { "retry-after": "0.04" },
+        });
+      }
+      if (calls === 2) {
+        // Huge Retry-After must be clamped to requestTimeoutMs (60ms), not 3600s.
+        return new Response("still busy", {
+          status: 429,
+          headers: { "retry-after": "3600" },
+        });
+      }
+      return Response.json({
+        title: "OpenHands Agent Server",
+        version: "1.59.0",
+      });
+    },
+  });
+  await client.verify();
+  expect(calls).toBe(3);
+  expect((timestamps[1] ?? 0) - (timestamps[0] ?? 0)).toBeGreaterThanOrEqual(
+    25,
+  );
+  expect((timestamps[2] ?? 0) - (timestamps[1] ?? 0)).toBeGreaterThanOrEqual(
+    45,
+  );
+  expect((timestamps[2] ?? 0) - (timestamps[1] ?? 0)).toBeLessThan(1_000);
+});
+
+test("pre-aborted remote execute does not start a remote command", async () => {
+  let commandStarts = 0;
+  let armed = false;
+  const fx = await remoteFixture({
+    client: {
+      fetch: async (input, init) => {
+        if (armed && input.endsWith("/start_bash_command")) {
+          const body = typeof init?.body === "string" ? init.body : "";
+          if (body.includes("should-not-run")) commandStarts += 1;
+        }
+        return fetch(input, init);
+      },
+    },
+  });
+  try {
+    const ws = await fx.provider.prepare(context, "preabort-remote");
+    const controller = new AbortController();
+    controller.abort(new Error("cancelled before dispatch"));
+    armed = true;
+    const result = await fx.provider.execute(
+      context,
+      ws,
+      ["echo", "should-not-run"],
+      budget,
+      { signal: controller.signal },
+    );
+    expect(result.cancelled).toBe(true);
+    expect(result.exit_code).toBe(130);
+    expect(commandStarts).toBe(0);
+  } finally {
+    await fx.close();
+  }
+}, 30_000);
+
+test("remote runCheck rejects invalid timeouts and stop aborts an in-flight check", async () => {
+  let checkStarted!: () => void;
+  const checkStartedPromise = new Promise<void>((resolve) => {
+    checkStarted = resolve;
+  });
+  const fx = await remoteFixture({
+    client: {
+      fetch: async (input, init) => {
+        if (input.endsWith("/start_bash_command")) {
+          const body = typeof init?.body === "string" ? init.body : "";
+          if (body.includes("sleep") && body.includes("'10'")) checkStarted();
+        }
+        return fetch(input, init);
+      },
+    },
+  });
+  try {
+    const ws = await fx.provider.prepare(context, "remote-check-stop");
+    for (const badTimeout of [0, -1, Number.NaN, 2.5]) {
+      await expect(
+        fx.provider.runCheck(context, ws, {
+          argv: ["true"],
+          overlay: [],
+          timeoutMs: badTimeout,
+        }),
+      ).rejects.toBeInstanceOf(WorkspacePolicyError);
+    }
+
+    const pending = fx.provider.runCheck(context, ws, {
+      argv: ["sleep", "10"],
+      overlay: [],
+      timeoutMs: 5_000,
+    });
+    await checkStartedPromise;
+    await fx.provider.stop(context, ws);
+    const result = await pending;
+    expect(result.cancelled).toBe(true);
+    expect(result.exit_code).toBe(130);
+  } finally {
+    await fx.close();
+  }
+}, 30_000);
