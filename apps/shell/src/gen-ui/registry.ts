@@ -102,6 +102,43 @@ export const registry = {
   DiffViewer: z
     .object({ title, file: label, diff: z.string().min(1).max(16000) })
     .strict(),
+  PlanChecklist: z
+    .object({
+      title,
+      steps: z
+        .array(
+          z
+            .object({
+              id: Id,
+              label,
+              status: z.enum([
+                "pending",
+                "running",
+                "passed",
+                "failed",
+                "skipped",
+              ]),
+              notes: z.string().trim().min(1).max(800).optional(),
+            })
+            .strict(),
+        )
+        .min(1)
+        .max(12)
+        .refine(unique),
+    })
+    .strict(),
+  CommandPreview: z
+    .object({
+      title,
+      command: z.string().max(4000).regex(/\S/),
+      cwd: z.string().max(512).regex(/\S/),
+      risk: z.enum(["low", "medium", "high"]),
+      permissions: z
+        .array(label)
+        .max(12)
+        .refine((items) => new Set(items).size === items.length),
+    })
+    .strict(),
   WorkbenchTask: taskReference.describe(
     "Show current local task status and open that task in MARS.",
   ),
@@ -164,6 +201,20 @@ export const ActionSchema = z.discriminatedUnion("event", [
       payload: z.null(),
     })
     .strict(),
+  z
+    .object({
+      componentId: Id,
+      event: z.enum(["approvePlan", "requestPlanChanges"]),
+      payload: z.null(),
+    })
+    .strict(),
+  z
+    .object({
+      componentId: Id,
+      event: z.enum(["allowCommandOnce", "denyCommand"]),
+      payload: z.null(),
+    })
+    .strict(),
 ]);
 export type GenUIAction = z.infer<typeof ActionSchema>;
 
@@ -174,6 +225,14 @@ export function acceptsAction(
   switch (component.name) {
     case "DiffViewer":
       return action.event === "accept" || action.event === "reject";
+    case "PlanChecklist":
+      return (
+        action.event === "approvePlan" || action.event === "requestPlanChanges"
+      );
+    case "CommandPreview":
+      return (
+        action.event === "allowCommandOnce" || action.event === "denyCommand"
+      );
     case "ActionGroup":
       return (
         action.event === "choose" &&

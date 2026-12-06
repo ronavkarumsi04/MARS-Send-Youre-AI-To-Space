@@ -1,8 +1,68 @@
 const { existsSync } = require("node:fs");
-const { join } = require("node:path");
+const { dirname, join } = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 
 const fetchOriginal = globalThis.fetch;
+const card = (name, id, props) =>
+  `\n\n<gen-ui name="${name}" id="${id}">${JSON.stringify(props)}</gen-ui>`;
+const longValue = "artifact-output-content-identifier-1234567890".repeat(3);
+const workspace = dirname(__dirname);
+const decisions = [
+  card("PlanChecklist", "release-plan", {
+    title: "Release verification",
+    steps: [
+      { id: "build", label: "Build desktop bundle", status: "passed" },
+      {
+        id: "responsive",
+        label: "Check desktop and narrow layouts",
+        status: "running",
+        notes: "Verify the chat cards and confirm decisions survive a reload.",
+      },
+      { id: "snapshot", label: "Compare snapshot baseline", status: "failed" },
+      { id: "sign", label: "Verify installer signing", status: "pending" },
+      { id: "publish", label: "Publish from this session", status: "skipped" },
+    ],
+  }),
+  card("CommandPreview", "verify-command", {
+    title: "Write local verification marker",
+    command: `printf '%s\\n' '${longValue}' > '${join(workspace, "gen-ui-command-ran")}'`,
+    cwd: workspace,
+    risk: "medium",
+    permissions: ["Write verification marker", "No network requested"],
+  }),
+  card("MetricGrid", "verification-metrics", {
+    title: "Existing cards",
+    metrics: [{ label: "Checks", value: 5 }],
+  }),
+  card("InteractiveTable", "verification-data", {
+    columns: ["Check", "Output identifier", "Status"],
+    rows: [["Desktop", longValue, "Ready"]],
+  }),
+  card("ActionGroup", "verification-choices", {
+    actions: [{ id: "explain", label: "Explain the verification results" }],
+  }),
+  card("ParameterForm", "verification-options", {
+    fields: [
+      {
+        id: "view",
+        label: "Viewport",
+        type: "select",
+        options: ["Desktop", "Narrow"],
+      },
+    ],
+  }),
+  card("DiffViewer", "verification-diff", {
+    file: "verification.txt",
+    diff: `- baseline\n+ ${longValue}`,
+  }),
+  card("WorkbenchTask", "verification-task", {
+    taskId: "fixture-completed-verified",
+  }),
+  card("TaskArtifacts", "verification-artifacts", {
+    taskId: "fixture-completed-verified",
+  }),
+].join("");
+
 globalThis.fetch = async (url, options) => {
   if (String(url) !== "https://openrouter.ai/api/v1/chat/completions")
     return fetchOriginal(url, options);
@@ -14,16 +74,23 @@ globalThis.fetch = async (url, options) => {
   const reply = messages.at(-1).content;
   const initial =
     reply === "Show the deployment review for fixture-completed-verified";
-  if (!initial) {
-    const event = JSON.parse(reply);
+  const preview = reply === "Show the release verification plan and command";
+  let event;
+  if (!initial && !preview) {
+    event = JSON.parse(reply);
+    const expected = {
+      patch: "accept",
+      "release-plan": "approvePlan",
+      "verify-command": "allowCommandOnce",
+    };
     if (
       event.type !== "gen-ui.action" ||
       event.messageIndex !== 1 ||
-      event.componentId !== "patch" ||
-      event.event !== "accept" ||
+      !Object.hasOwn(expected, event.componentId) ||
+      event.event !== expected[event.componentId] ||
       event.payload !== null
     )
-      throw new Error("Expected a structured approval of the displayed diff");
+      throw new Error("Expected a structured decision on a displayed card");
   }
   const encoder = new TextEncoder();
   return new Response(
@@ -58,6 +125,10 @@ globalThis.fetch = async (url, options) => {
           emit(
             '\n\n<gen-ui name="ActionGroup" id="invalid">{"actions":"not an array"}</gen-ui>\n\nNo files were changed.',
           );
+        } else if (preview) {
+          emit(decisions);
+        } else if (event.componentId !== "patch") {
+          emit("**Decision recorded.** No command was run.");
         } else {
           emit(
             "**Approval received.** The review is recorded; no files were changed.",

@@ -518,6 +518,131 @@ async function verifyGenUI(cdp: CdpClient, buildDir: string) {
   ).toContain("export-patch-fixture-completed-verified-");
 }
 
+async function verifyDecisionCards(cdp: CdpClient, workDir: string) {
+  const viewport = (width: number, height = 1200) =>
+    cdp.send("Emulation.setDeviceMetricsOverride", {
+      width,
+      height,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+  const capture = async (name: string, selector: string) => {
+    const directory = process.env.MARS_GEN_UI_SCREENSHOTS;
+    if (!directory) return;
+    await cdp.evaluate(
+      `document.querySelector(${JSON.stringify(selector)}).scrollIntoView({ block: 'start' })`,
+    );
+    const screenshot = (await cdp.send("Page.captureScreenshot", {
+      format: "png",
+    })) as { data: string };
+    await writeFile(
+      join(directory, `${name}.png`),
+      Buffer.from(screenshot.data, "base64"),
+    );
+  };
+  const checkFit = async (width: number) => {
+    expect(await cdp.evaluate("window.innerWidth")).toBe(width);
+    expect(
+      await cdp.evaluate("!!document.querySelector('.detail-panel')"),
+    ).toBe(false);
+    const overflowing = await cdp.evaluate(`[...document.querySelectorAll(
+      '.conversation, .gen-card, .gen-card button'
+    )].filter(el => el.scrollWidth > el.clientWidth + 1).map(el =>
+      [el.className, el.getAttribute('aria-label'), el.clientWidth, el.scrollWidth]
+    )`);
+    expect(overflowing).toEqual([]);
+  };
+  const ready = "document.querySelector('.composer-input')?.disabled === false";
+  const rowButtonHeight = () =>
+    cdp.evaluate<number>(
+      "document.querySelector('.gen-table tbody button').getBoundingClientRect().height",
+    );
+  const consent = () =>
+    cdp.evaluate("document.querySelector('[data-focus=chat-consent]').click()");
+  const choose = (text: string) =>
+    cdp.evaluate(
+      `[...document.querySelectorAll('.gen-decision button')].find(button => button.textContent === ${JSON.stringify(text)} && !button.disabled).click()`,
+    );
+  await viewport(1360);
+  await cdp.evaluate(`(() => {
+    document.querySelector('[aria-label="Close details"]')?.click();
+    document.querySelector('[aria-label="New session"]').click();
+    const mode = document.querySelector('.mode-select');
+    mode.value = 'chat';
+    mode.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await waitForCondition(cdp, ready, "decision chat composer");
+  await consent();
+  await cdp.evaluate(`(() => {
+    const input = document.querySelector('.composer-input');
+    input.value = 'Show the release verification plan and command';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    document.querySelector('[data-send]').click();
+  })()`);
+  await waitForCondition(
+    cdp,
+    `${ready} && document.querySelectorAll('.gen-card').length === 9 && document.querySelectorAll('.gen-workbench .gen-badge').length === 2`,
+    "plan and command alongside all seven existing card types",
+  );
+  await consent();
+  await cdp.evaluate(
+    "document.querySelector('.gen-step-notes summary').click()",
+  );
+  await waitForCondition(
+    cdp,
+    "!!document.querySelector('.gen-step-notes[open]')",
+    "expanded plan notes",
+  );
+  await checkFit(1360);
+  const desktopRowButtonHeight = await rowButtonHeight();
+  await capture("05-plan-command-initial", ".gen-decision");
+  await viewport(800);
+  await checkFit(800);
+  expect(await rowButtonHeight()).toBe(desktopRowButtonHeight);
+  await capture("06-narrow-plan-command", ".gen-decision");
+  if (process.env.MARS_GEN_UI_SCREENSHOTS) await viewport(800, 1650);
+  await capture("07-narrow-existing", '.gen-card[aria-label="Existing cards"]');
+  await viewport(1360);
+  await choose("Approve");
+  await waitForCondition(
+    cdp,
+    `${ready} && document.querySelector('.gen-decision .gen-outcome')?.textContent === 'Approved'`,
+    "plan approval recorded",
+  );
+  await consent();
+  await choose("Allow Once");
+  const decisions = `[...document.querySelectorAll('.gen-decision .gen-outcome')].map(el => el.textContent).join('|') === 'Approved|Allow Once recorded'`;
+  await waitForCondition(
+    cdp,
+    `${ready} && ${decisions}`,
+    "command preview decision recorded",
+  );
+  expect(existsSync(join(workDir, "gen-ui-command-ran"))).toBe(false);
+  const session = await cdp.evaluate<string>(
+    "document.querySelector('[data-session-id].active').getAttribute('data-session-id')",
+  );
+  await cdp.send("Page.reload");
+  const selector = JSON.stringify(`[data-session-id="${session}"]`);
+  await waitForCondition(
+    cdp,
+    `!!document.querySelector(${selector})`,
+    "decision chat restored",
+  );
+  await cdp.evaluate(`document.querySelector(${selector}).click()`);
+  await waitForCondition(
+    cdp,
+    decisions,
+    "plan and command decisions restored after reload",
+  );
+  expect(
+    await cdp.evaluate(
+      "document.querySelectorAll('.gen-decision button').length",
+    ),
+  ).toBe(0);
+  expect(existsSync(join(workDir, "gen-ui-command-ran"))).toBe(false);
+  await capture("08-plan-command-after-reload", ".gen-decision");
+}
+
 test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
   PACKAGED_ELECTRON
     ? "installed desktop verified patch export and workbench flows"
@@ -851,7 +976,10 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
         "document.querySelectorAll('script').length",
       );
       expect(finalScriptCount).toBe(1);
-      if (!PACKAGED_ELECTRON) await verifyGenUI(cdp, buildDir);
+      if (!PACKAGED_ELECTRON) {
+        await verifyGenUI(cdp, buildDir);
+        await verifyDecisionCards(cdp, workDir);
+      }
     } finally {
       mainCdp?.close();
       cdp?.close();

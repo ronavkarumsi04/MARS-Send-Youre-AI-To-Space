@@ -1,4 +1,5 @@
 import { h, type ShellDocument, type ShellElement } from "../renderer/dom";
+import { renderCommandPreview, renderPlanChecklist } from "./decisionCards";
 import type { Component, GenUIAction, Props } from "./registry";
 import {
   renderWorkbenchCard,
@@ -10,6 +11,7 @@ export type CardDraft = {
   values?: FormValues;
   filter?: string;
   sort?: { column: number; direction: 1 | -1 };
+  openNotes?: string[];
 };
 export type CardControls = {
   disabled: boolean;
@@ -25,6 +27,8 @@ const titles = {
   ActionGroup: "Quick reply",
   ParameterForm: "Parameters",
   DiffViewer: "Diff preview",
+  PlanChecklist: "Plan checklist",
+  CommandPreview: "Command preview",
 };
 
 function button(
@@ -311,10 +315,15 @@ export function renderComponent(
       controls.navigation,
     );
   const title = titles[component.name];
+  const decisionCard =
+    component.name === "PlanChecklist" || component.name === "CommandPreview";
   const card = h(
     doc,
     "section",
-    { class: "gen-card", "aria-label": component.props.title ?? title },
+    {
+      class: decisionCard ? "gen-card gen-decision" : "gen-card",
+      "aria-label": component.props.title ?? title,
+    },
     h(doc, "span", { class: "gen-label" }, title),
     component.props.title ? h(doc, "h3", {}, component.props.title) : null,
   );
@@ -377,6 +386,12 @@ export function renderComponent(
       break;
     case "ParameterForm":
       content = form(doc, component.props, id, controls);
+      break;
+    case "PlanChecklist":
+      content = renderPlanChecklist(doc, component.props, id, controls);
+      break;
+    case "CommandPreview":
+      content = renderCommandPreview(doc, component.props, id, controls);
       break;
     case "DiffViewer": {
       const { file, diff } = component.props;
