@@ -217,6 +217,7 @@ export function assertOk(providerId: string, response: Response): void {
   const retryAfterMs = retryable
     ? parseRetryAfter(response.headers.get("retry-after"))
     : undefined;
+  void response.body?.cancel().catch(() => undefined);
   throw new ProviderError(
     providerId,
     `Provider returned HTTP ${response.status}.`,
@@ -325,9 +326,11 @@ export async function* readSseFrames(
     return undefined;
   };
 
+  let streamDone = false;
   try {
     while (true) {
       const { done, value } = await reader.read();
+      if (done) streamDone = true;
       buffer += done
         ? decoder.decode()
         : decoder.decode(value, { stream: true });
@@ -348,6 +351,7 @@ export async function* readSseFrames(
       yield { event: eventName, data: dataLines.join("\n") };
     }
   } finally {
+    if (!streamDone) await reader.cancel().catch(() => undefined);
     reader.releaseLock();
   }
 }

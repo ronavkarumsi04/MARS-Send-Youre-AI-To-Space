@@ -185,10 +185,11 @@ export class ModelRouter {
       error: providerError.message,
     });
     if (providerError.retryable) {
-      this.cooldowns.set(
-        model.providerId,
-        this.now() + (providerError.retryAfterMs ?? 30_000),
+      const cooldownMs = Math.min(
+        providerError.retryAfterMs ?? 30_000,
+        10 * 60 * 1000,
       );
+      this.cooldowns.set(model.providerId, this.now() + cooldownMs);
     }
     return providerError;
   }
@@ -260,7 +261,9 @@ export class ModelRouter {
   async *stream(
     request: ChatRequest,
     selection: ModelSelection = {},
+    signal?: AbortSignal,
   ): AsyncGenerator<StreamEvent> {
+    signal?.throwIfAborted();
     const { models, skipped } = this.candidates(selection);
     if (!models.length) throw this.noModelAvailable(skipped, []);
 
@@ -274,10 +277,11 @@ export class ModelRouter {
       }
       let emitted = false;
       try {
-        for await (const event of this.adapterFor(model).stream(
+        for await (const event of this.adapterFor(model, signal).stream(
           request,
           model,
         )) {
+          signal?.throwIfAborted();
           emitted = true;
           if (event.type === "done") {
             yield {
@@ -288,8 +292,10 @@ export class ModelRouter {
             yield event;
           }
         }
+        signal?.throwIfAborted();
         return;
       } catch (error) {
+        signal?.throwIfAborted();
         const providerError = this.handleProviderError(model, error, attempts);
         timedOut = providerError.timedOut;
         if (!providerError.retryable || emitted) throw providerError;

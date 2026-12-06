@@ -21,7 +21,7 @@ import type { ProviderAdapter } from "./adapter-types";
 import { createAnthropicAdapter } from "./anthropic";
 import { discoverModels } from "./discovery";
 import { ProviderError } from "./errors";
-import { parseRetryAfter } from "./http";
+import { assertOk, parseRetryAfter, readSseFrames } from "./http";
 import { createOpenAICompatibleAdapter } from "./openai-compatible";
 import { loadModelRegistry } from "./registry";
 import { ModelRouter } from "./router";
@@ -2173,4 +2173,201 @@ test("empty opening text chunks do not emit text-delta or disable stream retries
   expect(openaiEvents).toEqual([]);
   expect(openaiError).toBeInstanceOf(ProviderError);
   expect((openaiError as ProviderError).retryable).toBe(true);
+});
+
+test("assertOk cancels unread response body on HTTP errors", async () => {
+  let cancelled = false;
+  const body = new ReadableStream<Uint8Array>({
+    cancel() {
+      cancelled = true;
+    },
+  });
+  const response = new Response(body, {
+    status: 429,
+    headers: { "retry-after": "5" },
+  });
+  expect(() => assertOk("test-provider", response)).toThrow(ProviderError);
+  await Promise.resolve();
+  expect(cancelled).toBe(true);
+});
+
+test("readSseFrames cancels the underlying stream when iteration stops early", async () => {
+  let cancelled = false;
+  let pushed = false;
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (!pushed) {
+        pushed = true;
+        controller.enqueue(new TextEncoder().encode("data: first\n\n"));
+      }
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  const seen: string[] = [];
+  for await (const frame of readSseFrames(body)) {
+    seen.push(frame.data);
+    break;
+  }
+  expect(seen).toEqual(["first"]);
+  expect(cancelled).toBe(true);
+});
+
+test("router stream propagates AbortSignal without falling back or cooling down the provider", async () => {
+  const seenUrls: string[] = [];
+  const controller = new AbortController();
+  const root = await mkdtemp(join(tmpdir(), "mars-router-stream-abort-"));
+  try {
+    const registry = await loadModelRegistry({
+      home: root,
+      cwd: root,
+      env: { MARS_HOME: root },
+    });
+    const extended = registry.extend({
+      providers: [
+        provider("stream-first", "https://first.example/v1"),
+        provider("stream-second", "https://second.example/v1"),
+      ],
+      models: [
+        model("stream-first/m", "stream-first"),
+        model("stream-second/m", "stream-second"),
+      ],
+      routes: {
+        abortRoute: ["stream-first/m", "stream-second/m"],
+      },
+    });
+    let failFirst = true;
+    const router = new ModelRouter(extended, {
+      adapterOptions: {
+        fetch: (async (url: unknown, init?: RequestInit) => {
+          seenUrls.push(String(url));
+          if (failFirst) {
+            return await new Promise<Response>((_resolve, reject) => {
+              init?.signal?.addEventListener(
+                "abort",
+                () => reject(init.signal?.reason ?? new Error("aborted")),
+                { once: true },
+              );
+              controller.abort(new Error("user cancelled stream"));
+            });
+          }
+          return new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  message: { role: "assistant", content: "first ok" },
+                  finish_reason: "stop",
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }) as unknown as typeof fetch,
+      },
+    });
+
+    await expect(
+      (async () => {
+        for await (const _event of router.stream(
+          request,
+          { route: "abortRoute" },
+          controller.signal,
+        )) {
+          // should abort before emitting
+        }
+      })(),
+    ).rejects.toThrow("user cancelled stream");
+
+    expect(seenUrls).toHaveLength(1);
+    expect(seenUrls[0]).toContain("first.example");
+    // Provider must not be put on cooldown after caller-initiated abort.
+    failFirst = false;
+    const second = await router.complete(request, { route: "abortRoute" });
+    expect(second.content).toBe("first ok");
+    expect(second.routing.selected).toBe("stream-first/m");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("router caps excessive Retry-After cooldowns at 10 minutes", async () => {
+  let clock = 1_000_000;
+  let firstCalls = 0;
+  const root = await mkdtemp(join(tmpdir(), "mars-router-cooldown-cap-"));
+  try {
+    const registry = await loadModelRegistry({
+      home: root,
+      cwd: root,
+      env: { MARS_HOME: root },
+    });
+    const extended = registry.extend({
+      providers: [
+        provider("cap-first", "https://first.example/v1"),
+        provider("cap-second", "https://second.example/v1"),
+      ],
+      models: [
+        model("cap-first/m", "cap-first"),
+        model("cap-second/m", "cap-second"),
+      ],
+      routes: {
+        capRoute: ["cap-first/m", "cap-second/m"],
+      },
+    });
+    const router = new ModelRouter(extended, {
+      now: () => clock,
+      adapterOptions: {
+        fetch: (async (url: unknown) => {
+          if (String(url).includes("first.example")) {
+            firstCalls += 1;
+            if (firstCalls === 1) {
+              return new Response("too many requests", {
+                status: 429,
+                headers: { "retry-after": "864000" },
+              });
+            }
+            return new Response(
+              JSON.stringify({
+                choices: [
+                  {
+                    message: { role: "assistant", content: "first recovered" },
+                    finish_reason: "stop",
+                  },
+                ],
+              }),
+              { status: 200 },
+            );
+          }
+          return new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  message: { role: "assistant", content: "fallback ok" },
+                  finish_reason: "stop",
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }) as unknown as typeof fetch,
+      },
+    });
+
+    const first = await router.complete(request, { route: "capRoute" });
+    expect(first.content).toBe("fallback ok");
+    expect(firstCalls).toBe(1);
+    // Still cooling down at +9m59s.
+    clock += 10 * 60 * 1000 - 1_000;
+    const whileCooling = await router.complete(request, { route: "capRoute" });
+    expect(whileCooling.routing.selected).toBe("cap-second/m");
+    expect(firstCalls).toBe(1);
+    // After 10 minutes, cap-first must be eligible again despite the 10-day Retry-After header.
+    clock += 1_000;
+    const recovered = await router.complete(request, { route: "capRoute" });
+    expect(recovered.content).toBe("first recovered");
+    expect(recovered.routing.selected).toBe("cap-first/m");
+    expect(firstCalls).toBe(2);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

@@ -273,6 +273,17 @@ export function createDockerSandbox(
     async run(request): Promise<SandboxRunResult> {
       const name = `mars-ws-${request.runId}`;
       const args = buildDockerRunArgs(resolved, request, name);
+      if (request.signal.aborted) {
+        return {
+          exitCode: 130,
+          stdout: new Uint8Array(),
+          stderr: new Uint8Array(),
+          stdoutTruncated: false,
+          stderrTruncated: false,
+          timedOut: false,
+          cancelled: true,
+        };
+      }
       let processRef: Bun.Subprocess<"ignore", "pipe", "pipe">;
       try {
         processRef = Bun.spawn([resolved.dockerPath, ...args], {

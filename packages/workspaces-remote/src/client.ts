@@ -96,6 +96,7 @@ export interface AgentServerClient {
     commandId: string,
     afterOrder: number,
     pageId?: string,
+    options?: { signal?: AbortSignal; deadlineMs?: number },
   ): Promise<{ items: BashOutputEvent[]; next_page_id: string | null }>;
   stopCommand(commandId: string): Promise<void>;
   upload(path: string, data: Uint8Array): Promise<void>;
@@ -191,15 +192,21 @@ export function createAgentServerClient(
     const reader = response.body.getReader();
     const chunks: Uint8Array[] = [];
     let total = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > limit) {
-        await reader.cancel().catch(() => undefined);
-        throw new LimitExceededError("Agent Server response exceeds its bound");
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > limit) {
+          await reader.cancel().catch(() => undefined);
+          throw new LimitExceededError(
+            "Agent Server response exceeds its bound",
+          );
+        }
+        chunks.push(value);
       }
-      chunks.push(value);
+    } finally {
+      reader.releaseLock();
     }
     const out = new Uint8Array(total);
     let offset = 0;
@@ -210,6 +217,34 @@ export function createAgentServerClient(
     return out;
   }
 
+  function parseRetryAfterMs(header: string | null): number | null {
+    const trimmed = header?.trim();
+    if (!trimmed) return null;
+    const seconds = Number(trimmed);
+    if (Number.isFinite(seconds) && seconds >= 0) {
+      return Math.min(Math.round(seconds * 1000), requestTimeoutMs);
+    }
+    const timestamp = Date.parse(trimmed);
+    if (Number.isNaN(timestamp)) return null;
+    return Math.min(Math.max(0, timestamp - Date.now()), requestTimeoutMs);
+  }
+
+  function sleepAbortable(ms: number, signal?: AbortSignal): Promise<boolean> {
+    if (signal?.aborted) return Promise.resolve(false);
+    if (ms <= 0) return Promise.resolve(true);
+    return new Promise<boolean>((resolve) => {
+      const onAbort = () => {
+        clearTimeout(timer);
+        resolve(false);
+      };
+      const timer = setTimeout(() => {
+        signal?.removeEventListener("abort", onAbort);
+        resolve(true);
+      }, ms);
+      signal?.addEventListener("abort", onAbort, { once: true });
+    });
+  }
+
   /**
    * One HTTP exchange with a hard timeout. `idempotent` requests are retried
    * on transport errors and 5xx/429; anything else is attempted exactly once,
@@ -218,20 +253,63 @@ export function createAgentServerClient(
   async function request(
     what: string,
     path: string,
-    init: { method: string; body?: BodyInit; idempotent: boolean },
+    init: {
+      method: string;
+      body?: BodyInit;
+      idempotent: boolean;
+      signal?: AbortSignal;
+      deadlineMs?: number;
+    },
     accept: (response: Response) => Promise<Uint8Array | null>,
   ): Promise<Uint8Array | null> {
     const attempts = init.idempotent ? retries + 1 : 1;
     let lastError: unknown;
+    let nextRetryDelayMs: number | null = null;
     for (let attempt = 0; attempt < attempts; attempt += 1) {
-      if (attempt > 0)
-        await new Promise((resolve) =>
-          setTimeout(resolve, retryDelayMs * 2 ** (attempt - 1)),
-        );
+      if (init.signal?.aborted) {
+        lastError = init.signal.reason ?? new Error("aborted");
+        break;
+      }
+      if (init.deadlineMs !== undefined && Date.now() >= init.deadlineMs) {
+        lastError = new Error("timeout");
+        break;
+      }
+      if (attempt > 0) {
+        let delayMs = nextRetryDelayMs ?? retryDelayMs * 2 ** (attempt - 1);
+        nextRetryDelayMs = null;
+        if (init.deadlineMs !== undefined) {
+          const remaining = init.deadlineMs - Date.now();
+          if (remaining <= 0) {
+            lastError = new Error("timeout");
+            break;
+          }
+          delayMs = Math.min(delayMs, remaining);
+        }
+        const waited = await sleepAbortable(delayMs, init.signal);
+        if (!waited || init.signal?.aborted) {
+          lastError = init.signal?.reason ?? new Error("aborted");
+          break;
+        }
+        if (init.deadlineMs !== undefined && Date.now() >= init.deadlineMs) {
+          lastError = new Error("timeout");
+          break;
+        }
+      }
       const controller = new AbortController();
+      const onAbort = () =>
+        controller.abort(init.signal?.reason ?? new Error("aborted"));
+      init.signal?.addEventListener("abort", onAbort, { once: true });
+      if (init.signal?.aborted) onAbort();
+      const timeoutMs =
+        init.deadlineMs !== undefined
+          ? Math.min(
+              requestTimeoutMs,
+              Math.max(1, init.deadlineMs - Date.now()),
+            )
+          : requestTimeoutMs;
       const timer = setTimeout(
         () => controller.abort(new Error("timeout")),
-        requestTimeoutMs,
+        timeoutMs,
       );
       try {
         const response = await doFetch(`${root}${path}`, {
@@ -242,6 +320,9 @@ export function createAgentServerClient(
           redirect: "error",
         });
         if (response.status >= 500 || response.status === 429) {
+          nextRetryDelayMs = parseRetryAfterMs(
+            response.headers.get("retry-after"),
+          );
           await response.body?.cancel().catch(() => undefined);
           lastError = new HttpStatusError(response.status);
           continue;
@@ -257,8 +338,15 @@ export function createAgentServerClient(
         )
           throw error;
         lastError = error;
+        if (
+          init.signal?.aborted ||
+          (init.deadlineMs !== undefined && Date.now() >= init.deadlineMs)
+        ) {
+          break;
+        }
       } finally {
         clearTimeout(timer);
+        init.signal?.removeEventListener("abort", onAbort);
       }
     }
     throw unavailable(what, lastError);
@@ -267,7 +355,13 @@ export function createAgentServerClient(
   async function json(
     what: string,
     path: string,
-    init: { method: string; body?: BodyInit; idempotent: boolean },
+    init: {
+      method: string;
+      body?: BodyInit;
+      idempotent: boolean;
+      signal?: AbortSignal;
+      deadlineMs?: number;
+    },
     okStatuses: readonly number[] = [200],
   ): Promise<{ status: number; body: unknown }> {
     let status = 0;
@@ -360,7 +454,7 @@ export function createAgentServerClient(
       ).catch((error) => mapStatus("start_bash_command", error));
       return parse("start_bash_command", BashCommandSchema, body).id;
     },
-    async searchOutput(commandId, afterOrder, pageId) {
+    async searchOutput(commandId, afterOrder, pageId, pollOptions) {
       const params = new URLSearchParams({
         kind__eq: "BashOutput",
         command_id__eq: commandId,
@@ -372,7 +466,14 @@ export function createAgentServerClient(
       const { body } = await json(
         "bash_events/search",
         `/api/bash/bash_events/search?${params}`,
-        { method: "GET", idempotent: true },
+        {
+          method: "GET",
+          idempotent: true,
+          ...(pollOptions?.signal ? { signal: pollOptions.signal } : {}),
+          ...(pollOptions?.deadlineMs !== undefined
+            ? { deadlineMs: pollOptions.deadlineMs }
+            : {}),
+        },
       ).catch((error) => mapStatus("bash_events/search", error));
       const page = parse("bash_events/search", BashEventPageSchema, body);
       const items = page.items.map((item) =>

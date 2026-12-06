@@ -1002,6 +1002,8 @@ export async function createLocalWorkspaceProvider(
           throw new RevisionConflictError();
         if (!isValidArgv(request.argv))
           throw new WorkspacePolicyError("Invalid command arguments");
+        if (!Number.isSafeInteger(request.timeoutMs) || request.timeoutMs <= 0)
+          throw new WorkspacePolicyError("Invalid check timeout");
         if (!options.sandbox)
           throw new SandboxUnavailableError("No sandbox is configured");
         const snapshot = await treeSnapshot(current, true, true);
@@ -1043,9 +1045,17 @@ export async function createLocalWorkspaceProvider(
             await place(file.path, file.data, 0o644);
           const timeoutMs = Math.min(request.timeoutMs, limits.maxExecutionMs);
           const controller = new AbortController();
+          const completion = createDeferred();
+          const active: ActiveRun = {
+            controller,
+            done: completion.promise,
+            resolveDone: completion.resolve,
+          };
+          activeRuns.set(current.workspace_id, active);
           const abort = (): void => controller.abort(request.signal?.reason);
           request.signal?.addEventListener("abort", abort, { once: true });
           if (request.signal?.aborted) abort();
+          if (closed) controller.abort(new Error("Provider closed"));
           try {
             const result = await options.sandbox.run({
               workspaceDir: copy,
@@ -1079,6 +1089,8 @@ export async function createLocalWorkspaceProvider(
             };
           } finally {
             request.signal?.removeEventListener("abort", abort);
+            activeRuns.delete(current.workspace_id);
+            active.resolveDone();
           }
         } finally {
           await rm(copy, { recursive: true, force: true });
@@ -1624,8 +1636,11 @@ export async function createLocalWorkspaceProvider(
     ...provider,
     prepare: (...args) => track(() => provider.prepare(...args)),
     read: (...args) => track(() => provider.read(...args)),
+    search: (...args) => track(() => provider.search(...args)),
     write: (...args) => track(() => provider.write(...args)),
     remove: (...args) => track(() => provider.remove(...args)),
+    runCheck: (...args) => track(() => provider.runCheck(...args)),
+    exportPatch: (...args) => track(() => provider.exportPatch(...args)),
     execute: (...args) => track(() => provider.execute(...args)),
     checkpoint: (...args) => track(() => provider.checkpoint(...args)),
     restore: (...args) => track(() => provider.restore(...args)),

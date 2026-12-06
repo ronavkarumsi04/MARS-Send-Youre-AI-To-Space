@@ -37,7 +37,7 @@ import {
   WorkspaceNotFoundError,
   WorkspacePolicyError,
 } from "../src";
-import { isIgnored, isSecret } from "../src/paths";
+import { isIgnored, isSecret, resolveSafePath } from "../src/paths";
 import {
   isValidArgv,
   MAX_COMMAND_ARG_BYTES,
@@ -2731,6 +2731,143 @@ test("exportPatch reconstructs a BOM-only edit over a dirty git baseline byte fo
     expect(await gitStatus(fixture.sourceRoot)).toBe(fixture.initialGitStatus);
   } finally {
     await fixture.close();
+  }
+});
+
+test("resolveSafePath rejects traversal, absolute paths, backslashes, and relative roots", async () => {
+  const root = await mkdtemp(join(tmpdir(), "mars-safe-path-"));
+  try {
+    for (const bad of [
+      "../escape.txt",
+      "a/../../escape.txt",
+      "/etc/passwd",
+      "a\\..\\escape.txt",
+      "a//b",
+      ".",
+      "",
+    ]) {
+      await expect(resolveSafePath(root, bad)).rejects.toBeInstanceOf(
+        WorkspacePolicyError,
+      );
+    }
+    await expect(
+      resolveSafePath("relative/root", "ok.txt"),
+    ).rejects.toBeInstanceOf(WorkspacePolicyError);
+    expect(await resolveSafePath(root, "src/ok.txt")).toBe(
+      join(root, "src", "ok.txt"),
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("Docker sandbox short-circuits pre-aborted signals without spawning docker", async () => {
+  const sandbox = createDockerSandbox({
+    image: `mars-sandbox@sha256:${"a".repeat(64)}`,
+    dockerPath: "/nonexistent/mars-docker-binary",
+  });
+  const controller = new AbortController();
+  controller.abort(new Error("already cancelled"));
+  const workspaceDir = await mkdtemp(join(tmpdir(), "mars-preabort-"));
+  try {
+    const result = await sandbox.run({
+      workspaceDir,
+      argv: ["echo", "hi"],
+      timeoutMs: 1_000,
+      maxOutputBytes: 1024,
+      signal: controller.signal,
+      runId: "preabort-1",
+      labels: {},
+    });
+    expect(result.cancelled).toBe(true);
+    expect(result.timedOut).toBe(false);
+    expect(result.exitCode).toBe(130);
+    expect(result.stdout.byteLength).toBe(0);
+    expect(result.stderr.byteLength).toBe(0);
+  } finally {
+    await rm(workspaceDir, { recursive: true, force: true });
+  }
+});
+
+test("runCheck rejects invalid timeouts and close aborts an in-flight runCheck before releasing", async () => {
+  const base = await mkdtemp(join(tmpdir(), "mars-runcheck-close-"));
+  const sourceRoot = join(base, "source");
+  const rootDir = join(base, "provider");
+  await mkdir(sourceRoot, { recursive: true });
+  await writeFile(join(sourceRoot, "file.txt"), "hello\n");
+  let started!: () => void;
+  const startedPromise = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  let checkDir = "";
+  let sandboxCancelled = false;
+  const provider = await createLocalWorkspaceProvider({
+    rootDir,
+    sourceRoot,
+    artifacts: createInMemoryArtifactStore(),
+    sandbox: {
+      isolation: "container",
+      async verify() {},
+      async run(request: SandboxRunRequest) {
+        checkDir = request.workspaceDir;
+        started();
+        await new Promise<void>((resolve) => {
+          if (request.signal.aborted) {
+            sandboxCancelled = true;
+            resolve();
+            return;
+          }
+          request.signal.addEventListener(
+            "abort",
+            () => {
+              sandboxCancelled = true;
+              resolve();
+            },
+            { once: true },
+          );
+        });
+        return {
+          exitCode: 130,
+          stdout: new Uint8Array(),
+          stderr: new Uint8Array(),
+          stdoutTruncated: false,
+          stderrTruncated: false,
+          timedOut: false,
+          cancelled: true,
+        };
+      },
+      async cleanup() {},
+    },
+  });
+  try {
+    const workspace = await provider.prepare(context, "task-check-close");
+    for (const badTimeout of [0, -100, Number.NaN, 1.5]) {
+      await expect(
+        provider.runCheck(context, workspace, {
+          argv: ["true"],
+          overlay: [],
+          timeoutMs: badTimeout,
+        }),
+      ).rejects.toBeInstanceOf(WorkspacePolicyError);
+    }
+
+    const pending = provider.runCheck(context, workspace, {
+      argv: ["sleep", "10"],
+      overlay: [],
+      timeoutMs: 5_000,
+    });
+    await startedPromise;
+    expect(existsSync(checkDir)).toBe(true);
+
+    await provider.close();
+    const result = await pending;
+    expect(sandboxCancelled).toBe(true);
+    expect(result.cancelled).toBe(true);
+    expect(result.exit_code).toBe(130);
+    expect(existsSync(checkDir)).toBe(false);
+  } finally {
+    await provider.close();
+    await rm(base, { recursive: true, force: true });
   }
 });
 
