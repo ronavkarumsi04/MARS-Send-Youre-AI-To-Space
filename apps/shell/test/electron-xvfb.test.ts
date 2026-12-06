@@ -1301,6 +1301,11 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
         "window.marsUITest.legacyFallbacks > 0",
         "legacy describe fallback",
       );
+      await waitForCondition(
+        cdp,
+        "window.marsUITest.legacyListFallbacks > 0",
+        "legacy task list fallback after an unavailable metadata response",
+      );
       await cdp.evaluate(
         "document.querySelector('[aria-label=\"New session\"]').click()",
       );

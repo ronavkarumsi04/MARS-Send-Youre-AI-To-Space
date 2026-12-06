@@ -434,7 +434,9 @@ export function createDesktopUI(host: DesktopHost) {
           ),
           bridge["tasks.list"]({ include_session_metadata: true }).then(
             (result) =>
-              !result.ok && result.error.kind === "protocol"
+              !result.ok &&
+              (result.error.kind === "protocol" ||
+                result.error.kind === "unavailable")
                 ? bridge["tasks.list"]({})
                 : result,
           ),

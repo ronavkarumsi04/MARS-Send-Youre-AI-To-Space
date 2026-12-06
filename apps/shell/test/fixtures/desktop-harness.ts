@@ -56,6 +56,7 @@ let changed: (() => void) | undefined;
 let paidOutputRate = 15;
 let legacyPricing = false;
 let legacyFallbacks = 0;
+let legacyListFallbacks = 0;
 const chats: AssistantSession[] = [
   {
     id: "01234567-89ab-4cde-8fab-0123456789ab",
@@ -157,10 +158,12 @@ const bridge = {
       },
     };
   },
-  "tasks.list": async () => ({
-    ok: true,
-    result: structuredClone(fixture.tasks),
-  }),
+  "tasks.list": async (params: ParamsFor<"tasks.list">) => {
+    if (legacyPricing && params.include_session_metadata)
+      return bridgeFailure("unavailable");
+    if (legacyPricing) legacyListFallbacks++;
+    return { ok: true, result: structuredClone(fixture.tasks) };
+  },
   "tasks.verification": async ({
     task_id,
   }: ParamsFor<"tasks.verification">) => ({
@@ -244,6 +247,7 @@ declare global {
       setPaidOutputRate(value: number): void;
       useLegacyHost(): void;
       legacyFallbacks: number;
+      legacyListFallbacks: number;
       changeProject(name: string): void;
     };
   }
@@ -256,6 +260,9 @@ window.marsUITest = {
   starts,
   get legacyFallbacks() {
     return legacyFallbacks;
+  },
+  get legacyListFallbacks() {
+    return legacyListFallbacks;
   },
   useLegacyHost() {
     legacyPricing = true;
