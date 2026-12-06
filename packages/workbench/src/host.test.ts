@@ -1126,7 +1126,7 @@ test("host exposes scoped session tools by default and auto-starts a free sessio
         folder_name: "Spoofed",
       }),
     ).rejects.toMatchObject({ code: "forbidden" });
-    expect(await api.listFolders(context(), { bot_id: "other" })).toEqual([]);
+    expect(await api.listFolders(context(), "other")).toEqual([]);
     await expect(
       tools.create({
         title: "Paid",
@@ -1252,7 +1252,7 @@ test("personal sessions cannot claim a bot identity through runtime tools", asyn
     await expect(
       tools.folders({ action: "create", name: "Spoofed" }),
     ).rejects.toMatchObject({ code: "forbidden" });
-    expect(await api.listFolders(context(), { bot_id: "bot" })).toEqual([]);
+    expect(await api.listFolders(context(), "bot")).toEqual([]);
     expect(await api.list(context())).toHaveLength(1);
   } finally {
     await api.close();
