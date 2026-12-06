@@ -245,10 +245,15 @@ export function createOmniRouteProcess(
     if (running) {
       child.kill("SIGTERM");
       const grace = options.shutdownGraceMs ?? 5_000;
+      let graceTimer: ReturnType<typeof setTimeout> | undefined;
       const settled = await Promise.race([
         child.exited.then(() => true),
-        sleep(grace).then(() => false),
-      ]);
+        new Promise<boolean>((resolve) => {
+          graceTimer = setTimeout(() => resolve(false), grace);
+        }),
+      ]).finally(() => {
+        clearTimeout(graceTimer);
+      });
       if (!settled) {
         child.kill("SIGKILL");
         await child.exited;

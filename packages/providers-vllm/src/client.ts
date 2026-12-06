@@ -120,18 +120,22 @@ export class VllmClient {
 
   private json(path: string): Promise<unknown> {
     return this.request("GET", path, undefined, async (response) => {
-      if (response.status === 401 || response.status === 403)
+      if (response.status === 401 || response.status === 403) {
+        await response.body?.cancel().catch(() => undefined);
         throw new VllmError(
           "unauthorized",
           `vLLM refused ${path} (HTTP ${response.status}).`,
           response.status,
         );
-      if (!response.ok)
+      }
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => undefined);
         throw new VllmError(
           "http_error",
           `vLLM answered ${path} with HTTP ${response.status}.`,
           response.status,
         );
+      }
       try {
         return await response.json();
       } catch {
