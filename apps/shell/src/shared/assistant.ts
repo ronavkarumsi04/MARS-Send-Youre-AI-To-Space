@@ -1,7 +1,9 @@
 import { z } from "zod";
 import { ActionSchema } from "../gen-ui/registry";
+import type { ModelHealth, SetupSummary } from "./setup";
 
 export const ASSISTANT_CHANNEL = "mars-shell:assistant";
+export const ASSISTANT_SETUP_CHANNEL = "mars-shell:assistant-setup";
 export const ASSISTANT_DELTA = "mars-shell:assistant-delta";
 export const MAX_ASSISTANT_REPLY = 32_000;
 const interaction = z
@@ -52,11 +54,21 @@ export type AssistantResult =
       sessions: AssistantSession[];
       configured: boolean;
       canConfigure: boolean;
+      health?: ModelHealth;
+      setup?: SetupSummary;
     }
-  | { ok: false; error: string; reloadHistory?: boolean };
+  | {
+      ok: false;
+      error: string;
+      reloadHistory?: boolean;
+      health?: ModelHealth;
+      setup?: SetupSummary;
+    };
 export type AssistantApi = {
-  onModelChanged?(refresh: () => void): void;
+  onWorkbenchChanged?(refresh: () => void): void;
   onDelta?(receive: (delta: AssistantDelta) => void): () => void;
   request(payload: AssistantRequest): Promise<AssistantResult>;
+  /** The local setup journal summary, read without Chat history. */
+  setup?(): Promise<SetupSummary | undefined>;
 };
 export type AssistantDelta = { streamId: string; text: string };

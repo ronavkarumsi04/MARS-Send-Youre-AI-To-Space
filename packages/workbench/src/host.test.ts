@@ -79,7 +79,7 @@ import {
 } from "./host";
 import { HostCheckDefinitionSchema } from "./host-checks";
 import type { WorkbenchMemory } from "./memory-context";
-import type { DiffResult } from "./protocol.js";
+import { DescribeResultSchema, type DiffResult } from "./protocol.js";
 import type { WorkbenchResearch } from "./research-context";
 import { MAX_RESPONSE_BYTES } from "./server";
 import type { WorkbenchSkills } from "./skills-context";
@@ -121,6 +121,53 @@ test("workbench event revision matches the package version", async () => {
     new URL("../package.json", import.meta.url),
   ).json();
   expect(WORKBENCH_PACKAGE_VERSION).toBe(manifest.version);
+});
+
+test("describe exposes only configured paid-model token rates, preserving unknown prices", async () => {
+  const f = await fixture();
+  const base = f.registry.models[0];
+  if (!base) throw new Error("Missing model fixture");
+  const registry = f.registry.extend({
+    models: [
+      {
+        ...base,
+        id: "fixture/paid",
+        providerId: "fixture",
+        pricing: { free: false, inputPerMTokUsd: 3, outputPerMTokUsd: 15 },
+      },
+      {
+        ...base,
+        id: "fixture/unknown",
+        providerId: "fixture",
+        pricing: { free: false, inputPerMTokUsd: 0 },
+      },
+    ],
+  });
+  const api = await f.makeHost(registry);
+  cleanup.push(() => api.close());
+  // A strict pre-pricing client must still accept the default handshake.
+  const legacyDescription = await api.describe();
+  expect("paid_models" in legacyDescription).toBe(false);
+  expect(() =>
+    DescribeResultSchema.omit({ paid_models: true }).parse(legacyDescription),
+  ).not.toThrow();
+  expect(
+    (await api.describe({ include_paid_models: true })).paid_models,
+  ).toEqual([
+    {
+      model_id: "fixture/paid",
+      provider_id: "fixture",
+      input_per_million_usd: 3,
+      output_per_million_usd: 15,
+    },
+    {
+      model_id: "fixture/unknown",
+      provider_id: "fixture",
+      input_per_million_usd: 0,
+      output_per_million_usd: null,
+    },
+  ]);
+  expect(f.sessions).toHaveLength(0);
 });
 
 test("read-only describe and inspect expose offline metadata without launching a runtime", async () => {
@@ -1711,6 +1758,109 @@ test("shutdown during queued steering delivery leaves the instruction available 
   await required(f.sessions[2]).disposed;
   await replacement.close();
 });
+
+test("paid launch rejects a quote from a previous host before any execution", async () => {
+  const f = await fixture();
+  const file = join(f.root, ".mars", "models.json");
+  const config = JSON.parse(await Bun.file(file).text());
+  config.models[0].pricing = {
+    free: false,
+    inputPerMTokUsd: 3,
+    outputPerMTokUsd: 30,
+  };
+  config.policy = { allowPaid: true };
+  await writeFile(file, JSON.stringify(config));
+  const registry = await loadModelRegistry({
+    cwd: f.root,
+    home: f.root,
+    env: { FIXTURE_KEY: "dummy-not-live" },
+  });
+  const api = await f.makeHost(registry);
+  cleanup.push(() => api.close());
+  const paid = task();
+  paid.budget.max_usd = 5;
+  await api.create(context(), paid);
+  const params = {
+    task_id: "task",
+    expected_revision: 0,
+    model_id: "fixture/free",
+    approvals: { read: true, write: false, execute: false },
+    approved_model_pricing: {
+      model_id: "fixture/free",
+      provider_id: "fixture",
+      input_per_million_usd: 3,
+      output_per_million_usd: 15,
+    },
+  };
+  await expect(api.start(context(), params)).rejects.toMatchObject({
+    code: "conflict",
+  });
+  expect((await api.inspect(context(), "task")).status).toBe("pending");
+  expect(f.sessions).toHaveLength(0);
+  await api.start(context(), {
+    ...params,
+    approved_model_pricing: {
+      ...params.approved_model_pricing,
+      output_per_million_usd: 30,
+    },
+  });
+  expect(f.sessions).toHaveLength(1);
+  required(f.sessions[0]).finish("completed");
+  await required(f.sessions[0]).disposed;
+});
+
+test.each([
+  ["input", { free: false, outputPerMTokUsd: 15 }],
+  ["output", { free: false, inputPerMTokUsd: 3 }],
+  ["both", { free: false }],
+] as const)(
+  "paid launch with removed %s rates returns conflict before execution",
+  async (_removed, pricing) => {
+    const f = await fixture();
+    const file = join(f.root, ".mars", "models.json");
+    const config = JSON.parse(await Bun.file(file).text());
+    config.models[0].pricing = pricing;
+    config.policy = { allowPaid: true };
+    await writeFile(file, JSON.stringify(config));
+    const registry = await loadModelRegistry({
+      cwd: f.root,
+      home: f.root,
+      env: { FIXTURE_KEY: "dummy-not-live" },
+    });
+    const api = await f.makeHost(registry);
+    cleanup.push(() => api.close());
+    const paid = task();
+    paid.budget.max_usd = 5;
+    await api.create(context(), paid);
+    const params = {
+      task_id: "task",
+      expected_revision: 0,
+      model_id: "fixture/free",
+      approvals: { read: true, write: false, execute: false },
+    };
+    await expect(
+      api.start(context(), {
+        ...params,
+        approved_model_pricing: {
+          model_id: "fixture/free",
+          provider_id: "fixture",
+          input_per_million_usd: 3,
+          output_per_million_usd: 15,
+        },
+      }),
+    ).rejects.toMatchObject({ code: "conflict" });
+    // Legacy callers without a quote retain the model eligibility error.
+    await expect(api.start(context(), params)).rejects.toMatchObject({
+      code: "model_unavailable",
+    });
+    expect(await api.inspect(context(), "task")).toMatchObject({
+      status: "pending",
+      revision: 0,
+    });
+    expect(f.prepareCalls).toBe(0);
+    expect(f.sessions).toHaveLength(0);
+  },
+);
 
 test("usage never misrepresents a paid budget reservation as measured billing", async () => {
   const f = await fixture();
@@ -6477,7 +6627,10 @@ async function hostCheckFixture() {
       workspace,
       exit_code: exitCode,
       stdout: new TextEncoder().encode(exitCode ? "1 fail" : "1 pass"),
-      stderr: new Uint8Array(),
+      stderr: exitCode
+        ? new TextEncoder().encode(`Diagnostic path: ${f.root}/test`)
+        : new Uint8Array(),
+      output_truncated: exitCode !== 0,
       timed_out: false,
       cancelled: false,
     };
@@ -6588,6 +6741,27 @@ test("a protected host check binds its verdict to the exact patch bytes; a faili
   const failed = await runHostCheckTask(f, api, "task-2", 1);
   expect(failed.state).toBe("failed");
   expect(failed.reasons.join(" ")).toContain("exited 1");
+  expect(failed.record?.checks[0]?.reason).toBe("Host check sum-test exited 1");
+  expect(failed).not.toHaveProperty("check_logs");
+  expect(failed.record?.checks[0]).not.toHaveProperty("output_tail");
+  const standardVerdict = JSON.stringify(failed);
+  expect(standardVerdict).not.toContain(f.root);
+  expect(standardVerdict).not.toContain("1 fail");
+  expect(standardVerdict).not.toContain("Diagnostic path");
+  const failedReview = await api.verification(context(), "task-2", true);
+  expect(failedReview.check_logs).toEqual([
+    {
+      run_id: required(failed.record ?? undefined).run_id,
+      checks: [
+        {
+          check_index: 0,
+          output_tail: "1 fail\nDiagnostic path: [redacted]/test",
+          capture_truncated: true,
+        },
+      ],
+    },
+  ]);
+  expect(failedReview.record).toEqual(failed.record);
 
   setExit(0);
   f.diffFiles = [
@@ -6620,13 +6794,17 @@ test("export returns the exact verified patch bytes and refuses a moved revision
   const { f, host } = await hostCheckFixture();
   const patchText = () => f.diffFiles.map((file) => file.patch).join("");
   const api = await host({
-    async exportPatch(_context, workspace) {
+    async exportPatch(_context, workspace, options) {
       return {
         workspace,
         patch: new TextEncoder().encode(patchText()),
         files: f.diffFiles.length,
         round_trip: { status: "passed", reason: null },
         unsupported: [],
+        ...(options?.compareSourceBaseline
+          ? { source_baseline: "mismatch" }
+          : {}),
+        ...(options?.destination ? { destination: "inside_source" } : {}),
       };
     },
   });
@@ -6659,6 +6837,8 @@ test("export returns the exact verified patch bytes and refuses a moved revision
     task_id: "task",
     expected_revision: "r1",
     expected_patch_sha256: sha,
+    review_handoff: true,
+    review_destination: "/fixture/source",
   });
   expect((await f.store.inspect(context(), "task")).revision).toBe(before);
   expect(exported).toMatchObject({
@@ -6667,8 +6847,28 @@ test("export returns the exact verified patch bytes and refuses a moved revision
     verified: true,
     files: 1,
     round_trip: { status: "passed", reason: null },
+    handoff: {
+      source_baseline: "mismatch",
+      destination: "inside_source",
+      verdict: {
+        run_id: view.record?.run_id,
+        patch_sha256: sha,
+        checks: [{ status: "passed" }],
+      },
+    },
   });
+  expect(JSON.stringify(exported)).not.toContain("output_tail");
   expect(exported.artifact.sha256).toBe(sha);
+  const operations: string[] = [];
+  for await (const event of f.store.events(context(), "task")) {
+    if (event.event_type !== "tool.completed") continue;
+    const bytes = await f.store.artifacts.get(context(), event.payload);
+    const payload = JSON.parse(new TextDecoder().decode(bytes));
+    if (typeof payload?.operation === "string")
+      operations.push(payload.operation);
+  }
+  expect(operations).toContain("patch.prepared_for_handoff");
+  expect(operations).not.toContain("patch.exported");
   // `ignoreBOM` so the leading U+FEFF is compared rather than stripped.
   expect(
     new TextDecoder("utf-8", { ignoreBOM: true }).decode(

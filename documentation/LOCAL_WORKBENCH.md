@@ -59,6 +59,12 @@ The provider runs commands non-root, without network, with read-only container r
 
 `tasks.evidence` returns Watch verify records only. Pass `include_host_verification: true` to also receive `host_verification` (the `tasks.verification` view), so Watch assurance and host required-check verdicts arrive in one response but stay separate fields; older hosts reject the parameter.
 
+The desktop requests `tasks.verification` with `include_check_logs: true` to read recent redacted sandbox output tails separately from the verdict. Standard verification responses and stored verdict records keep their original shape.
+
+The desktop Save action requests `tasks.export` with `review_handoff: true`. It requires a stored passing verdict that names the exact patch SHA-256 and a successful baseline round trip. The local provider compares the included source files, executable bits and directories against the original task snapshot, not just the Git commit ID: uncommitted changes present at launch are part of the baseline, and workspace exclusions are not compared. The desktop blocks saving if that comparison fails or is unavailable. The exported receipt describes the snapshot comparison at save time; it is not proof the checkout stayed unchanged afterward. Recheck applicability in Git before applying.
+
+The host records native handoff preparation separately from standard exports. Preparation makes the patch available to the desktop but cannot confirm that the local files were saved, so it does not make a task eligible for training.
+
 ### Repeat the live CSV bug-fix smoke
 
 On a non-root Linux account with Docker access, install the repo's pinned Bun

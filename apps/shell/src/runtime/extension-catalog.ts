@@ -1,4 +1,5 @@
 export const EXTENSION_CHANNEL = "mars-shell:extensions";
+export const EXTENSIONS_CHANGED = "mars-shell:extensions-changed";
 
 export interface Extension {
   id: string;
@@ -220,10 +221,15 @@ export const CATALOG: CatalogEntry[] = [
   ),
 ];
 
-export type ExtensionView = Extension & { installed: boolean };
+export type ExtensionView = Extension & {
+  installed: boolean;
+  removable: boolean;
+};
 export interface DesktopExtensions {
+  onChanged?(refresh: () => void): () => void;
   list(): Promise<ExtensionView[]>;
   install(id: string): Promise<"installed" | "cancelled" | "unavailable">;
+  remove(id: string): Promise<"removed" | "cancelled" | "unavailable">;
 }
 export function findExtension(id: unknown) {
   return CATALOG.find((entry) => entry.id === id);

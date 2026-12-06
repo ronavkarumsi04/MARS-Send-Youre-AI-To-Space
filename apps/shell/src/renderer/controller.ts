@@ -11,6 +11,7 @@ import { StreamRenderer } from "../gen-ui/StreamRenderer";
 import { describeAction, type Interaction } from "../gen-ui/useGenUIActions";
 import type { AssistantApi } from "../shared/assistant";
 import type { BridgeError, BridgeResult, ShellBridge } from "../shared/methods";
+import type { PatchHandoffApi } from "../shared/patch-handoff";
 import {
   TEAM_CHAT_MAX_MESSAGE_CHARS,
   TEAM_CHAT_MAX_SEARCH_CHARS,
@@ -20,7 +21,7 @@ import type { AssistantViewState } from "./assistant-view";
 import type { ShellDocument, ShellElement } from "./dom";
 import type { ExtensionState, ExtensionsApi } from "./extensions-view";
 import type { TeamChatViewState } from "./team-chat-view";
-import { verifyArtifact } from "./verify";
+import { sha256Hex, verifyArtifact } from "./verify";
 import {
   type ApprovalsState,
   type ArtifactView,
@@ -29,6 +30,7 @@ import {
   HEADING_FOCUS_KEY,
   type LaunchCardState,
   MAX_REQUIRED_CHECKS,
+  patchExportBlocker,
   renderShell,
   type ShellState,
   type WorkspacePage,
@@ -145,6 +147,7 @@ export function createController(
   assistant?: AssistantApi,
   extensions?: ExtensionsApi,
   scheduleRefresh?: (tick: () => void, delay: number) => () => void,
+  patchHandoff?: PatchHandoffApi,
 ) {
   let extensionState: ExtensionState = {
     items: [],
@@ -332,13 +335,20 @@ export function createController(
         page = next;
         closeTeamChat();
         if (next === "extensions") void refreshExtensions();
+        if (next === "settings") void refreshSetup();
         render();
         if (next === "extensions") libraryScroller()?.focus();
       },
       extensions: {
         ...extensionState,
         onRefresh: () => void refreshExtensions(),
-        onInstall: (id) => void refreshExtensions(id),
+        onInstall: (id) => void refreshExtensions({ action: "install", id }),
+        ...(extensions?.remove
+          ? {
+              onRemove: (id: string) =>
+                void refreshExtensions({ action: "remove", id }),
+            }
+          : {}),
         hasTaskDraft: Boolean(composer.request || composer.criteria),
         onDraftTask: (example) => {
           if (!composer.request && !composer.criteria)
@@ -412,7 +422,14 @@ export function createController(
               onNew: () => selectChat(globalThis.crypto.randomUUID()),
               onSelect: selectChat,
               onTask: (text) => {
-                composer = { ...composer, request: text };
+                if (text && text !== composer.request.trim())
+                  composer = {
+                    ...composer,
+                    request: text,
+                    replacedRequest: composer.request.trim()
+                      ? composer.request
+                      : composer.replacedRequest,
+                  };
                 page = "tasks";
                 render();
               },
@@ -469,7 +486,8 @@ export function createController(
           "modelChoice" in patch ||
           "paidModelConsent" in patch ||
           "error" in patch ||
-          "submitting" in patch
+          "submitting" in patch ||
+          "replacedRequest" in patch
         ) {
           render();
           if (keepSubmitVisible)
@@ -522,6 +540,7 @@ export function createController(
       onSteerTask: (instruction) => void handleSteerTask(instruction),
       onCancelTask: () => void handleCancelTask(),
       onExportPatch: () => void handleExportPatch(),
+      ...(patchHandoff ? { onSavePatch: () => void handleSavePatch() } : {}),
     };
     const scrollPanes = () =>
       Array.from(root.querySelectorAll("[data-scroll-key]"));
@@ -586,6 +605,9 @@ export function createController(
     const matched = keyed(focusKey);
     const target =
       matched ??
+      (focusKey.startsWith("remove-extension-")
+        ? keyed(focusKey.slice("remove-".length))
+        : undefined) ??
       (focusKey === "workbench-retry"
         ? (keyed("refresh") ?? keyed("assistant-input"))
         : undefined) ??
@@ -612,6 +634,16 @@ export function createController(
     }
   };
 
+  const refreshSetup = async () => {
+    if (!assistant?.setup) return;
+    try {
+      const setup = await assistant.setup();
+      if (!setup || disposed) return;
+      assistantState = { ...assistantState, setup };
+      if (page === "settings") render();
+    } catch {}
+  };
+
   const loadAssistant = async () => {
     if (!assistant) return;
     const version = historyVersion;
@@ -626,7 +658,7 @@ export function createController(
         cardDrafts.clear();
         if (result.workspace !== draftWorkspace) assistantDrafts.clear();
         draftWorkspace = result.workspace;
-        assistantState = emptyAssistant();
+        assistantState = { ...emptyAssistant(), setup: assistantState.setup };
         if (suspendedDraft?.workspace === result.workspace)
           assistantState = {
             ...assistantState,
@@ -655,6 +687,8 @@ export function createController(
           : {}),
         configured: result.configured,
         canConfigure: result.canConfigure,
+        health: result.health,
+        setup: result.setup ?? assistantState.setup,
         loading: false,
         ...(changed
           ? {
@@ -680,6 +714,7 @@ export function createController(
       scopeGeneration++;
       assistantState = {
         ...emptyAssistant(),
+        setup: assistantState.setup,
         loading: false,
         error:
           error instanceof Error
@@ -704,32 +739,58 @@ export function createController(
     render();
   };
 
-  const refreshExtensions = async (installId?: string) => {
+  let libraryChanged = false;
+  const refreshExtensions = async (change?: {
+    action: "install" | "remove";
+    id: string;
+  }) => {
     if (!extensions || extensionState.busy) return;
-    extensionAnchorId = installId;
+    const removing = change?.action === "remove";
+    extensionAnchorId = change?.id;
     extensionState = {
       ...extensionState,
       busy: true,
-      notice: installId
-        ? "Review this addition in the confirmation window."
+      notice: change
+        ? `Review this ${removing ? "removal" : "addition"} in the confirmation window.`
         : "Loading verified library…",
     };
     render();
     try {
-      const outcome = installId
-        ? await extensions.install(installId)
-        : undefined;
-      const items = await extensions.list();
+      let outcome:
+        | "installed"
+        | "removed"
+        | "cancelled"
+        | "unavailable"
+        | undefined;
+      if (change) {
+        try {
+          outcome = removing
+            ? ((await extensions.remove?.(change.id)) ?? "unavailable")
+            : await extensions.install(change.id);
+        } catch {
+          outcome = "unavailable";
+        }
+      }
+      let items: ExtensionState["items"];
+      do {
+        libraryChanged = false;
+        items = await extensions.list();
+        if (disposed) return;
+      } while (libraryChanged && page === "extensions");
       const notice =
         outcome === "cancelled"
           ? "Nothing changed."
           : outcome === "unavailable"
-            ? "Could not add this extension. Review the project and retry."
-            : outcome === "installed"
-              ? "Added to this project."
-              : items.length
-                ? "Review the permissions, then choose Add to project."
-                : "No verified extensions are available for this project.";
+            ? removing
+              ? "Could not confirm removal; refresh the library."
+              : "Could not add this extension. Review the project and retry."
+            : outcome === "removed"
+              ? "Removed from this project."
+              : outcome === "installed"
+                ? "Added to this project."
+                : items.length
+                  ? "Review the permissions, then choose Add to project."
+                  : "No verified extensions are available for this project.";
       extensionState = { items, notice, busy: false, available: true };
     } catch {
       extensionState = {
@@ -742,9 +803,12 @@ export function createController(
     }
     render();
     if (
-      installId &&
+      change &&
       page === "extensions" &&
-      doc.activeElement?.getAttribute(FOCUS_KEY) === `extension-${installId}`
+      (doc.activeElement?.getAttribute(FOCUS_KEY) ===
+        `extension-${change.id}` ||
+        doc.activeElement?.getAttribute(FOCUS_KEY) ===
+          `remove-extension-${change.id}`)
     )
       doc.activeElement.scrollIntoView?.({ block: "nearest" });
   };
@@ -819,13 +883,21 @@ export function createController(
             ...assistantState,
             sessions: result.sessions,
             configured: result.configured,
+            health: result.health,
+            setup: result.setup ?? assistantState.setup,
             draft:
               !interaction && assistantState.activeId === activeId
                 ? ""
                 : assistantState.draft,
             busy: false,
           }
-        : { ...assistantState, busy: false, error: result.error };
+        : {
+            ...assistantState,
+            busy: false,
+            error: result.error,
+            health: result.health ?? assistantState.health,
+            setup: result.setup ?? assistantState.setup,
+          };
     } catch {
       if (scopeGeneration !== generation) return;
       assistantState = {
@@ -1638,14 +1710,11 @@ export function createController(
     )
       return;
     const expectedPatchSha = verification.patch_sha256 ?? null;
-    if (
-      verification.state !== "verified" ||
-      !verification.candidate?.revision ||
-      !expectedPatchSha
-    ) {
+    const blocker = patchExportBlocker(state);
+    if (blocker || !verification.candidate?.revision || !expectedPatchSha) {
       patchExport = {
         busy: false,
-        error: "Host verification must be Verified before exporting.",
+        error: blocker ?? "Verification does not identify the current patch.",
       };
       render();
       return;
@@ -1717,6 +1786,7 @@ export function createController(
         patchText,
       };
       patchExport = nextExport;
+      if (page === "settings") void refreshSetup();
       render();
     } catch (error) {
       if (patchExport !== pending) return;
@@ -1726,6 +1796,64 @@ export function createController(
       };
       render();
     }
+  };
+
+  const handleSavePatch = async () => {
+    const task = state.selectedTask;
+    const verification = state.verification;
+    const diff = state.diff;
+    const revision = verification?.candidate?.revision;
+    const digest = verification?.patch_sha256;
+    if (
+      !patchHandoff ||
+      !task ||
+      selectedId !== task.task_id ||
+      !diff ||
+      !revision ||
+      !digest ||
+      patchExport.busy ||
+      patchExportBlocker(state) ||
+      verification.record?.patch_sha256 !== digest
+    )
+      return;
+    const pending: ExportViewState = { ...patchExport, busy: true };
+    delete pending.handoff;
+    patchExport = pending;
+    render();
+    try {
+      const bytes = new TextEncoder().encode(
+        diff.files.map((file) => file.patch).join(""),
+      );
+      const reviewedSha = await sha256Hex(bytes, globalThis.crypto.subtle);
+      if (patchExport !== pending) return;
+      const handoff =
+        reviewedSha === digest
+          ? await patchHandoff.save({
+              task_id: task.task_id,
+              expected_revision: revision,
+              expected_patch_sha256: digest,
+            })
+          : {
+              status: "blocked" as const,
+              reason:
+                "The diff does not match the verified patch. Refresh the review and rerun the checks if the mismatch remains.",
+            };
+      if (patchExport !== pending) return;
+      patchExport = { ...pending, busy: false, handoff };
+      if (handoff.status === "saved" && page === "settings")
+        void refreshSetup();
+    } catch {
+      if (patchExport !== pending) return;
+      patchExport = {
+        ...pending,
+        busy: false,
+        handoff: {
+          status: "blocked",
+          reason: "Patch handoff is unavailable. Try again.",
+        },
+      };
+    }
+    render();
   };
 
   const loadEvents = async (
@@ -1859,9 +1987,17 @@ export function createController(
       );
       if (disposed || loadRequested) return;
       const [verification, diff, evidence, events] = await Promise.all([
-        optionalValue(() =>
-          value(bridge["tasks.verification"]({ task_id: selected.task_id })),
-        ),
+        optionalValue(async () => {
+          const params = { task_id: selected.task_id };
+          if (patchHandoff) {
+            const review = await bridge["tasks.verification"]({
+              ...params,
+              include_check_logs: true,
+            });
+            if (review.ok) return review.result;
+          }
+          return value(bridge["tasks.verification"](params));
+        }),
         optionalValue(() =>
           value(bridge["tasks.diff"]({ task_id: selected.task_id })),
         ),
@@ -2078,7 +2214,13 @@ export function createController(
     while (loadPromise) await loadPromise;
   };
 
+  const unsubscribeLibrary = extensions?.onChanged?.(() => {
+    if (disposed || page !== "extensions" || teamState.open) return;
+    if (extensionState.busy) libraryChanged = true;
+    else void refreshExtensions();
+  });
   const dispose = () => {
+    unsubscribeLibrary?.();
     disposed = true;
     unsubscribeAssistant?.();
     loadRequested = false;

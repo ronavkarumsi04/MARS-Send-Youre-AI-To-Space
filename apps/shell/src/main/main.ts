@@ -8,9 +8,10 @@ import {
   ipcMain,
   Menu,
   protocol,
+  safeStorage,
   session,
+  shell,
 } from "electron";
-import { MODEL_CHANGED } from "../shared/desktop-model";
 import { createAssistant } from "./assistant";
 import { explicitConnection, resolveConnection } from "./connection";
 import { createDesktop } from "./desktop";
@@ -18,15 +19,21 @@ import {
   registerAssistantBridge,
   registerBridge,
   registerClipboardBridge,
+  registerPatchHandoff,
   registerTeamChatBridge,
 } from "./ipc";
+import { createPatchHandoff } from "./patch-handoff";
 import {
   appResponseHeaders,
   resolveAppAsset,
   SHELL_WEB_PREFERENCES,
 } from "./security";
-import { createReconnectingBridge } from "./session";
+import {
+  createManagedWorkbenchBridge,
+  createReconnectingBridge,
+} from "./session";
 import { layoutPath, loadWindowLayout, saveWindowLayout } from "./settings";
+import { createSetupJournal, observeBridge } from "./setup-journal";
 import { createTeamChatBridge } from "./team-chat-bridge";
 import { createLoopbackTransport } from "./transport";
 
@@ -111,6 +118,10 @@ app.on("ready", async () => {
   });
 
   const filePath = layoutPath(app.getPath("home"));
+  const journal = createSetupJournal(
+    join(app.getPath("userData"), "setup-journal.json"),
+  );
+  void journal.mark("opened");
   const saved = await loadWindowLayout(filePath);
   const window = new BrowserWindow({
     title: managed ? "MARS" : "MARS Shell",
@@ -135,10 +146,36 @@ app.on("ready", async () => {
       resolve: () => (desktop ? desktop.resolve() : resolveConnection()),
       makeTransport: (connection) => createLoopbackTransport(connection),
     });
-  let bridge = newBridge();
+  const bridge = createManagedWorkbenchBridge({
+    connect: newBridge,
+    isChanging: () => desktop?.isChanging() ?? false,
+    webContents: window.webContents,
+  });
   registerBridge(
     ipcMain,
-    { call: (method, params) => bridge.call(method, params) },
+    {
+      call: async (method, params) => {
+        const result = await bridge.call(method, params);
+        observeBridge(journal, method, result);
+        return result;
+      },
+    },
+    senderPolicy,
+  );
+  registerPatchHandoff(
+    ipcMain,
+    createPatchHandoff(
+      bridge.currentBridge,
+      async () => {
+        const result = await dialog.showOpenDialog(window, {
+          title: "Save verified patch and check receipt",
+          buttonLabel: "Save handoff here",
+          properties: ["openDirectory"],
+        });
+        return result.canceled ? undefined : result.filePaths[0];
+      },
+      journal,
+    ),
     senderPolicy,
   );
   registerTeamChatBridge(ipcMain, createTeamChatBridge(), senderPolicy);
@@ -146,6 +183,7 @@ app.on("ready", async () => {
     ipcMain,
     createAssistant({
       directory: join(app.getPath("userData"), "assistant-history"),
+      journal,
       context: async () => {
         if (desktop) return desktop.chatContext();
         const connection = await resolveConnection();
@@ -160,11 +198,22 @@ app.on("ready", async () => {
   );
   if (managed) {
     try {
-      desktop = await createDesktop(window, (kind) => {
-        bridge = newBridge();
-        if (kind === "project") window.webContents.reload();
-        else window.webContents.send(MODEL_CHANGED);
-      });
+      desktop = await createDesktop(
+        window,
+        bridge.reconnect,
+        bridge.hasPendingLaunch,
+        {
+          electron: {
+            app,
+            BrowserWindow,
+            dialog,
+            ipcMain,
+            Menu,
+            safeStorage,
+            shell,
+          },
+        },
+      );
     } catch {
       showDesktopStartupError();
       return;

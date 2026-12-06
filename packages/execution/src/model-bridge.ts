@@ -17,6 +17,7 @@ import {
   createAssistantMessageEventStream,
   type Model,
   type SimpleStreamOptions,
+  type ToolCall,
   toolWireSchema,
 } from "@oh-my-pi/pi-ai";
 import { NoEligibleModelError } from "./errors";
@@ -247,6 +248,8 @@ export function createModelBridge(options: ModelBridgeOptions) {
       api: model.api,
       model: model.id,
       provider: model.provider,
+      // The bridge is the SDK provider; keep its reply ID across history rebuilds.
+      responseId: crypto.randomUUID(),
       timestamp: Date.now(),
       stopReason: "stop",
       usage: {
@@ -351,10 +354,7 @@ export function createModelBridge(options: ModelBridgeOptions) {
         let textIndex = -1;
         let emittedText = "";
         let toolCallBytes = 0;
-        const toolCalls: Extract<
-          AssistantMessage["content"][number],
-          { type: "toolCall" }
-        >[] = [];
+        const toolCalls: ToolCall[] = [];
         let done = false;
         stream.push({ type: "start", partial: output });
         const routed: OpenAICompatibleChatRequest = {
@@ -471,12 +471,13 @@ export function createModelBridge(options: ModelBridgeOptions) {
                   1_000_000,
               },
             };
-            output.stopReason = calls.length
-              ? "toolUse"
-              : event.response.finishReason === "length" ||
-                  event.response.finishReason === "max_tokens"
+            output.stopReason =
+              event.response.finishReason === "length" ||
+              event.response.finishReason === "max_tokens"
                 ? "length"
-                : "stop";
+                : calls.length
+                  ? "toolUse"
+                  : "stop";
             if (textIndex >= 0)
               stream.push({
                 type: "text_end",
@@ -488,27 +489,29 @@ export function createModelBridge(options: ModelBridgeOptions) {
           }
         }
         if (!done) throw new Error("Provider stream ended without completion.");
-        for (const toolCall of toolCalls) {
-          const index = output.content.length;
-          output.content.push(toolCall);
-          stream.push({
-            type: "toolcall_start",
-            contentIndex: index,
-            partial: output,
-          });
-          stream.push({
-            type: "toolcall_end",
-            contentIndex: index,
-            toolCall,
-            partial: output,
-          });
+        // Even non-runnable tool blocks on a length stop make the SDK retry.
+        if (output.stopReason === "toolUse") {
+          for (const toolCall of toolCalls) {
+            const index = output.content.length;
+            output.content.push(toolCall);
+            stream.push({
+              type: "toolcall_start",
+              contentIndex: index,
+              partial: output,
+            });
+            stream.push({
+              type: "toolcall_end",
+              contentIndex: index,
+              toolCall,
+              partial: output,
+            });
+          }
         }
         stream.push({
           type: "done",
           reason: output.stopReason as "stop" | "length" | "toolUse",
           message: output,
         });
-        stream.end(output);
       } catch (error) {
         output.stopReason =
           options.signal.aborted || streamOptions?.signal?.aborted
@@ -535,9 +538,9 @@ export function createModelBridge(options: ModelBridgeOptions) {
           reason: output.stopReason,
           error: output,
         });
-        stream.end(output);
       } finally {
         if (ownsReservation) busy = false;
+        stream.end(output);
       }
     })();
     return stream;

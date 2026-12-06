@@ -8,6 +8,7 @@ import {
   VerificationViewSchema,
   WorkbenchDescribeFields,
   WorkbenchInspectFields,
+  WorkbenchPaidModelSchema,
   WorkspaceRefSchema,
 } from "@mars/contracts";
 import { z } from "zod";
@@ -62,6 +63,10 @@ export const DescribeResultSchema = z
   })
   .strict();
 export type DescribeResult = z.infer<typeof DescribeResultSchema>;
+export const DescribeOptionsSchema = z
+  .object({ include_paid_models: z.literal(true).optional() })
+  .strict();
+export type DescribeOptions = z.infer<typeof DescribeOptionsSchema>;
 export const InspectResultSchema = TaskSchema.extend(
   WorkbenchInspectFields,
 ).strict();
@@ -147,6 +152,11 @@ export const StartParamsSchema = z
     expected_revision: revision,
     approvals: ApprovalsSchema,
     model_id: id.optional(),
+    /** Exact token rates approved by a client; the host checks these before starting. */
+    approved_model_pricing: WorkbenchPaidModelSchema.extend({
+      input_per_million_usd: z.number().finite().nonnegative(),
+      output_per_million_usd: z.number().finite().nonnegative(),
+    }).optional(),
     /** Host-run checks fixed at launch, outside the model's control; absent means the run is never verified. */
     required_checks: z.array(RequiredCheckSchema).max(32).optional(),
   })
@@ -162,6 +172,8 @@ export const ExportParamsSchema = z
     task_id: id,
     expected_revision: id,
     expected_patch_sha256: z.string().regex(/^[a-f0-9]{64}$/),
+    review_handoff: z.literal(true).optional(),
+    review_destination: z.string().min(1).max(4096).optional(),
   })
   .strict();
 export type ExportParams = z.infer<typeof ExportParamsSchema>;
@@ -395,7 +407,12 @@ function method<M extends string, P extends z.AnyZodObject>(
 }
 
 export const RpcRequestSchema = z.discriminatedUnion("method", [
-  z.object({ method: z.literal("workbench.describe"), params: empty }).strict(),
+  z
+    .object({
+      method: z.literal("workbench.describe"),
+      params: DescribeOptionsSchema,
+    })
+    .strict(),
   method(
     "tasks.create",
     z
@@ -439,7 +456,10 @@ export const RpcRequestSchema = z.discriminatedUnion("method", [
       .strict(),
   ),
   method("tasks.checkpoint", taskId),
-  method("tasks.verification", taskId),
+  method(
+    "tasks.verification",
+    taskId.extend({ include_check_logs: z.literal(true).optional() }),
+  ),
   method("tasks.export", ExportParamsSchema),
   method(
     "tasks.restore",
