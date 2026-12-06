@@ -1261,7 +1261,7 @@ test("explicit host default overrides a pending bot session's saved model", asyn
     await expect(
       api.start(context(), { ...params, model_id: null }),
     ).resolves.toMatchObject({ status: "running" });
-    expect(required(f.sessions[0]).options.model.id).toBe("fixture/free");
+    expect(required(f.sessions[0]).options.modelId).toBe("fixture/free");
   } finally {
     await api.close();
   }

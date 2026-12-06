@@ -1432,7 +1432,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
         await cdp.evaluate("window.marsUITest.starts.at(-1)"),
       ).toMatchObject({
         model_id: "host-paid-model",
-        skill_ids: ["orbit-planning", "flight-review"],
+        skill_ids: ["flight-review", "orbit-planning"],
         approvals: { read: true, write: true, execute: false },
         approved_model_pricing: {
           model_id: "host-paid-model",
@@ -1512,6 +1512,35 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
           "document.querySelector('.page-content').textContent",
         ),
       ).not.toContain("Validate flight telemetry");
+      await cdp.evaluate(`[...document.querySelectorAll('.bot-row')].find(b=>b.textContent.includes('Mission Control')).click();
+        [...document.querySelectorAll('.page-content button')].find(b=>b.textContent.includes('New bot session')).click()`);
+      await waitForCondition(
+        cdp,
+        `!!document.querySelector('.parent-skills input')`,
+        "parent skills for Mission Control",
+      );
+      expect(
+        await cdp.evaluate(`(()=>{
+          const all=document.querySelector('.parent-skills input');
+          const flight=document.querySelector('.skill-options input[value="flight-review"]');
+          const orbit=document.querySelector('.skill-options input[value="orbit-planning"]');
+          all.click();
+          const result=[all.checked,flight.checked,orbit.checked];
+          flight.click();
+          return [...result,all.checked];
+        })()`),
+      ).toEqual([true, true, false, false]);
+      await cdp.evaluate(`document.querySelector('[aria-label="Session title"]').value='Automatic skills';
+        document.querySelector('[aria-label="Session prompt"]').value='Review telemetry.';
+        [...document.querySelectorAll('[role=dialog] button')].find(b=>b.textContent==='Create and start').click()`);
+      await waitForCondition(
+        cdp,
+        `document.querySelector('.task-title h1')?.textContent==='Automatic skills'`,
+        "launch without explicit skill selection",
+      );
+      expect(
+        await cdp.evaluate(`"skill_ids" in window.marsUITest.starts.at(-1)`),
+      ).toBe(false);
     } finally {
       cdp?.close();
       if (child && child.exitCode === null) child.kill("SIGTERM");
