@@ -1,5 +1,10 @@
 import { h, type ShellDocument, type ShellElement } from "../renderer/dom";
-import { renderCommandPreview, renderPlanChecklist } from "./decisionCards";
+import {
+  renderCommandPreview,
+  renderFileChangeSummary,
+  renderPlanChecklist,
+  renderVerificationSummary,
+} from "./decisionCards";
 import type { Component, GenUIAction, Props } from "./registry";
 import {
   renderWorkbenchCard,
@@ -12,6 +17,7 @@ export type CardDraft = {
   filter?: string;
   sort?: { column: number; direction: 1 | -1 };
   openNotes?: string[];
+  openSnippets?: number[];
 };
 export type CardControls = {
   disabled: boolean;
@@ -29,6 +35,8 @@ const titles = {
   DiffViewer: "Diff preview",
   PlanChecklist: "Plan checklist",
   CommandPreview: "Command preview",
+  VerificationSummary: "Verification summary",
+  FileChangeSummary: "File change summary",
 };
 
 function button(
@@ -316,7 +324,10 @@ export function renderComponent(
     );
   const title = titles[component.name];
   const decisionCard =
-    component.name === "PlanChecklist" || component.name === "CommandPreview";
+    component.name === "PlanChecklist" ||
+    component.name === "CommandPreview" ||
+    component.name === "VerificationSummary" ||
+    component.name === "FileChangeSummary";
   const card = h(
     doc,
     "section",
@@ -392,6 +403,12 @@ export function renderComponent(
       break;
     case "CommandPreview":
       content = renderCommandPreview(doc, component.props, id, controls);
+      break;
+    case "VerificationSummary":
+      content = renderVerificationSummary(doc, component.props, id, controls);
+      break;
+    case "FileChangeSummary":
+      content = renderFileChangeSummary(doc, component.props, id, controls);
       break;
     case "DiffViewer": {
       const { file, diff } = component.props;

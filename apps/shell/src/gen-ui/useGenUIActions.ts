@@ -29,6 +29,14 @@ export function describeAction({ action }: Interaction) {
       return "Chose Allow Once for the command preview";
     case "denyCommand":
       return "Denied the command preview";
+    case "rerunVerification":
+      return "Requested a verification re-run";
+    case "acceptVerdict":
+      return "Accepted the verification verdict";
+    case "approvePatch":
+      return "Approved the patch preview";
+    case "requestPatchChanges":
+      return "Requested changes to the patch preview";
   }
 }
 export function useGenUIActions(

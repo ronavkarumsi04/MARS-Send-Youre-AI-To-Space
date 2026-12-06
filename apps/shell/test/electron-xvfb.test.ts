@@ -643,6 +643,128 @@ async function verifyDecisionCards(cdp: CdpClient, workDir: string) {
   await capture("08-plan-command-after-reload", ".gen-decision");
 }
 
+async function verifySummaryCards(cdp: CdpClient, buildDir: string) {
+  const cards = ".gen-decision";
+  const ready = "document.querySelector('.composer-input')?.disabled === false";
+  const consent = () =>
+    cdp.evaluate("document.querySelector('[data-focus=chat-consent]').click()");
+  const expand = () =>
+    cdp.evaluate(
+      "document.querySelectorAll('.gen-summary-snippet:not([open]) summary').forEach(el => el.click())",
+    );
+  const screenshot = async (width: number, state: string) => {
+    await cdp.send("Emulation.setDeviceMetricsOverride", {
+      width,
+      height: 1200,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    expect(await cdp.evaluate("innerWidth")).toBe(width);
+    expect(
+      await cdp.evaluate(`[...document.querySelectorAll(
+        '.conversation, .gen-decision, .gen-summary-rows, .gen-decision button'
+      )].filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.className)`),
+    ).toEqual([]);
+    const directory = process.env.MARS_GEN_UI_SCREENSHOTS;
+    if (!directory) return;
+    await cdp.evaluate(
+      `document.querySelector('${cards}').scrollIntoView({ block: 'start' })`,
+    );
+    const { data } = (await cdp.send("Page.captureScreenshot", {
+      format: "png",
+    })) as { data: string };
+    await writeFile(
+      join(directory, `phase3-${width}-${state}.png`),
+      Buffer.from(data, "base64"),
+    );
+  };
+  await cdp.evaluate(`(() => {
+    document.querySelector('[aria-label="New session"]').click();
+    const mode = document.querySelector('.mode-select');
+    mode.value = 'chat';
+    mode.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await waitForCondition(cdp, ready, "summary chat composer");
+  await consent();
+  await cdp.evaluate(`(() => {
+    const input = document.querySelector('.composer-input');
+    input.value = 'Show the verification and file change summaries';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    document.querySelector('[data-send]').click();
+  })()`);
+  await waitForCondition(
+    cdp,
+    `document.querySelectorAll('${cards}').length === 2 && document.querySelectorAll('.gen-skeleton-lines span').length === 3`,
+    "both summaries and the streaming skeleton displayed together",
+  );
+  const motion = `[...document.querySelectorAll('${cards}, .gen-skeleton-lines span')].map(el => getComputedStyle(el).animationName)`;
+  expect(await cdp.evaluate(motion)).toEqual([
+    "gen-card-enter",
+    "gen-card-enter",
+    "gen-skeleton-shimmer",
+    "gen-skeleton-shimmer",
+    "gen-skeleton-shimmer",
+  ]);
+  await cdp.send("Emulation.setEmulatedMedia", {
+    features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+  });
+  expect(await cdp.evaluate(motion)).toEqual(Array(5).fill("none"));
+  await expand();
+  await waitForCondition(
+    cdp,
+    "document.querySelectorAll('.gen-summary-snippet[open]').length === 2",
+    "expanded output and file preview",
+  );
+  await screenshot(1360, "initial");
+  await screenshot(800, "initial");
+  await cdp.send("Emulation.setEmulatedMedia", { features: [] });
+  await writeFile(join(buildDir, "gen-ui-summary-release"), "");
+  await waitForCondition(
+    cdp,
+    ready,
+    "stream completed after releasing the skeleton",
+  );
+  const outcomes = `[...document.querySelectorAll('${cards} .gen-outcome')].map(el => el.textContent).join('|')`;
+  for (const [choice, recorded] of [
+    ["Accept Verdict", "Verdict accepted"],
+    ["Approve Patch", "Verdict accepted|Patch approved"],
+  ]) {
+    await consent();
+    await cdp.evaluate(
+      `[...document.querySelectorAll('${cards} button')].find(button => button.textContent === ${JSON.stringify(choice)} && !button.disabled).click()`,
+    );
+    await waitForCondition(
+      cdp,
+      `${ready} && (${outcomes}) === ${JSON.stringify(recorded)}`,
+      `${choice} recorded`,
+    );
+  }
+  const session = await cdp.evaluate<string>(
+    "document.querySelector('[data-session-id].active').getAttribute('data-session-id')",
+  );
+  await cdp.send("Page.reload");
+  const selector = JSON.stringify(`[data-session-id="${session}"]`);
+  await waitForCondition(
+    cdp,
+    `!!document.querySelector(${selector})`,
+    "summary chat restored",
+  );
+  await cdp.evaluate(`document.querySelector(${selector}).click()`);
+  await waitForCondition(
+    cdp,
+    `(${outcomes}) === 'Verdict accepted|Patch approved'`,
+    "both decisions restored after reload",
+  );
+  expect(
+    await cdp.evaluate(
+      `document.querySelectorAll('${cards} button, .gen-skeleton').length`,
+    ),
+  ).toBe(0);
+  await expand();
+  await screenshot(1360, "after-reload");
+  await screenshot(800, "after-reload");
+}
+
 test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
   PACKAGED_ELECTRON
     ? "installed desktop verified patch export and workbench flows"
@@ -979,6 +1101,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
       if (!PACKAGED_ELECTRON) {
         await verifyGenUI(cdp, buildDir);
         await verifyDecisionCards(cdp, workDir);
+        await verifySummaryCards(cdp, buildDir);
       }
     } finally {
       mainCdp?.close();
