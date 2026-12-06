@@ -78,15 +78,19 @@ export function botSessionTools(options: {
         );
         if (input.skill_ids?.some((id) => !names.has(id)))
           throw new WorkbenchError("invalid_request");
-        if (input.inherit_parent_skills) {
-          const inherited = parent.requested_skill_ids?.filter((id) =>
+        if (input.inherit_parent_skills && parent.requested_skill_ids) {
+          const inherited = parent.requested_skill_ids.filter((id) =>
             names.has(id),
-          ) ?? [...names];
+          );
           const merged = SessionSkillIdsSchema.safeParse([
             ...new Set([...inherited, ...(input.skill_ids ?? [])]),
           ]);
           if (!merged.success) throw new WorkbenchError("invalid_request");
           skillIds = merged.data;
+        } else if (input.inherit_parent_skills) {
+          skillIds = input.skill_ids?.length
+            ? [...new Set([...input.skill_ids, ...names])].slice(0, 32)
+            : undefined;
         }
       }
       const folder = input.folder_id

@@ -2100,7 +2100,7 @@ const BOT_SESSION_TOOLS = {
     name: "mars_create_bot_session",
     label: "Create a bot session",
     description:
-      "Create a session for the current session's bot. Personal sessions cannot create bot sessions. Set inherit_parent_skills to include the parent session's selected skills, or available workspace skills if none were specified. It is pending unless start is true. Automatic starts have a limited budget and cannot write, execute, or use paid models.",
+      "Create a session for the current session's bot. Personal sessions cannot create bot sessions. Set inherit_parent_skills to carry over the parent's selected skills or automatic skill ranking. With explicit skill_ids and automatic parent skills, available workspace skills fill the remaining selection up to 32. It is pending unless start is true. Automatic starts have a limited budget and cannot write, execute, or use paid models.",
     loadMode: "essential" as const,
     parameters: defineSchema({
       bot_id: "string?",

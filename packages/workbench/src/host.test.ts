@@ -1218,6 +1218,32 @@ test("host exposes scoped session tools by default and auto-starts a free sessio
     expect(await api.inspect(context(), grandchild.task_id)).toMatchObject({
       requested_skill_ids: ["selected"],
     });
+    skills.push(
+      ...Array.from({ length: 33 }, (_, index) => ({
+        ...required(skills[0]),
+        name: `workspace-${index}`,
+      })),
+    );
+    const automatic = (await tools.create({
+      title: "Keep automatic ranking",
+      prompt: "Perform work",
+      inherit_parent_skills: true,
+    })) as { task_id: string };
+    expect(
+      (await api.inspect(context(), automatic.task_id)).requested_skill_ids,
+    ).toBeUndefined();
+    const bounded = (await tools.create({
+      title: "Prioritize explicit skills",
+      prompt: "Perform work",
+      inherit_parent_skills: true,
+      skill_ids: ["workspace-32", "selected"],
+    })) as { task_id: string };
+    const boundedSkills = required(
+      (await api.inspect(context(), bounded.task_id)).requested_skill_ids,
+    );
+    expect(boundedSkills.slice(0, 2)).toEqual(["workspace-32", "selected"]);
+    expect(boundedSkills).toHaveLength(32);
+    expect(new Set(boundedSkills).size).toBe(32);
     await expect(
       tools.folders({ action: "rename", folder_id: folderId, name: "Renamed" }),
     ).resolves.toMatchObject({ name: "Renamed" });
