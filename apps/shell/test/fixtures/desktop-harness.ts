@@ -1,7 +1,8 @@
 // Renderer-only test doubles. This file is never an application build entry point.
 
 import rawFixture from "../../fixtures/workbench.json";
-import { seedBotFixture } from "../../scripts/bot-fixture";
+import { fixtureBots, seedBotFixture } from "../../scripts/bot-fixture";
+import { defaultDesktopData } from "../../src/renderer/desktop-store";
 import type { FixtureData } from "../../scripts/fixture-workbench";
 import { createDesktopUI } from "../../src/renderer/desktop-ui";
 import type {
@@ -218,6 +219,12 @@ const bridge = {
     return { ok: true, result: structuredClone(task) };
   },
 } as unknown as ShellBridge;
+if (!localStorage.getItem("mars.desktop.v1")) {
+  localStorage.setItem(
+    "mars.desktop.v1",
+    JSON.stringify({ ...defaultDesktopData(), bots: fixtureBots }),
+  );
+}
 const ui = createDesktopUI({
   document,
   localStorage,

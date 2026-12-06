@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   CURATED_FOLDER_ICONS,
   SCHEMA_VERSION,
+  SessionSkillIdsSchema,
   type Task,
 } from "@mars/contracts";
 import type { RuntimeBotSessions } from "@mars/execution";
@@ -68,13 +69,24 @@ export function botSessionTools(options: {
         if (model?.is_paid) throw new WorkbenchError("forbidden");
         if (!model?.eligible) throw new WorkbenchError("model_unavailable");
       }
-      if (input.skill_ids?.length) {
+      let skillIds = input.skill_ids;
+      if (input.skill_ids?.length || input.inherit_parent_skills) {
         if (!options.approvals.read) throw new WorkbenchError("forbidden");
         const names = new Set(
           (await visibleSkills()).map(({ skill_id }) => skill_id),
         );
-        if (input.skill_ids.some((id) => !names.has(id)))
+        if (input.skill_ids?.some((id) => !names.has(id)))
           throw new WorkbenchError("invalid_request");
+        if (input.inherit_parent_skills) {
+          const inherited = parent.requested_skill_ids?.filter((id) =>
+            names.has(id),
+          ) ?? [...names];
+          const merged = SessionSkillIdsSchema.safeParse([
+            ...new Set([...inherited, ...(input.skill_ids ?? [])]),
+          ]);
+          if (!merged.success) throw new WorkbenchError("invalid_request");
+          skillIds = merged.data;
+        }
       }
       const folder = input.folder_id
         ? await ownedFolder(botId, input.folder_id)
@@ -116,7 +128,7 @@ export function botSessionTools(options: {
         created_by_bot_id: botId,
         ...(folder ? { folder_id: folder.folder_id } : {}),
         ...(input.model_id ? { requested_model_id: input.model_id } : {}),
-        ...(input.skill_ids ? { requested_skill_ids: input.skill_ids } : {}),
+        ...(skillIds ? { requested_skill_ids: skillIds } : {}),
       });
       if (!input.start) return { task_id: id, status: task.status };
       const modelId = input.model_id ?? options.modelCatalog().default_model_id;

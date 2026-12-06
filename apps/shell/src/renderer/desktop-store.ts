@@ -1,4 +1,8 @@
-import type { SessionFolder, Task } from "@mars/contracts";
+import {
+  type SessionFolder,
+  SessionSkillIdsSchema,
+  type Task,
+} from "@mars/contracts";
 
 export type Bot = {
   id: string;
@@ -6,6 +10,7 @@ export type Bot = {
   description: string;
   instructions: string;
   color: "blue" | "green" | "orange" | "purple";
+  skillIds?: string[];
 };
 export type LocalSession = {
   id: string;
@@ -57,9 +62,16 @@ export function parseDesktopData(raw: string | null): DesktopData {
     const data: unknown = JSON.parse(raw);
     if (!object(data) || data.version !== 1) return base;
     if (Array.isArray(data.bots)) {
-      const ids = new Set(["mars"]);
+      const ids = new Set<string>();
       for (const b of data.bots.slice(0, 100)) {
         if (!object(b) || !str(b.id, 100) || !b.id || ids.has(b.id)) continue;
+        if (b.id === DEFAULT_BOT.id) {
+          const skills = SessionSkillIdsSchema.safeParse(b.skillIds);
+          if (skills.success)
+            base.bots[0] = { ...DEFAULT_BOT, skillIds: skills.data };
+          ids.add(b.id);
+          continue;
+        }
         if (
           !str(b.name, 60) ||
           !b.name.trim() ||
@@ -67,10 +79,23 @@ export function parseDesktopData(raw: string | null): DesktopData {
           !str(b.instructions, 4000)
         )
           continue;
-        if (!["blue", "green", "orange", "purple"].includes(String(b.color)))
+        if (
+          b.color !== "blue" &&
+          b.color !== "green" &&
+          b.color !== "orange" &&
+          b.color !== "purple"
+        )
           continue;
         ids.add(b.id);
-        base.bots.push(b as Bot);
+        const skills = SessionSkillIdsSchema.safeParse(b.skillIds);
+        base.bots.push({
+          id: b.id,
+          name: b.name,
+          description: b.description,
+          instructions: b.instructions,
+          color: b.color,
+          ...(skills.success ? { skillIds: skills.data } : {}),
+        });
       }
     }
     if (Array.isArray(data.sessions)) {

@@ -2309,6 +2309,10 @@ pre {
   display: inline-flex;
   margin-right: var(--space-3);
 }
+.bot-composer .skill-options .parent-skills {
+  display: flex;
+}
+.bot-editor,
 .modal:has(.bot-composer) {
   max-height: calc(100vh - 48px);
   overflow-y: auto;

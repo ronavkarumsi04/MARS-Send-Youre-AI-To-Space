@@ -2,6 +2,7 @@ import {
   CURATED_FOLDER_ICONS,
   type SessionFolder,
   SessionFolderIconSchema,
+  SessionSkillIdsSchema,
   type Task,
 } from "@mars/contracts";
 import { type ProjectionEvent, projectTranscript } from "@mars/ui-core";
@@ -929,7 +930,7 @@ export function createDesktopUI(host: DesktopHost) {
     const previousFocus = doc.activeElement;
     const overlay = el("div", { class: "modal-overlay" });
     const panel = el("section", {
-      class: "modal",
+      class: "modal bot-editor",
       role: "dialog",
       "aria-modal": "true",
       "aria-labelledby": "bot-dialog-title",
@@ -975,16 +976,57 @@ export function createDesktopUI(host: DesktopHost) {
       ),
     );
     color.value = edit?.color ?? "blue";
+    if (edit?.id === "mars") {
+      name.node.hidden = desc.node.hidden = instructions.node.hidden = true;
+    }
+    const skillStatus = el(
+      "p",
+      { class: "muted", role: "status" },
+      "Loading skills…",
+    );
+    const skillFields = el("div", {}, skillStatus);
+    let skillSelection: (() => string[]) | undefined;
+    const generation = workspaceGeneration;
+    void rpcValue(host.marsWorkbench?.["skills.list"]?.({}))
+      .then((skills) => {
+        if (!overlay.isConnected || generation !== workspaceGeneration) return;
+        const configured = new Set(edit?.skillIds ?? []);
+        const ids = availableSkillIds(skills);
+        const picker = skillPicker(ids, configured);
+        for (const id of configured)
+          if (!picker.inputs.has(id)) picker.add(id, `${id} (unavailable)`);
+        if (!picker.inputs.size)
+          skillStatus.textContent = "No available skills.";
+        else skillFields.replaceChildren(picker.node, skillStatus);
+        if (picker.inputs.size) skillStatus.textContent = "";
+        skillSelection = picker.selected;
+      })
+      .catch(() => {
+        skillStatus.textContent =
+          "The skills catalog is unavailable. Saved skills are unchanged.";
+      });
     const form = el(
       "form",
       { class: "stack" },
-      name.node,
-      desc.node,
-      instructions.node,
-      el("label", { class: "field" }, el("span", {}, "Color"), color),
+      ...(edit?.id === "mars"
+        ? []
+        : [
+            name.node,
+            desc.node,
+            instructions.node,
+            el("label", { class: "field" }, el("span", {}, "Color"), color),
+          ]),
+      skillFields,
     );
     formSubmit(form, edit ? "Save changes" : "Create bot", () => {
       if (!name.input.value.trim()) return;
+      const ids = skillSelection?.();
+      const checked =
+        ids === undefined ? undefined : SessionSkillIdsSchema.safeParse(ids);
+      if (checked && !checked.success) {
+        skillStatus.textContent = "Choose at most 32 skills.";
+        return;
+      }
       if (!edit && data.bots.length >= 100) {
         notice = "Your bot library is full.";
         close();
@@ -997,6 +1039,11 @@ export function createDesktopUI(host: DesktopHost) {
         description: desc.input.value.trim(),
         instructions: instructions.input.value.trim(),
         color: color.value as Bot["color"],
+        ...(checked?.success
+          ? { skillIds: checked.data }
+          : edit?.skillIds
+            ? { skillIds: edit.skillIds }
+            : {}),
       };
       data.bots = edit
         ? data.bots.map((v) => (v.id === edit.id ? b : v))
@@ -1010,7 +1057,8 @@ export function createDesktopUI(host: DesktopHost) {
     panel.append(form);
     overlay.append(panel);
     doc.body.append(overlay);
-    name.input.focus();
+    if (edit?.id === "mars") panel.querySelector("button")?.focus();
+    else name.input.focus();
     overlay.addEventListener("click", (event) => {
       if (event.target === overlay) close();
     });
@@ -1022,7 +1070,7 @@ export function createDesktopUI(host: DesktopHost) {
       if (event.key === "Tab") {
         const nodes = Array.from(
           panel.querySelectorAll<HTMLElement>("button,input,textarea,select"),
-        );
+        ).filter((node) => node.getClientRects().length > 0);
         const first = nodes[0],
           last = nodes.at(-1);
         if (event.shiftKey && doc.activeElement === first) {
@@ -2183,7 +2231,8 @@ export function createDesktopUI(host: DesktopHost) {
           badge(b, true),
           b.id === "mars"
             ? el("span", { class: "subtle-badge" }, "Built-in")
-            : iconButton(`Edit ${b.name}`, "settings", () => botEditor(b)),
+            : null,
+          iconButton(`Edit ${b.name}`, "settings", () => botEditor(b)),
         );
         const footer = el(
           "div",
@@ -2240,6 +2289,33 @@ export function createDesktopUI(host: DesktopHost) {
   }
   function botName(id: string) {
     return data.bots.find((bot) => bot.id === id)?.name ?? id;
+  }
+  function availableSkillIds(skills: ResultFor<"skills.list">) {
+    return skills
+      .filter((s) => s.status !== "archived" && !s.outcomes?.quarantined)
+      .map((s) => s.name);
+  }
+  function skillPicker(ids: string[], preset = new Set<string>()) {
+    const node = el(
+      "fieldset",
+      { class: "skill-options" },
+      el("legend", {}, "Skills"),
+    );
+    const inputs = new Map<string, HTMLInputElement>();
+    function add(id: string, label = id) {
+      const input = el("input", { type: "checkbox", value: id });
+      input.checked = preset.has(id);
+      inputs.set(id, input);
+      node.append(el("label", {}, input, label));
+    }
+    for (const id of ids) add(id);
+    return {
+      node,
+      inputs,
+      add,
+      selected: () =>
+        [...inputs].filter(([, input]) => input.checked).map(([id]) => id),
+    };
   }
   function dashboardPage() {
     const { sessions, summaries } = botDashboard(data.bots, tasks, folders);
@@ -3063,20 +3139,38 @@ export function createDesktopUI(host: DesktopHost) {
       };
       model.addEventListener("change", syncModel);
       syncModel();
-      const skillBox = el(
-        "fieldset",
-        { class: "skill-options" },
-        el("legend", {}, "Skills"),
-      );
-      const skillInputs = skills
-        .filter((s) => s.status !== "archived" && !s.outcomes?.quarantined)
-        .map((s) => {
-          const input = el("input", { type: "checkbox", value: s.name });
-          skillBox.append(el("label", {}, input, s.name));
-          return input;
+      const available = availableSkillIds(skills);
+      const picker = skillPicker(available);
+      const configured = data.bots.find((b) => b.id === id)?.skillIds;
+      const parentIds = configured?.length ? configured : available;
+      const parentInputs = parentIds.flatMap((skillId) => {
+        const input = picker.inputs.get(skillId);
+        return input ? [input] : [];
+      });
+      const all = el("input", { type: "checkbox" });
+      all.disabled = parentInputs.length === 0;
+      all.addEventListener("change", () => {
+        for (const input of parentInputs) input.checked = all.checked;
+        all.indeterminate = false;
+      });
+      for (const input of parentInputs)
+        input.addEventListener("change", () => {
+          all.checked = parentInputs.every((skill) => skill.checked);
+          all.indeterminate =
+            !all.checked && parentInputs.some((skill) => skill.checked);
         });
-      if (!skillInputs.length)
-        skillBox.append(el("p", { class: "muted" }, "No available skills."));
+      picker.node
+        .querySelector("legend")
+        ?.after(
+          el(
+            "label",
+            { class: "parent-skills" },
+            all,
+            `All skills from parent bot (${parentInputs.length})`,
+          ),
+        );
+      if (!available.length)
+        picker.node.append(el("p", { class: "muted" }, "No available skills."));
       const folder = folderSelect(id, "Session folder");
       const add = el("input", { type: "checkbox" });
       const fields = folderFields();
@@ -3092,7 +3186,7 @@ export function createDesktopUI(host: DesktopHost) {
           { class: "bot-composer-options" },
           el("label", {}, "Model", model),
           consentRow,
-          skillBox,
+          picker.node,
           el("label", {}, "Folder", folder),
           el("label", { class: "inline-check" }, add, "Create a new folder"),
           fields.node,
@@ -3100,6 +3194,8 @@ export function createDesktopUI(host: DesktopHost) {
         status,
       );
       launchSelection = () => {
+        const selected = SessionSkillIdsSchema.safeParse(picker.selected());
+        if (!selected.success) throw new Error("Choose at most 32 skills.");
         const picked = pickedModel();
         if (!picked) throw new Error("Choose an available model.");
         const { input_per_million_usd, output_per_million_usd } =
@@ -3127,9 +3223,7 @@ export function createDesktopUI(host: DesktopHost) {
                 },
               }
             : {}),
-          skillIds: skillInputs
-            .filter((input) => input.checked)
-            .map((input) => input.value),
+          skillIds: selected.data,
           folderId: folder.value || null,
           ...(add.checked ? { newFolder: fields.read() } : {}),
         };

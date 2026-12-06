@@ -1,6 +1,19 @@
 import type { SessionFolder, Task } from "@mars/contracts";
+import { DEFAULT_BOT, type Bot } from "../src/renderer/desktop-store";
 import type { ParamsFor, ResultFor } from "../src/shared/methods";
 import type { FixtureData } from "./fixture-workbench";
+
+export const fixtureBots: Bot[] = [
+  { ...DEFAULT_BOT, skillIds: ["orbit-planning", "flight-review"] },
+  {
+    id: "mission-control",
+    name: "Mission Control",
+    description: "Reviews flight telemetry",
+    instructions: "",
+    color: "orange",
+    skillIds: ["flight-review"],
+  },
+];
 
 export function seedBotFixture(data: FixtureData) {
   const template = data.tasks[0];

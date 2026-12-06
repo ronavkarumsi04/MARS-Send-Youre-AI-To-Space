@@ -1181,6 +1181,24 @@ test("host exposes scoped session tools by default and auto-starts a free sessio
     expect(required(f.sessions[2]).instructions.join(" ")).not.toContain(
       "OTHER_PROCEDURE",
     );
+    const inherited = (await tools.create({
+      title: "Inherit workspace skills",
+      prompt: "Perform work",
+      inherit_parent_skills: true,
+      skill_ids: ["selected"],
+    })) as { task_id: string };
+    expect(await api.inspect(context(), inherited.task_id)).toMatchObject({
+      requested_skill_ids: ["selected", "other"],
+    });
+    const childTools = required(session.options.botSessions);
+    const grandchild = (await childTools.create({
+      title: "Inherit parent selection",
+      prompt: "Perform work",
+      inherit_parent_skills: true,
+    })) as { task_id: string };
+    expect(await api.inspect(context(), grandchild.task_id)).toMatchObject({
+      requested_skill_ids: ["selected"],
+    });
     await expect(
       tools.folders({ action: "rename", folder_id: folderId, name: "Renamed" }),
     ).resolves.toMatchObject({ name: "Renamed" });

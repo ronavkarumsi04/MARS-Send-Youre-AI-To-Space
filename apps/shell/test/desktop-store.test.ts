@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Task } from "@mars/contracts";
 import rawFixture from "../fixtures/workbench.json";
-import { seedBotFixture } from "../scripts/bot-fixture";
+import { fixtureBots, seedBotFixture } from "../scripts/bot-fixture";
 import type { FixtureData } from "../scripts/fixture-workbench";
 import {
   botDashboard,
@@ -11,6 +11,23 @@ import {
   serializeDesktopData,
   taskPrompt,
 } from "../src/renderer/desktop-store";
+
+test("bot skills round-trip while legacy and invalid selections are optional", () => {
+  const data = { ...defaultDesktopData(), bots: fixtureBots };
+  expect(parseDesktopData(serializeDesktopData(data)).bots).toEqual(
+    fixtureBots,
+  );
+  expect(
+    parseDesktopData(serializeDesktopData(defaultDesktopData())).bots[0]
+      ?.skillIds,
+  ).toBeUndefined();
+  const invalid = data.bots.map((bot) => ({ ...bot, skillIds: ["x", "x"] }));
+  expect(
+    parseDesktopData(JSON.stringify({ ...data, bots: invalid })).bots.map(
+      (bot) => bot.skillIds,
+    ),
+  ).toEqual([undefined, undefined]);
+});
 
 test("only durable bot provenance determines scope and dashboard ownership", () => {
   const data = structuredClone(rawFixture) as unknown as FixtureData;

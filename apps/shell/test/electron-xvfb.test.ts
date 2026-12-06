@@ -1410,7 +1410,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
       await cdp.evaluate(`(()=>{
         document.querySelector('[aria-label="Session title"]').value='Launch from catalog';
         document.querySelector('[aria-label="Session prompt"]').value='Check the telemetry.';
-        document.querySelector('.skill-options input[value="orbit-planning"]').checked=true;
+        document.querySelector('.parent-skills input').click();
         const model=document.querySelector('[aria-label="Session model"]');model.value='host-paid-model';model.dispatchEvent(new Event('change'));
         document.querySelector('[aria-label="Session folder"]').value='fixture-orbit';
         [...document.querySelectorAll('[role=dialog] button')].find(b=>b.textContent==='Create and start').click();
@@ -1431,7 +1431,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
         await cdp.evaluate("window.marsUITest.starts.at(-1)"),
       ).toMatchObject({
         model_id: "host-paid-model",
-        skill_ids: ["orbit-planning"],
+        skill_ids: ["orbit-planning", "flight-review"],
         approved_model_pricing: {
           model_id: "host-paid-model",
           input_per_million_usd: 3,

@@ -2121,6 +2121,7 @@ test("bot runtime tools advertise and validate session and folder calls", async 
         title: "New",
         prompt: "Do work",
         skill_ids: ["review"],
+        inherit_parent_skills: true,
         folder_name: "Work",
       },
     ],
