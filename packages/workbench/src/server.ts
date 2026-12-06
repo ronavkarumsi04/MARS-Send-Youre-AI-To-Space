@@ -393,8 +393,22 @@ async function dispatch(
           request.params.folder_id,
         ),
       );
-    case "tasks.list":
-      return taskList.parse(await api.list(context));
+    case "tasks.list": {
+      const tasks = taskList.parse(await api.list(context));
+      if (request.params.include_session_metadata) return tasks;
+      return tasks.map(
+        ({
+          created_by_kind: _kind,
+          created_by_bot_id: _bot,
+          folder_id: _folder,
+          requested_model_id: _model,
+          requested_skill_ids: _skills,
+          title: _title,
+          updated_at: _updated,
+          ...legacy
+        }) => legacy,
+      );
+    }
     case "tasks.inspect":
       return InspectResultSchema.parse(
         await api.inspect(context, request.params.task_id),

@@ -256,6 +256,20 @@ test("bot session RPC strictly dispatches catalogs, folder changes, and launch s
     async listModels() {
       return { default_model_id: null, models: [] };
     },
+    async list() {
+      return [
+        {
+          ...task,
+          created_by_kind: "bot",
+          created_by_bot_id: "bot",
+          folder_id: "folder",
+          requested_model_id: "model",
+          requested_skill_ids: ["skill"],
+          title: "Bot task",
+          updated_at: now,
+        },
+      ];
+    },
     async listFolders(_, bot) {
       return bot === "bot" ? [folder] : [];
     },
@@ -300,6 +314,17 @@ test("bot session RPC strictly dispatches catalogs, folder changes, and launch s
     default_model_id: null,
     models: [],
   });
+  expect(await call("tasks.list", {})).toEqual([task]);
+  expect(
+    await call("tasks.list", { include_session_metadata: true }),
+  ).toMatchObject([
+    {
+      created_by_kind: "bot",
+      created_by_bot_id: "bot",
+      title: "Bot task",
+      updated_at: now,
+    },
+  ]);
   expect(await call("folders.list", { bot_id: "bot" })).toEqual([folder]);
   expect(
     await call("folders.create", { bot_id: "bot", name: " Work " }),

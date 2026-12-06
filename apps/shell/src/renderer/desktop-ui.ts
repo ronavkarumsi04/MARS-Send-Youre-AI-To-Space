@@ -432,7 +432,12 @@ export function createDesktopUI(host: DesktopHost) {
           bridge["workbench.describe"]({ include_paid_models: true }).then(
             (result) => (result.ok ? result : bridge["workbench.describe"]({})),
           ),
-          bridge["tasks.list"]({}),
+          bridge["tasks.list"]({ include_session_metadata: true }).then(
+            (result) =>
+              !result.ok && result.error.code === "invalid_request"
+                ? bridge["tasks.list"]({})
+                : result,
+          ),
           bridge["folders.list"]?.({}).catch(() => undefined),
         ]);
         if (disposed || generation !== workspaceGeneration) return;
