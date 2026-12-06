@@ -194,13 +194,57 @@
   color: var(--blue);
   margin-bottom: var(--space-2);
 }
-.gen-skeleton span {
+.gen-skeleton {
+  border-radius: calc(var(--radius) + var(--space-4));
+  background:
+    linear-gradient(145deg, var(--blueSoft), transparent 65%), var(--infoBg);
+}
+.gen-skeleton-lines {
+  display: grid;
+  gap: var(--space-2);
+}
+.gen-skeleton-lines span {
+  --skeleton-base: color-mix(in srgb, var(--blue) 25%, var(--infoBg));
+  --skeleton-highlight: color-mix(in srgb, var(--accent) 36%, var(--infoBg));
   display: block;
-  width: 64%;
-  height: var(--space-3);
-  margin-top: var(--space-2);
+  width: 88%;
+  height: var(--space-2);
   border-radius: var(--radius-pill);
-  background: linear-gradient(90deg, var(--blueSoft), var(--accentSoft));
+  background: linear-gradient(
+    100deg,
+    var(--skeleton-base) 32%,
+    var(--skeleton-highlight) 50%,
+    var(--skeleton-base) 68%
+  );
+  background-size: 240% 100%;
+  animation: gen-skeleton-shimmer 1.8s ease-in-out infinite;
+}
+.gen-skeleton-lines span:nth-child(2) {
+  width: 72%;
+}
+.gen-skeleton-lines span:last-child {
+  width: 46%;
+}
+.gen-stream > .gen-part > .gen-card:not(.gen-skeleton) {
+  animation: gen-card-enter 220ms ease-out both;
+}
+@keyframes gen-skeleton-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+@keyframes gen-card-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 .gen-decision {
   --decision-outer: calc(var(--radius) + var(--space-4));
@@ -312,6 +356,38 @@
 }
 .gen-decision .gen-buttons > button {
   border-radius: var(--radius);
+}
+.gen-summary-rows {
+  --summary-padding: var(--space-2);
+  padding: var(--summary-padding);
+}
+.gen-summary-meta,
+.gen-file-counts {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  color: var(--muted);
+  font: var(--text-xs) / 1.4 var(--mono);
+}
+.gen-summary-meta .gen-badge {
+  font-family: var(--display);
+}
+.gen-step-status[data-status="added"],
+.gen-file-counts > :first-child {
+  color: var(--success);
+}
+.gen-step-status[data-status="deleted"],
+.gen-file-counts > :last-child {
+  color: var(--error);
+}
+.gen-step-status[data-status="modified"] {
+  color: var(--blue);
+}
+.gen-summary-snippet pre {
+  max-height: 9rem;
+  border-radius: calc(var(--radius) - var(--summary-padding));
+  background: var(--infoBg);
 }
 .assistant-main > .assistant-conversation {
   display: flex;
@@ -1024,7 +1100,9 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .thinking-dot {
+  .thinking-dot,
+  .gen-skeleton-lines span,
+  .gen-stream > .gen-part > .gen-card:not(.gen-skeleton) {
     animation: none;
   }
 }

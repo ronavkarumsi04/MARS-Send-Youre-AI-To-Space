@@ -2,6 +2,8 @@
 
 ## Generative UI in desktop chat
 
+Phase 3 adds VerificationSummary with timed check results and optional output, and FileChangeSummary with per-file change counts and optional diff previews. Decisions are restored from chat history; they do not run checks or apply patches. The offline Electron fixture covers streaming placeholders, expandable snippets, and reload at desktop and narrow widths.
+
 Phase 2 adds PlanChecklist with verification statuses and expandable notes, and CommandPreview with command, working directory, proposed risk and requested permissions. Decisions are saved with the chat; neither card grants tool permissions or performs work.
 
 Desktop Assistant ports the Generative UI registry, Lezer stream renderer, actions and system prompt from [upstream PR #278](https://github.com/tanaypatel917-lab/MARS-Send-Youre-AI-To-Space/pull/278). The fork adds workspace-resolved task and artifact cards and preserves the existing Markdown artifact workspace. Component actions are validated against the original saved response and restored with the conversation. A diff decision does not edit files or authorize tools. The Xvfb test covers the provider-stream adapter and Electron IPC against an offline fixture.

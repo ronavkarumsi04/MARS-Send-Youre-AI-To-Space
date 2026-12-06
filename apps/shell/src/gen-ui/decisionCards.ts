@@ -1,4 +1,4 @@
-import { h, type ShellDocument } from "../renderer/dom";
+import { h, type ShellDocument, type ShellElement } from "../renderer/dom";
 import type { CardControls } from "./components";
 import type { GenUIAction, Props } from "./registry";
 
@@ -182,6 +182,180 @@ export function renderCommandPreview(
         label: "Deny",
         outcome: "Denied",
         action: { componentId, event: "denyCommand", payload: null },
+      },
+    ),
+  );
+}
+
+function snippetDisclosure(
+  doc: ShellDocument,
+  controls: CardControls,
+  index: number,
+  label: string,
+  subject: string,
+  snippet: string | undefined,
+) {
+  if (!snippet) return null;
+  const detail = h(
+    doc,
+    "details",
+    {
+      class: "gen-step-notes gen-summary-snippet",
+      open: controls.draft.openSnippets?.includes(index) ?? false,
+    },
+    h(doc, "summary", { "aria-label": `${label}: ${subject}` }, label),
+    h(doc, "pre", { tabindex: "0", dir: "ltr" }, h(doc, "code", {}, snippet)),
+  );
+  detail.addEventListener("toggle", () => {
+    const others = (controls.draft.openSnippets ?? []).filter(
+      (open) => open !== index,
+    );
+    controls.draft.openSnippets =
+      detail.getAttribute("open") !== null ? [...others, index] : others;
+  });
+  return detail;
+}
+
+function summaryRow(
+  doc: ShellDocument,
+  label: string,
+  status: string,
+  details: ShellElement,
+  disclosure: ShellElement | null,
+) {
+  return h(
+    doc,
+    "li",
+    { class: "gen-plan-step" },
+    h(
+      doc,
+      "div",
+      { class: "gen-step-heading" },
+      h(doc, "strong", {}, label),
+      h(
+        doc,
+        "span",
+        { class: "gen-summary-meta" },
+        details,
+        h(
+          doc,
+          "span",
+          { class: "gen-badge gen-step-status", "data-status": status },
+          status,
+        ),
+      ),
+    ),
+    disclosure,
+  );
+}
+
+export function renderVerificationSummary(
+  doc: ShellDocument,
+  props: Props<"VerificationSummary">,
+  componentId: string,
+  controls: CardControls,
+) {
+  return h(
+    doc,
+    "div",
+    { class: "gen-decision-content" },
+    h(
+      doc,
+      "ul",
+      { class: "gen-plan-steps gen-summary-rows" },
+      ...props.checks.map(({ name, status, durationMs, output }, index) =>
+        summaryRow(
+          doc,
+          name,
+          status,
+          h(doc, "span", {}, `${durationMs} ms`),
+          snippetDisclosure(doc, controls, index, "View output", name, output),
+        ),
+      ),
+    ),
+    decisions(
+      doc,
+      controls,
+      {
+        label: "Re-run",
+        outcome: "Re-run requested",
+        action: { componentId, event: "rerunVerification", payload: null },
+      },
+      {
+        label: "Accept Verdict",
+        outcome: "Verdict accepted",
+        action: { componentId, event: "acceptVerdict", payload: null },
+      },
+    ),
+  );
+}
+
+export function renderFileChangeSummary(
+  doc: ShellDocument,
+  props: Props<"FileChangeSummary">,
+  componentId: string,
+  controls: CardControls,
+) {
+  return h(
+    doc,
+    "div",
+    { class: "gen-decision-content" },
+    h(
+      doc,
+      "ul",
+      { class: "gen-plan-steps gen-summary-rows" },
+      ...props.files.map(
+        ({ path, status, additions, deletions, preview }, index) =>
+          summaryRow(
+            doc,
+            path,
+            status,
+            h(
+              doc,
+              "span",
+              { class: "gen-file-counts" },
+              h(
+                doc,
+                "span",
+                { "aria-label": `${additions} additions` },
+                `+${additions}`,
+              ),
+              h(
+                doc,
+                "span",
+                { "aria-label": `${deletions} deletions` },
+                `−${deletions}`,
+              ),
+            ),
+            snippetDisclosure(
+              doc,
+              controls,
+              index,
+              "View preview",
+              path,
+              preview,
+            ),
+          ),
+      ),
+    ),
+    h(
+      doc,
+      "p",
+      { class: "gen-note" },
+      "Preview only. Your decision goes to chat; no files are changed.",
+    ),
+    decisions(
+      doc,
+      controls,
+      {
+        label: "Approve Patch",
+        outcome: "Patch approved",
+        action: { componentId, event: "approvePatch", payload: null },
+      },
+      {
+        label: "Request Changes",
+        outcome: "Changes requested",
+        action: { componentId, event: "requestPatchChanges", payload: null },
       },
     ),
   );

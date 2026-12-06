@@ -88,7 +88,14 @@ function renderCard(doc: ShellDocument, card: Card, controls: Controls) {
       "div",
       { class: "gen-card gen-skeleton", role: "status" },
       "Loading component…",
-      h(doc, "span", { "aria-hidden": "true" }),
+      h(
+        doc,
+        "div",
+        { class: "gen-skeleton-lines", "aria-hidden": "true" },
+        h(doc, "span", {}),
+        h(doc, "span", {}),
+        h(doc, "span", {}),
+      ),
     );
   if (card.kind === "invalid")
     return h(
@@ -149,7 +156,7 @@ export class StreamRenderer {
     private doc: ShellDocument,
     private controls: Controls = previewControls,
   ) {
-    this.element = h(doc, "div", { class: "gen-message" });
+    this.element = h(doc, "div", { class: "gen-message gen-stream" });
   }
 
   append(chunk: string, final = false) {

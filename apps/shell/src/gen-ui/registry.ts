@@ -6,6 +6,8 @@ export const Id = z
   .refine((id) => !Object.hasOwn(Object.prototype, id));
 const label = z.string().trim().min(1).max(120);
 const title = label.optional();
+const count = z.number().int().safe().nonnegative();
+const snippet = z.string().min(1).max(16000).optional();
 const taskReference = z.object({ taskId: z.string().min(1).max(180) }).strict();
 const cell = z.union([
   z.string().max(400),
@@ -139,6 +141,43 @@ export const registry = {
         .refine((items) => new Set(items).size === items.length),
     })
     .strict(),
+  VerificationSummary: z
+    .object({
+      title,
+      checks: z
+        .array(
+          z
+            .object({
+              name: label,
+              status: z.enum(["passed", "failed", "skipped", "running"]),
+              durationMs: count,
+              output: snippet,
+            })
+            .strict(),
+        )
+        .min(1)
+        .max(24),
+    })
+    .strict(),
+  FileChangeSummary: z
+    .object({
+      title,
+      files: z
+        .array(
+          z
+            .object({
+              path: z.string().max(512).regex(/\S/),
+              additions: count,
+              deletions: count,
+              status: z.enum(["added", "modified", "deleted"]),
+              preview: snippet,
+            })
+            .strict(),
+        )
+        .min(1)
+        .max(40),
+    })
+    .strict(),
   WorkbenchTask: taskReference.describe(
     "Show current local task status and open that task in MARS.",
   ),
@@ -215,6 +254,20 @@ export const ActionSchema = z.discriminatedUnion("event", [
       payload: z.null(),
     })
     .strict(),
+  z
+    .object({
+      componentId: Id,
+      event: z.enum(["rerunVerification", "acceptVerdict"]),
+      payload: z.null(),
+    })
+    .strict(),
+  z
+    .object({
+      componentId: Id,
+      event: z.enum(["approvePatch", "requestPatchChanges"]),
+      payload: z.null(),
+    })
+    .strict(),
 ]);
 export type GenUIAction = z.infer<typeof ActionSchema>;
 
@@ -232,6 +285,15 @@ export function acceptsAction(
     case "CommandPreview":
       return (
         action.event === "allowCommandOnce" || action.event === "denyCommand"
+      );
+    case "VerificationSummary":
+      return (
+        action.event === "rerunVerification" || action.event === "acceptVerdict"
+      );
+    case "FileChangeSummary":
+      return (
+        action.event === "approvePatch" ||
+        action.event === "requestPatchChanges"
       );
     case "ActionGroup":
       return (
