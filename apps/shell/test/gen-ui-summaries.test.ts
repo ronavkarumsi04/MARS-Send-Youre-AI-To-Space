@@ -1,6 +1,12 @@
 import { expect, test } from "bun:test";
-import { findComponent } from "../src/gen-ui/parser";
-import { ActionSchema, acceptsAction, registry } from "../src/gen-ui/registry";
+import { findComponent, readCard } from "../src/gen-ui/parser";
+import {
+  ActionSchema,
+  acceptsAction,
+  MAX_CARD_CHARS,
+  registry,
+  SUMMARY_JSON_CHARS,
+} from "../src/gen-ui/registry";
 import { StreamRenderer } from "../src/gen-ui/StreamRenderer";
 import { buildGenUISystemPrompt } from "../src/gen-ui/systemPrompt";
 import {
@@ -73,6 +79,51 @@ test("summary schemas require bounded, strict, structured props", () => {
     { ...patch, apply: true },
   ])
     expect(registry.FileChangeSummary.safeParse(props).success).toBe(false);
+});
+
+test("a summary at the exact JSON limit fits in the parser's card envelope", () => {
+  const files = Array.from({ length: 40 }, (_, index) => ({
+    path: `src/${index}/${"p".repeat(170)}.ts`,
+    status: "modified",
+    additions: Number.MAX_SAFE_INTEGER,
+    deletions: Number.MAX_SAFE_INTEGER,
+    ...(index < 4 ? { preview: "x".repeat(2000) } : {}),
+  }));
+  const props = { title: "x".repeat(120), files };
+  const last = files.at(-1);
+  if (!last) throw Error("Missing fixture file");
+  last.path += "p".repeat(SUMMARY_JSON_CHARS - JSON.stringify(props).length);
+  const json = JSON.stringify(registry.FileChangeSummary.parse(props));
+  const id = "x".repeat(48);
+  const card = `<gen-ui name="FileChangeSummary" id="${id}">\n${json}\n</gen-ui>`;
+  expect(json.length).toBe(SUMMARY_JSON_CHARS);
+  expect(card.length).toBeLessThan(MAX_CARD_CHARS);
+  expect(readCard(card, 0, false, new Set()).kind).toBe("ready");
+  last.path += "p";
+  expect(registry.FileChangeSummary.safeParse(props).success).toBe(false);
+});
+
+test("both summary schemas reject aggregate snippet overflow including JSON escapes", () => {
+  const escaped = "\u0001".repeat(1400);
+  expect(
+    registry.VerificationSummary.safeParse({
+      checks: [
+        { name: "Tests", status: "passed", durationMs: 1, output: escaped },
+      ],
+    }).success,
+  ).toBe(false);
+  const file = {
+    path: "test.ts",
+    status: "modified",
+    additions: 1,
+    deletions: 0,
+  };
+  const full = { ...file, preview: "x".repeat(2000) };
+  expect(
+    registry.FileChangeSummary.safeParse({
+      files: [full, full, full, full, { ...file, preview: "x" }],
+    }).success,
+  ).toBe(false);
 });
 
 test.each([

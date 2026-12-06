@@ -1,5 +1,10 @@
 import { parser } from "@lezer/markdown";
-import { type Component, Id, validateComponent } from "./registry";
+import {
+  type Component,
+  Id,
+  MAX_CARD_CHARS,
+  validateComponent,
+} from "./registry";
 
 const startsCard = /^ {0,3}<gen-ui(?=[\s>])/;
 const closesCard = /<\/gen-ui>[ \t\r]*$/;
@@ -7,7 +12,6 @@ const opening = /^<gen-ui\s+name="([A-Za-z][\w]*)"(?:\s+id="([^"]+)")?\s*>/;
 const closeTag = "</gen-ui>";
 const startsFence = /^ {0,3}(?:`{3,}|~{3,})/;
 const startsJson = /^(?:["{}[\],:\d-]|true\b|false\b|null\b)/;
-const MAX_CARD_CHARS = 20_000;
 // Tag text inside a JSON string is data, not a card boundary.
 function cardBoundary(
   text: string,
