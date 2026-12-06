@@ -1,5 +1,9 @@
 # HANDOFF
 
+## Generative UI in desktop chat
+
+Desktop Assistant responses stream safe Markdown and Zod-validated native components through the existing chat IPC boundary. Component actions are validated against the original saved response, sent as structured chat turns under existing provider consent, and restored from local history. The diff component records a review decision, not a workspace write. The Xvfb test exercises the real provider-stream adapter and Electron IPC against a deterministic offline provider fixture.
+
 ## Chat and artifacts
 
 `apps/shell` keeps the Bold black/ivory shell and adds conversational rich responses, assistant-only fenced artifact cards, and a read-only document/source workspace. Markdown uses a bounded safe-DOM subset (headings, emphasis, lists, tables, quotes, source blocks); raw HTML, links, images and executable previews stay inert. Markdown artifacts have a paper preview, valid JSON is formatted, and all artifacts retain original source. This is not a file editor or a save-to-project operation. Task artifacts still require both SHA-256 checks and valid UTF-8 before any content is rendered.

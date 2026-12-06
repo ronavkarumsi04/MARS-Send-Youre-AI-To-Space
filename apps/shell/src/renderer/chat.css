@@ -1,4 +1,142 @@
 /* Conversation and artifact workspace extend the shell's navy/orange system. */
+.gen-ui-stream,
+.gen-ui-card,
+.gen-ui-form {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.gen-ui-stream {
+  gap: var(--space-4);
+}
+.gen-ui-card {
+  padding: var(--space-4);
+  border: 1px solid var(--borderMuted);
+  border-radius: var(--radius-lg);
+  background: var(--infoBg);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 18%);
+}
+.gen-ui-title {
+  font: 600 var(--text-sm) / 1.4 var(--display);
+  overflow-wrap: anywhere;
+}
+.gen-ui-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.gen-ui-card button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.gen-ui-card :is(button, input, select, pre, .gen-ui-metric) {
+  border-radius: calc(var(--radius-lg) - var(--space-2));
+}
+.gen-ui-card .gen-ui-primary {
+  border-color: var(--accent);
+  background: var(--accentSoft);
+  justify-self: start;
+}
+.gen-ui-status,
+.gen-ui-trend {
+  width: fit-content;
+  padding: var(--space-1) var(--space-2);
+  background: var(--blueSoft);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-xs);
+  color: var(--fg);
+}
+.gen-ui-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr));
+  gap: var(--space-2);
+  margin: 0;
+}
+.gen-ui-metric {
+  padding: var(--space-3);
+  background: var(--cardBg);
+  overflow-wrap: anywhere;
+}
+.gen-ui-metric dt,
+.gen-ui-form label,
+.gen-ui-skeleton {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.gen-ui-metric dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--text-lg);
+}
+.gen-ui-table-scroll,
+.gen-ui-card pre {
+  overflow: auto;
+  max-height: 18rem;
+}
+.gen-ui-card table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+.gen-ui-card :is(th, td) {
+  border-bottom: 1px solid var(--borderMuted);
+  padding: var(--space-2);
+  overflow-wrap: anywhere;
+}
+.gen-ui-selected {
+  background: var(--blueSoft);
+}
+.gen-ui-form label {
+  display: grid;
+  gap: var(--space-1);
+  overflow-wrap: anywhere;
+}
+.gen-ui-value {
+  margin-inline-start: var(--space-2);
+  color: var(--fg);
+  font-family: var(--mono);
+}
+.gen-ui-card :is(input:not([type="checkbox"], [type="range"]), select, pre) {
+  min-width: 0;
+  padding: var(--space-2);
+  border: 1px solid var(--borderMuted);
+  color: var(--fg);
+  background: var(--cardBg);
+}
+.gen-ui-form input[type="checkbox"] {
+  justify-self: start;
+}
+.gen-ui-card pre {
+  margin: 0;
+  font: var(--text-xs) / 1.6 var(--mono);
+}
+.gen-ui-add {
+  color: var(--success);
+}
+.gen-ui-remove,
+.gen-ui-error {
+  color: var(--error);
+}
+.gen-ui-error {
+  margin: 0;
+}
+.gen-ui-raw summary {
+  cursor: pointer;
+  color: var(--blue);
+  margin-bottom: var(--space-2);
+}
+.gen-ui-skeleton span {
+  display: block;
+  width: 64%;
+  height: var(--space-3);
+  margin-top: var(--space-2);
+  border-radius: var(--radius-pill);
+  background: linear-gradient(90deg, var(--blueSoft), var(--accentSoft));
+}
 .assistant-main > .assistant-conversation {
   display: flex;
   flex: 1 1 auto;

@@ -372,8 +372,84 @@ test.skipIf(!PACKAGED_ELECTRON)(
   60_000,
 );
 
+async function verifyGenUI(cdp: CdpClient, buildDir: string) {
+  const capture = async (name: string) => {
+    const directory = process.env.MARS_GEN_UI_SCREENSHOTS;
+    if (!directory) return;
+    await cdp.evaluate(
+      "document.querySelector('.assistant-scroll').scrollTop = 0",
+    );
+    const screenshot = (await cdp.send("Page.captureScreenshot", {
+      format: "png",
+    })) as { data: string };
+    await writeFile(
+      join(directory, `${name}.png`),
+      Buffer.from(screenshot.data, "base64"),
+    );
+  };
+  await cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 1360,
+    height: process.env.MARS_GEN_UI_SCREENSHOTS ? 1280 : 1000,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await cdp.evaluate("document.querySelector('[data-page=chat]').click()");
+  await waitForCondition(
+    cdp,
+    "document.querySelector('.assistant-input')?.disabled === false",
+    "chat composer",
+  );
+  await cdp.evaluate(`(() => {
+    document.querySelector('[data-focus-key=chat-consent]').click();
+    const input = document.querySelector('.assistant-input');
+    input.value = 'Show the deployment review';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    document.querySelector('.assistant-send').click();
+  })()`);
+  await waitForCondition(
+    cdp,
+    "document.querySelector('.rich-content strong')?.textContent === 'healthy' && !!document.querySelector('.gen-ui-skeleton')",
+    "live Markdown and inline component skeleton",
+  );
+  await capture("01-streaming");
+  await writeFile(join(buildDir, "gen-ui-release"), "");
+  await waitForCondition(
+    cdp,
+    `(() => {
+    const cards = [...document.querySelectorAll('.gen-ui-card')];
+    return cards.length === 3 && cards[0].textContent.includes('24 / 24') &&
+      cards[1].textContent.includes('config/staging.json') &&
+      cards[2].querySelector('summary')?.textContent === 'View Raw Data' &&
+      !cards[1].querySelector('button')?.disabled;
+  })()`,
+    "valid inline components and an invalid fallback in order",
+  );
+  await cdp.evaluate("document.querySelector('.gen-ui-raw summary').click()");
+  expect(
+    await cdp.evaluate(
+      "document.querySelector('.gen-ui-raw[open] pre')?.textContent",
+    ),
+  ).toBe('{"actions":"not an array"}');
+  await capture("02-complete-with-fallback");
+  await cdp.evaluate(
+    "[...document.querySelectorAll('.gen-ui-card button')].find((btn) => btn.textContent === 'Accept').click()",
+  );
+  await waitForCondition(
+    cdp,
+    "document.querySelector('.gen-ui-status')?.textContent === 'Approved' && document.body.textContent.includes('Approval received.')",
+    "persisted approval and agent follow-up",
+  );
+  await cdp.send("Page.reload");
+  await waitForCondition(
+    cdp,
+    "document.querySelector('.gen-ui-status')?.textContent === 'Approved'",
+    "approval restored after Electron renderer reload",
+  );
+  await capture("03-approval-after-reload");
+}
+
 test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
-  "headless Electron under Xvfb enforces security/CSP and completes interactive workbench flows",
+  "headless Electron under Xvfb enforces security/CSP and completes interactive workbench and Gen UI flows",
   async () => {
     const workDir = await mkdtemp(join(tmpdir(), "mars-shell-xvfb-"));
     const buildDir = join(workDir, "dist");
@@ -385,6 +461,11 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
 
     try {
       await buildShell(buildDir);
+      const entry = join(buildDir, "gen-ui-provider.cjs");
+      await copyFile(
+        new URL("./fixtures/gen-ui-provider.cjs", import.meta.url),
+        entry,
+      );
       const fixtureUrl = new URL("../fixtures/workbench.json", import.meta.url);
       const fixture = JSON.parse(
         await readFile(fixtureUrl, "utf8"),
@@ -418,7 +499,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
         [
           "-a",
           ELECTRON_BIN,
-          join(buildDir, "main.cjs"),
+          entry,
           `--connection=${connectionPath}`,
           `--remote-debugging-port=${cdpPort}`,
           "--disable-gpu",
@@ -428,6 +509,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
           env: {
             ...process.env,
             HOME: workDir,
+            OPENROUTER_API_KEY: "offline-gen-ui-fixture",
           },
         },
       );
@@ -681,6 +763,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
         "document.querySelectorAll('script').length",
       );
       expect(finalScriptCount).toBe(1);
+      await verifyGenUI(cdp, buildDir);
     } finally {
       cdp?.close();
       if (electronProc && !electronProc.killed) {

@@ -6,7 +6,8 @@ import type {
   TeamResult,
 } from "@mars/team-chat";
 import { type ProjectionEvent, projectTranscript } from "@mars/ui-core";
-import type { AssistantApi } from "../shared/assistant";
+import { actionLabels, type GenUIInteraction } from "../gen-ui/useGenUIActions";
+import { type AssistantApi, MAX_ASSISTANT_REPLY } from "../shared/assistant";
 import type { BridgeError, BridgeResult, ShellBridge } from "../shared/methods";
 import {
   TEAM_CHAT_MAX_MESSAGE_CHARS,
@@ -360,6 +361,7 @@ export function createController(
                 render();
               },
               onSend: () => void sendAssistant(),
+              onInteraction: (interaction) => void sendAssistant(interaction),
               onArtifact: (id) => {
                 if (id && !assistantState.artifactId)
                   artifactTriggerKey =
@@ -723,9 +725,11 @@ export function createController(
       doc.activeElement.scrollIntoView?.({ block: "nearest" });
   };
 
-  const sendAssistant = async () => {
+  const sendAssistant = async (interaction?: GenUIInteraction) => {
     if (!assistant || assistantState.busy || assistantState.loading) return;
-    const text = assistantState.draft.trim();
+    const text = interaction
+      ? `Component action: ${actionLabels[interaction.action.event]}`
+      : assistantState.draft.trim();
     if (!text) return;
     if (!assistantState.configured || !assistantState.consent) {
       assistantState = {
@@ -739,24 +743,27 @@ export function createController(
     const activeId = assistantState.activeId;
     if (!assistantWorkspace) return;
     const generation = scopeGeneration;
+    const streamId = globalThis.crypto.randomUUID();
     assistantState = {
       ...assistantState,
       busy: true,
-      pending: { id: activeId, text },
+      pending: { id: activeId, text, streamId },
       validation: undefined,
       error: undefined,
     };
     render();
     try {
       const result = await assistant.request({
-        action: "send",
+        ...(interaction
+          ? { action: "interact", interaction }
+          : { action: "send", text }),
         workspace: assistantWorkspace,
         seenMessages:
           assistantState.sessions.find((s) => s.id === activeId)?.messages
             .length ?? 0,
         id: activeId,
-        text,
         consent: true,
+        streamId,
       });
       if (scopeGeneration !== generation) return;
       if (!result.ok && result.reloadHistory) {
@@ -779,7 +786,9 @@ export function createController(
             sessions: result.sessions,
             configured: result.configured,
             draft:
-              assistantState.activeId === activeId ? "" : assistantState.draft,
+              !interaction && assistantState.activeId === activeId
+                ? ""
+                : assistantState.draft,
             busy: false,
           }
         : { ...assistantState, busy: false, error: result.error };
@@ -788,12 +797,23 @@ export function createController(
       assistantState = {
         ...assistantState,
         busy: false,
-        error: "Could not send your message. Your draft is kept.",
+        error: interaction
+          ? "Could not send the action. Please try again."
+          : "Could not send your message. Your draft is kept.",
       };
     }
     assistantState = { ...assistantState, pending: undefined };
     render();
   };
+
+  const unsubscribeAssistant = assistant?.onDelta?.(({ streamId, text }) => {
+    const pending = assistantState.pending;
+    if (disposed || !pending || pending.streamId !== streamId || !text) return;
+    const reply = ((pending.reply ?? "") + text).slice(0, MAX_ASSISTANT_REPLY);
+    if (reply === pending.reply) return;
+    assistantState = { ...assistantState, pending: { ...pending, reply } };
+    render();
+  });
 
   const displayError = (message: string) => {
     patchExport = { busy: false };
@@ -2016,6 +2036,7 @@ export function createController(
 
   const dispose = () => {
     disposed = true;
+    unsubscribeAssistant?.();
     loadRequested = false;
     cancelRefresh?.();
     cancelRefresh = undefined;

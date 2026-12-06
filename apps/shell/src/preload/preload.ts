@@ -1,5 +1,10 @@
 import { contextBridge, ipcRenderer } from "electron";
-import { ASSISTANT_CHANNEL, type AssistantApi } from "../shared/assistant";
+import {
+  ASSISTANT_CHANNEL,
+  ASSISTANT_DELTA,
+  type AssistantApi,
+  type AssistantDelta,
+} from "../shared/assistant";
 import { CLIPBOARD_CHANNEL, type ClipboardApi } from "../shared/clipboard";
 import { MODEL_CHANGED } from "../shared/desktop-model";
 import {
@@ -46,6 +51,14 @@ if (typeof contextBridge?.exposeInMainWorld === "function") {
     Object.freeze({
       onModelChanged: (refresh: () => void) => {
         ipcRenderer.on(MODEL_CHANGED, () => refresh());
+      },
+      onDelta: (receive: (delta: AssistantDelta) => void) => {
+        const listener = (_event: unknown, delta: AssistantDelta) =>
+          receive(delta);
+        ipcRenderer.on(ASSISTANT_DELTA, listener);
+        return () => {
+          ipcRenderer.removeListener(ASSISTANT_DELTA, listener);
+        };
       },
       request: (payload: Parameters<AssistantApi["request"]>[0]) =>
         invoke(ASSISTANT_CHANNEL, payload),

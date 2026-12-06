@@ -1,3 +1,4 @@
+import { parseGenUI } from "../gen-ui/parser";
 import type { ClipboardApi } from "../shared/clipboard";
 import {
   h,
@@ -110,18 +111,17 @@ export function chatArtifacts(
   return messages.flatMap((message, messageIndex) =>
     message.role !== "assistant"
       ? []
-      : parseMessage(message.content).flatMap((block) =>
-          block.kind === "code"
-            ? [
-                {
-                  id: `${messageIndex}:${block.index}`,
-                  title: block.title,
-                  language: block.language,
-                  content: block.content,
-                },
-              ]
-            : [],
-        ),
+      : parseGenUI(message.content)
+          .flatMap((part) =>
+            part.kind === "markdown" ? parseMessage(part.text) : [],
+          )
+          .filter((block) => block.kind === "code")
+          .map(({ title, language, content }, index) => ({
+            id: `${messageIndex}:${index}`,
+            title,
+            language,
+            content,
+          })),
   );
 }
 
@@ -336,6 +336,7 @@ export function renderMarkdown(
   text: string,
   options?: {
     messageIndex: number;
+    artifactOffset?: number;
     onArtifact?: ((id: string) => void) | undefined;
   },
 ): ShellElement {
@@ -346,7 +347,7 @@ export function renderMarkdown(
     ...parseMessage(text).flatMap((block) => {
       if (block.kind === "markdown") return prose(doc, block.content);
       if (!options) return [renderSource(doc, block.content, block.language)];
-      const id = `${options.messageIndex}:${block.index}`;
+      const id = `${options.messageIndex}:${(options.artifactOffset ?? 0) + block.index}`;
       const card = h(
         doc,
         "button",

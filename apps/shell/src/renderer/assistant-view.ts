@@ -1,7 +1,14 @@
+import { renderStream } from "../gen-ui/StreamRenderer";
+import {
+  actionLabels,
+  bindGenUIActions,
+  completedActions,
+  type GenUIInteraction,
+} from "../gen-ui/useGenUIActions";
 import type { AssistantSession } from "../shared/assistant";
 import { type ArtifactMode, renderArtifactWorkspace } from "./artifact-view";
 import { h, type ShellDocument, type ShellElement } from "./dom";
-import { chatArtifacts, copyButton, renderMarkdown } from "./rich-content";
+import { chatArtifacts, copyButton } from "./rich-content";
 
 export type AssistantViewState = {
   sessions: AssistantSession[];
@@ -15,7 +22,9 @@ export type AssistantViewState = {
   loading: boolean;
   error?: string | undefined;
   validation?: "key" | "consent" | undefined;
-  pending?: { id: string; text: string } | undefined;
+  pending?:
+    | { id: string; text: string; streamId?: string; reply?: string }
+    | undefined;
   artifactId?: string | undefined;
   artifactMode?: ArtifactMode | undefined;
   onArtifact?: ((id: string | undefined) => void) | undefined;
@@ -23,6 +32,7 @@ export type AssistantViewState = {
   onDraft?: (draft: string) => void;
   onConsent?: (consent: boolean) => void;
   onSend?: () => void;
+  onInteraction?: (interaction: GenUIInteraction) => void;
   onSettings?: () => void;
   onRetryLoad?: () => void;
   onNew?: () => void;
@@ -62,14 +72,22 @@ export function renderAssistant(
   );
   connect.setAttribute("data-focus-key", "connect-model");
   const session = state.sessions.find((item) => item.id === state.activeId);
-  const messages = [
-    ...(session?.messages ?? []),
-    ...(state.pending?.id === state.activeId
-      ? [{ role: "user" as const, content: state.pending.text }]
-      : []),
-  ];
+  const saved = session?.messages ?? [];
+  const pending =
+    state.pending?.id === state.activeId ? state.pending : undefined;
+  const messages: AssistantSession["messages"] = pending
+    ? [
+        ...saved,
+        { role: "user", content: pending.text },
+        ...(pending.reply
+          ? [{ role: "assistant" as const, content: pending.reply }]
+          : []),
+      ]
+    : saved;
+  const completed = completedActions(saved);
+  const streamingIndex = pending?.reply ? saved.length + 1 : -1;
   const empty = messages.length === 0;
-  const artifacts = chatArtifacts(messages);
+  const artifacts = chatArtifacts(saved);
   const selectedArtifact = artifacts.find(
     (item) => item.id === state.artifactId,
   );
@@ -297,12 +315,27 @@ export function renderAssistant(
                   message.role === "user" ? "You" : "MARS",
                 ),
                 message.role === "assistant"
-                  ? renderMarkdown(doc, message.content, {
+                  ? renderStream(doc, message.content, {
                       messageIndex,
+                      streaming: messageIndex === streamingIndex,
                       onArtifact: state.onArtifact,
+                      onDispatchAction: bindGenUIActions(
+                        messageIndex,
+                        state.busy || state.loading || !state.configured
+                          ? undefined
+                          : state.onInteraction,
+                      ),
+                      completed: completed.get(messageIndex),
                     })
-                  : h(doc, "p", { class: "message-content" }, message.content),
-                message.role === "assistant"
+                  : h(
+                      doc,
+                      "p",
+                      { class: "message-content" },
+                      message.interaction
+                        ? `Component action: ${actionLabels[message.interaction.action.event]}`
+                        : message.content,
+                    ),
+                message.role === "assistant" && messageIndex !== streamingIndex
                   ? h(
                       doc,
                       "div",
@@ -316,7 +349,7 @@ export function renderAssistant(
               ),
             ),
           )),
-      state.busy
+      state.busy && streamingIndex < 0
         ? h(
             doc,
             "p",
