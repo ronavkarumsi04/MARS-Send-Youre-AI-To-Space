@@ -1239,6 +1239,34 @@ test("host exposes scoped session tools by default and auto-starts a free sessio
   }
 });
 
+test("explicit host default overrides a pending bot session's saved model", async () => {
+  const f = await fixture();
+  const api = await f.makeHost(await f.routedRegistry(true));
+  try {
+    const parent = task();
+    await api.create(context(), {
+      ...parent,
+      created_by_kind: "bot",
+      created_by_bot_id: "bot",
+      requested_model_id: "unavailable/model",
+    });
+    const params = {
+      task_id: parent.task_id,
+      expected_revision: 0,
+      approvals: { read: true, write: false, execute: false },
+    };
+    await expect(api.start(context(), params)).rejects.toMatchObject({
+      code: "model_unavailable",
+    });
+    await expect(
+      api.start(context(), { ...params, model_id: null }),
+    ).resolves.toMatchObject({ status: "running" });
+    expect(required(f.sessions[0]).options.model.id).toBe("fixture/free");
+  } finally {
+    await api.close();
+  }
+});
+
 test("personal sessions cannot claim a bot identity through runtime tools", async () => {
   const f = await fixture();
   const api = await f.makeHost();

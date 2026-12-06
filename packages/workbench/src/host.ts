@@ -2205,6 +2205,10 @@ export async function createWorkbenchHost(
           ),
         }
       : budget;
+  const requestedLaunchModel = (task: Task, params: StartParams) =>
+    params.model_id === null
+      ? undefined
+      : (params.model_id ?? task.requested_model_id);
   const resolveLaunchRouting = async (
     context: RequestContext,
     task: Task,
@@ -2213,8 +2217,7 @@ export async function createWorkbenchHost(
   ): Promise<FrozenRouting | undefined> => {
     if (
       !options.specialists ||
-      params.model_id !== undefined ||
-      task.requested_model_id !== undefined
+      requestedLaunchModel(task, params) !== undefined
     )
       return undefined;
     try {
@@ -3240,10 +3243,7 @@ export async function createWorkbenchHost(
         baseInstruction,
       );
       const modelId =
-        params.model_id ??
-        task.requested_model_id ??
-        routing?.model_id ??
-        undefined;
+        requestedLaunchModel(task, params) ?? routing?.model_id ?? undefined;
       const needsTools =
         task.created_by_kind === "bot" ||
         toolsRequired(params.approvals, Boolean(options.collaboration));

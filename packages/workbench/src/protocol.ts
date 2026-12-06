@@ -156,7 +156,7 @@ export const StartParamsSchema = z
     task_id: id,
     expected_revision: revision,
     approvals: ApprovalsSchema,
-    model_id: id.optional(),
+    model_id: id.nullable().optional(),
     skill_ids: SessionSkillIdsSchema.optional(),
     /** Exact token rates approved by a client; the host checks these before starting. */
     approved_model_pricing: WorkbenchPaidModelSchema.extend({

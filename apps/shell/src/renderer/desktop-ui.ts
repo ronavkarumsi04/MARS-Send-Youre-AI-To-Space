@@ -137,7 +137,7 @@ export function createDesktopUI(host: DesktopHost) {
   let workspaceGeneration = 0;
   let connectedScope: string | undefined;
   let detailsNeedRefresh = false;
-  let modelChoice: "default" | "paid" = "default";
+  let modelChoice: "default" | "paid" | "saved" = "default";
   let paidModelId = "";
   let paidModelConsent = false;
   let paidConsentTerms: string | undefined;
@@ -318,7 +318,11 @@ export function createDesktopUI(host: DesktopHost) {
       description?.paid_models?.find(
         (model) => model.model_id === owned.requested_model_id,
       );
-    modelChoice = requestedPaid ? "paid" : "default";
+    modelChoice = requestedPaid
+      ? "paid"
+      : owned?.status === "pending" && owned.requested_model_id
+        ? "saved"
+        : "default";
     if (requestedPaid) paidModelId = requestedPaid.model_id;
     paidModelConsent = false;
     steerDraft = "";
@@ -802,7 +806,9 @@ export function createDesktopUI(host: DesktopHost) {
       approvals: { ...approvals },
       ...(modelChoice === "paid" && pricing
         ? { model_id: paidModelId.trim(), approved_model_pricing: pricing }
-        : {}),
+        : modelChoice === "default" && t.requested_model_id
+          ? { model_id: null }
+          : {}),
       required_checks: approvals.execute
         ? selectedCheckIds.map((id) => ({
             kind: "host_test" as const,
@@ -1470,6 +1476,13 @@ export function createDesktopUI(host: DesktopHost) {
         "data-model-choice": "",
       },
       el("option", { value: "default" }, "Host default model"),
+      task()?.requested_model_id
+        ? el(
+            "option",
+            { value: "saved" },
+            `Saved model (${task()?.requested_model_id})`,
+          )
+        : null,
       el(
         "option",
         {
@@ -1482,7 +1495,10 @@ export function createDesktopUI(host: DesktopHost) {
     select.value = modelChoice;
     select.disabled = busy;
     select.addEventListener("change", () => {
-      modelChoice = select.value === "paid" ? "paid" : "default";
+      modelChoice =
+        select.value === "paid" || select.value === "saved"
+          ? select.value
+          : "default";
       paidModelConsent = false;
       render();
     });
