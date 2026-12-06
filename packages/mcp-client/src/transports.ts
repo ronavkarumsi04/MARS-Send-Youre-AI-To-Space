@@ -22,19 +22,35 @@ interface JsonRpcNotification {
   params?: Record<string, unknown>;
 }
 
-interface JsonRpcResponse {
-  jsonrpc: "2.0";
-  id?: number | string | null;
-  result?: unknown;
-  error?: {
-    code: number;
-    message: string;
-    data?: unknown;
-  };
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isJsonRpcResponse(value: unknown): value is JsonRpcResponse {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+function unwrapJsonRpcResponse(
+  message: Record<string, unknown>,
+  expectedId: number,
+): unknown {
+  if (message.id !== expectedId) {
+    throw new Error("MCP JSON-RPC response ID mismatch");
+  }
+  const hasResult = Object.hasOwn(message, "result");
+  if (
+    message.jsonrpc !== "2.0" ||
+    hasResult === Object.hasOwn(message, "error")
+  ) {
+    throw new Error("MCP JSON-RPC response has invalid envelope");
+  }
+  if (hasResult) return message.result;
+  const error = message.error;
+  if (
+    !isRecord(error) ||
+    typeof error.code !== "number" ||
+    !Number.isInteger(error.code) ||
+    typeof error.message !== "string"
+  ) {
+    throw new Error("MCP JSON-RPC response has invalid error");
+  }
+  throw new Error(`MCP JSON-RPC error ${error.code}`);
 }
 
 export interface McpRequestOptions {
@@ -125,29 +141,28 @@ function parseToolsListPage(raw: unknown): {
   tools: McpToolDescriptor[];
   nextCursor: string | undefined;
 } {
-  if (!raw || typeof raw !== "object") {
+  if (!isRecord(raw)) {
     throw new Error("MCP tools/list returned non-object result");
   }
-  const obj = raw as Record<string, unknown>;
-  const toolsRaw = obj.tools;
+  const toolsRaw = raw.tools;
   if (!Array.isArray(toolsRaw)) {
     throw new Error("MCP tools/list missing tools array");
   }
   const tools: McpToolDescriptor[] = [];
-  for (const item of toolsRaw) {
-    if (!item || typeof item !== "object") continue;
-    const t = item as Record<string, unknown>;
-    if (typeof t.name !== "string" || t.name.length === 0) {
+  for (const t of toolsRaw) {
+    if (!isRecord(t) || typeof t.name !== "string" || t.name.length === 0) {
       throw new Error("MCP tool descriptor missing valid name");
     }
-    const inputSchema =
-      t.inputSchema && typeof t.inputSchema === "object"
-        ? (t.inputSchema as Record<string, unknown>)
-        : { type: "object", properties: {} };
-    const outputSchema =
-      t.outputSchema && typeof t.outputSchema === "object"
-        ? (t.outputSchema as Record<string, unknown>)
-        : undefined;
+    const { inputSchema, outputSchema } = t;
+    if (!isRecord(inputSchema) || inputSchema.type !== "object") {
+      throw new Error("MCP tool descriptor has invalid inputSchema");
+    }
+    if (
+      outputSchema !== undefined &&
+      (!isRecord(outputSchema) || outputSchema.type !== "object")
+    ) {
+      throw new Error("MCP tool descriptor has invalid outputSchema");
+    }
     tools.push({
       name: t.name,
       ...(typeof t.description === "string"
@@ -158,8 +173,8 @@ function parseToolsListPage(raw: unknown): {
     });
   }
   const nextCursor =
-    typeof obj.nextCursor === "string" && obj.nextCursor.length > 0
-      ? obj.nextCursor
+    typeof raw.nextCursor === "string" && raw.nextCursor.length > 0
+      ? raw.nextCursor
       : undefined;
   return { tools, nextCursor };
 }
@@ -210,19 +225,25 @@ async function listAllToolsPaginated(
 }
 
 function parseToolCallResult(raw: unknown): RawMcpToolCallResult {
-  if (!raw || typeof raw !== "object") {
+  if (!isRecord(raw)) {
     throw new Error("MCP tools/call returned non-object result");
   }
-  const obj = raw as Record<string, unknown>;
-  const content = Array.isArray(obj.content) ? obj.content : [];
-  return {
-    ...obj,
-    content,
-    ...(obj.structuredContent !== undefined
-      ? { structuredContent: obj.structuredContent }
-      : {}),
-    ...(typeof obj.isError === "boolean" ? { isError: obj.isError } : {}),
-  } as RawMcpToolCallResult;
+  if (
+    !Array.isArray(raw.content) ||
+    !raw.content.every(
+      (item) =>
+        isRecord(item) &&
+        typeof item.type === "string" &&
+        item.type.length > 0 &&
+        (item.type !== "text" || typeof item.text === "string"),
+    )
+  ) {
+    throw new Error("MCP tools/call returned invalid content");
+  }
+  if (raw.isError !== undefined && typeof raw.isError !== "boolean") {
+    throw new Error("MCP tools/call returned invalid isError flag");
+  }
+  return raw as RawMcpToolCallResult;
 }
 
 export class StdioMcpTransport implements McpTransportConnection {
@@ -307,20 +328,16 @@ export class StdioMcpTransport implements McpTransportConnection {
       } catch {
         continue;
       }
-      if (!isJsonRpcResponse(msg) || typeof msg.id !== "number") continue;
+      if (!isRecord(msg) || typeof msg.id !== "number") continue;
       const entry = this.pending.get(msg.id);
       if (!entry) continue;
       this.pending.delete(msg.id);
       clearTimeout(entry.timer);
       entry.cleanupAbort?.();
-      if (msg.error) {
-        entry.reject(
-          new Error(
-            `MCP JSON-RPC error ${msg.error.code}: ${msg.error.message}`,
-          ),
-        );
-      } else {
-        entry.resolve(msg.result);
+      try {
+        entry.resolve(unwrapJsonRpcResponse(msg, msg.id));
+      } catch (error) {
+        entry.reject(error as Error);
       }
     }
   }
@@ -418,29 +435,34 @@ export class StdioMcpTransport implements McpTransportConnection {
   async initialize(options?: McpRequestOptions): Promise<McpServerDescriptor> {
     options?.signal?.throwIfAborted();
     this.start();
-    const deadlineMs =
-      options?.timeoutMs !== undefined
-        ? Date.now() + options.timeoutMs
-        : undefined;
-    const raw = await this.sendRequest(
-      "initialize",
-      {
-        protocolVersion: MCP_PROTOCOL_VERSION,
-        capabilities: {},
-        clientInfo: { name: "mars-mcp-client", version: "0.0.1" },
-      },
-      remainingOptions(options, deadlineMs),
-    );
-    const init = parseInitializeResult(raw);
-    this.sendNotification("notifications/initialized");
-    const tools = await this.listTools(remainingOptions(options, deadlineMs));
-    return {
-      protocolVersion: init.protocolVersion,
-      serverInfo: init.serverInfo,
-      capabilities: init.capabilities,
-      tools,
-      dropped_server_instructions: init.droppedInstructions,
-    };
+    try {
+      const deadlineMs =
+        options?.timeoutMs !== undefined
+          ? Date.now() + options.timeoutMs
+          : undefined;
+      const raw = await this.sendRequest(
+        "initialize",
+        {
+          protocolVersion: MCP_PROTOCOL_VERSION,
+          capabilities: {},
+          clientInfo: { name: "mars-mcp-client", version: "0.0.1" },
+        },
+        remainingOptions(options, deadlineMs),
+      );
+      const init = parseInitializeResult(raw);
+      this.sendNotification("notifications/initialized");
+      const tools = await this.listTools(remainingOptions(options, deadlineMs));
+      return {
+        protocolVersion: init.protocolVersion,
+        serverInfo: init.serverInfo,
+        capabilities: init.capabilities,
+        tools,
+        dropped_server_instructions: init.droppedInstructions,
+      };
+    } catch (error) {
+      await this.close();
+      throw error;
+    }
   }
 
   async listTools(options?: McpRequestOptions): Promise<McpToolDescriptor[]> {
@@ -500,7 +522,7 @@ export class StdioMcpTransport implements McpTransportConnection {
 function parseSseEventBlock(
   block: string,
   expectedId: number,
-): JsonRpcResponse | undefined {
+): Record<string, unknown> | undefined {
   const dataLines: string[] = [];
   for (const line of block.split(/\r?\n/)) {
     if (line.startsWith("data:")) {
@@ -516,16 +538,14 @@ function parseSseEventBlock(
   } catch {
     return undefined;
   }
-  return isJsonRpcResponse(parsed) && parsed.id === expectedId
-    ? parsed
-    : undefined;
+  return isRecord(parsed) && parsed.id === expectedId ? parsed : undefined;
 }
 
 async function readSseJsonRpcResponse(
   response: Response,
   expectedId: number,
   signal: AbortSignal,
-): Promise<JsonRpcResponse> {
+): Promise<Record<string, unknown>> {
   if (!response.body) {
     const text = await response.text();
     for (const block of text.split(/\r?\n\r?\n/)) {
@@ -708,10 +728,8 @@ export class StreamableHttpMcpTransport implements McpTransportConnection {
       options,
       async (response, signal) => {
         if (!response.ok) {
-          const errBody = await response.text().catch(() => "");
-          throw new Error(
-            `MCP Streamable HTTP error ${response.status}: ${errBody.slice(0, 200)}`,
-          );
+          await response.body?.cancel().catch(() => {});
+          throw new Error(`MCP Streamable HTTP error ${response.status}`);
         }
 
         const contentType = (
@@ -721,9 +739,9 @@ export class StreamableHttpMcpTransport implements McpTransportConnection {
           return await readSseJsonRpcResponse(response, id, signal);
         }
         if (contentType.includes("application/json")) {
-          const readJson = async () => {
+          const readJson = async (): Promise<unknown> => {
             if (!response.body) {
-              return (await response.json()) as JsonRpcResponse;
+              return await response.json();
             }
             const reader = response.body.getReader();
             const decoder = new TextDecoder();
@@ -749,7 +767,7 @@ export class StreamableHttpMcpTransport implements McpTransportConnection {
               if (signal.aborted) {
                 throw new Error("MCP Streamable HTTP request aborted");
               }
-              return JSON.parse(text) as JsonRpcResponse;
+              return JSON.parse(text);
             } finally {
               signal.removeEventListener("abort", onAbort);
               reader.releaseLock();
@@ -758,21 +776,14 @@ export class StreamableHttpMcpTransport implements McpTransportConnection {
           return await readJson();
         }
         await response.body?.cancel().catch(() => {});
-        throw new Error(
-          `MCP Streamable HTTP unsupported Content-Type: ${contentType || "none"}`,
-        );
+        throw new Error("MCP Streamable HTTP unsupported Content-Type");
       },
     );
 
-    if (!isJsonRpcResponse(msg)) {
+    if (!isRecord(msg)) {
       throw new Error("MCP Streamable HTTP response is not a JSON-RPC object");
     }
-    if (msg.error) {
-      throw new Error(
-        `MCP JSON-RPC error ${msg.error.code}: ${msg.error.message}`,
-      );
-    }
-    return msg.result;
+    return unwrapJsonRpcResponse(msg, id);
   }
 
   async initialize(options?: McpRequestOptions): Promise<McpServerDescriptor> {

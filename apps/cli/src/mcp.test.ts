@@ -40,6 +40,29 @@ async function execMcpCli(args: string[]): Promise<string> {
 }
 
 describe("mars mcp CLI flow", () => {
+  it("does not echo rejected credential arguments", async () => {
+    const url = "http://127.0.0.1:1";
+    const review = ["review", "redacted", "--url", url];
+    for (const [args, message] of [
+      [[...review, "--credential", "FAKE-SECRET"], "Invalid --credential."],
+      [
+        [...review, "--credential", `FAKE-SECRET@${url}`],
+        "Invalid credential ref.",
+      ],
+      [
+        ["test", "redacted", "--credential-ref", "FAKE-SECRET"],
+        "Invalid --credential-ref.",
+      ],
+    ] as const) {
+      const error = await execMcpCli([...args]).catch(
+        (error: unknown) => error,
+      );
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toStartWith(message);
+      expect((error as Error).message).not.toContain("FAKE-SECRET");
+    }
+  });
+
   it("explains which explicit permissions HTTP tools and credentials need", async () => {
     await expect(execMcpCli(["--help"])).rejects.toThrow(
       /Explicit review permissions replace the defaults.*--permission network\.connect:<origin>\.\s+If using a credential.*--permission credential\.use:<ref>/,
