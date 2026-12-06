@@ -1,12 +1,13 @@
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import {
   type ConnectionResult,
   loadConnectionFile,
 } from "@mars/contracts/connection-file";
+import { isSafeDockerWorkspacePath } from "../../../../packages/workspaces/src/docker-host";
 import { findExtension } from "../runtime/extension-catalog";
 import {
   type CatalogStatus,
@@ -15,12 +16,23 @@ import {
   type OperatorAction,
   REPLY_PREFIX,
 } from "../runtime/extension-wire";
+import {
+  PROJECT_VERIFICATION_IMAGE,
+  projectChecksFile,
+} from "./project-verification";
 
 type WorkbenchOptions = {
   resources: string;
   source: string;
   state: string;
   openRouterKey?: string;
+  image?: string;
+  checksFile?: string;
+  projectVerificationRoot?: string;
+  dockerPath?: string;
+  dockerHost?: string;
+  verificationUnavailableReason?: string;
+  verifiedExportsOnly?: boolean;
   onExpired?: (name: string) => void;
   extensionTimeoutMs?: number;
 };
@@ -30,6 +42,17 @@ const unavailable: ConnectionResult = {
   reason:
     "The local workbench couldn’t start. Retry or choose another project folder from the Project menu.",
 };
+
+async function canonicalWorkspacePath(path: string): Promise<string> {
+  try {
+    return await realpath(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    const parent = dirname(path);
+    if (parent === path) throw error;
+    return join(await canonicalWorkspacePath(parent), basename(path));
+  }
+}
 
 export function startLocalWorkbench(options: WorkbenchOptions) {
   const child = spawn(
@@ -94,8 +117,24 @@ export function startLocalWorkbench(options: WorkbenchOptions) {
       const source = await realpath(options.source);
       const id = createHash("sha256").update(source).digest("hex").slice(0, 24);
       const state = join(options.state, `desktop-${id}`);
+      const projectChecks =
+        options.projectVerificationRoot && source === options.source
+          ? await projectChecksFile(options.projectVerificationRoot, source)
+          : undefined;
+      const requestedImage = projectChecks
+        ? PROJECT_VERIFICATION_IMAGE
+        : options.image;
+      const mountSafe =
+        !requestedImage ||
+        isSafeDockerWorkspacePath(
+          await canonicalWorkspacePath(join(state, "workspaces")),
+        );
+      const image = mountSafe ? requestedImage : undefined;
+      const verificationUnavailableReason = !mountSafe
+        ? "The private workspace path contains characters that Docker mounts do not support"
+        : options.verificationUnavailableReason;
       child.stdin.write(
-        `${JSON.stringify({ source, state, openRouterKey: options.openRouterKey })}\n`,
+        `${JSON.stringify({ source, state, openRouterKey: options.openRouterKey, image, checksFile: projectChecks ?? options.checksFile, dockerPath: options.dockerPath, dockerHost: options.dockerHost, verificationUnavailableReason, verifiedExportsOnly: options.verifiedExportsOnly })}\n`,
       );
       return join(state, "connection.json");
     } catch {

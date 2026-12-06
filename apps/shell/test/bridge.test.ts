@@ -19,6 +19,84 @@ import { loadFixtureData } from "./test-utils";
 
 const TOKEN = "fixture-token-0123456789abcdefghijklmnopqrstuvwxyz";
 
+test("size errors distinguish task start from patch export", async () => {
+  const data = await loadFixtureData();
+  const bridge = createBridge({
+    transport: {
+      async send({ method }) {
+        if (method === "workbench.describe") return data.describe;
+        throw new TransportError("too_large");
+      },
+    },
+    connectionScope: data.describe.scope,
+  });
+  expect(
+    await bridge.call("tasks.start", {
+      task_id: "task",
+      expected_revision: 0,
+      approvals: { read: true, write: true, execute: false },
+    }),
+  ).toMatchObject({
+    ok: false,
+    error: {
+      kind: "too_large",
+      message: expect.stringContaining("task instructions are too large"),
+    },
+  });
+  expect(
+    await bridge.call("tasks.export", {
+      task_id: "task",
+      expected_revision: "r1",
+      expected_patch_sha256: "0".repeat(64),
+    }),
+  ).toMatchObject({
+    ok: false,
+    error: {
+      kind: "too_large",
+      message: expect.stringContaining("patch is too large"),
+    },
+  });
+});
+
+test("native describe forwards paid-pricing opt-in over real loopback RPC without changing the legacy handshake", async () => {
+  const data = await loadFixtureData();
+  const api = createFixtureOperations(data);
+  const rates = [
+    {
+      model_id: "fixture/paid",
+      provider_id: "fixture",
+      input_per_million_usd: 3,
+      output_per_million_usd: 15,
+    },
+  ];
+  api.describe = async (options) => ({
+    ...data.describe,
+    ...(options?.include_paid_models ? { paid_models: rates } : {}),
+  });
+  const server = serveWorkbench({ api, token: TOKEN, port: 0 });
+  try {
+    const bridge = createBridge({
+      transport: createLoopbackTransport({
+        url: `http://127.0.0.1:${server.port}`,
+        token: TOKEN,
+      }),
+      connectionScope: data.describe.scope,
+    });
+    const legacy = await bridge.call("workbench.describe", {});
+    expect(legacy.ok).toBe(true);
+    expect(legacy.ok && "paid_models" in (legacy.result as object)).toBe(false);
+    expect(
+      await bridge.call("workbench.describe", { include_paid_models: true }),
+    ).toMatchObject({ ok: true, result: { paid_models: rates } });
+    expect(await bridge.call("workbench.describe", {})).toMatchObject({
+      ok: true,
+      result: data.describe,
+    });
+  } finally {
+    await server.stop(true);
+  }
+});
+
 async function runningServer(data: FixtureData, token = TOKEN) {
   const server = serveWorkbench({
     api: createFixtureOperations(data),

@@ -83,8 +83,8 @@
   border-radius: calc(var(--radius-lg) - var(--space-2));
 }
 .gen-card .gen-primary {
-  border-color: var(--accent);
-  background: var(--accentSoft);
+  border: 1px solid var(--accent);
+  background: var(--orangeSoft);
   justify-self: start;
 }
 .gen-badge,
@@ -93,7 +93,7 @@
   width: fit-content;
   padding: var(--space-1) var(--space-2);
   background: var(--blueSoft);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-lg);
   font-size: var(--text-xs);
   color: var(--fg);
 }
@@ -541,6 +541,13 @@
   border-left: 1px solid var(--borderMuted);
   background: var(--cardBg);
 }
+.session-workspace > .artifact-workspace {
+  flex: 1 1 50%;
+}
+.conversation > .artifacts-toggle {
+  align-self: flex-end;
+  margin-top: var(--space-3);
+}
 .artifact-workspace-header {
   display: flex;
   align-items: center;
@@ -840,7 +847,7 @@
   .assistant-main.has-artifact {
     display: flex;
   }
-  .has-artifact > .assistant-conversation {
+  .has-artifact > :is(.assistant-conversation, .conversation) {
     display: none;
   }
   .artifact-workspace {

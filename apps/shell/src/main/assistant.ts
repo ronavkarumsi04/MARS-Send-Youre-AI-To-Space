@@ -16,7 +16,9 @@ import {
   type AssistantSession,
   MAX_ASSISTANT_REPLY,
 } from "../shared/assistant";
+import type { ModelHealth, ProviderIssue, SetupSummary } from "../shared/setup";
 import { readHistory, saveTurn } from "./assistant-history";
+import type { SetupJournal } from "./setup-journal";
 
 type Context = {
   workspace: string;
@@ -33,7 +35,58 @@ type Options = {
     signal?: AbortSignal,
     onDelta?: (text: string) => void,
   ) => Promise<string>;
+  journal?: SetupJournal;
+  now?: () => Date;
 };
+
+type ChatIssue = Exclude<ProviderIssue, "task_model_unavailable">;
+
+/** Maps a provider failure to what the user can do about it. */
+export function classifyProviderFailure(error: unknown): {
+  issue: ChatIssue;
+  retryAfterSeconds?: number;
+} {
+  const failure = (error ?? {}) as {
+    name?: unknown;
+    status?: unknown;
+    timedOut?: unknown;
+    retryable?: unknown;
+    retryAfterMs?: unknown;
+  };
+  if (failure.name !== "ProviderError") return { issue: "unavailable" };
+  const status = typeof failure.status === "number" ? failure.status : 0;
+  if (status === 429) {
+    const ms = failure.retryAfterMs;
+    return {
+      issue: "rate_limited",
+      ...(typeof ms === "number" && ms > 0
+        ? { retryAfterSeconds: Math.min(86_400, Math.ceil(ms / 1000)) }
+        : {}),
+    };
+  }
+  if (status === 401 || status === 403) return { issue: "auth_failed" };
+  if (status === 402) return { issue: "credits" };
+  if (failure.timedOut === true || (status === 0 && failure.retryable === true))
+    return { issue: "network" };
+  return { issue: "unavailable" };
+}
+
+const FAILURE_MESSAGE: Record<ChatIssue, string> = {
+  rate_limited:
+    "OpenRouter’s free route is rate-limited right now. Free models have per-minute and daily request caps shared with your key. Your draft is kept; retry shortly.",
+  auth_failed:
+    "OpenRouter rejected this API key. Your draft is kept. Replace the key under Settings → Model connection.",
+  credits:
+    "OpenRouter says this key needs credits for the request. Your draft is kept. Check your OpenRouter balance, then retry.",
+  network:
+    "Could not reach OpenRouter. Your draft is kept. Check your connection, then retry.",
+  unavailable:
+    "The free model did not return a reply. Your draft is kept. Retry, or check Settings → Setup diagnostics if this keeps happening.",
+};
+
+const ATTACHED_KEY_SETUP =
+  "Set a valid OPENROUTER_API_KEY in the environment that launches MARS, then restart the app.";
+const ATTACHED_AUTH_FAILED = `OpenRouter rejected this API key. Your draft is kept. ${ATTACHED_KEY_SETUP}`;
 
 async function complete(
   messages: AssistantSession["messages"],
@@ -90,7 +143,18 @@ async function complete(
 /** All credentials, provider access, and history stay outside the sandboxed renderer. */
 export function createAssistant(options: Options) {
   let active: Context | undefined;
+  let health: ModelHealth = { state: "unchecked" };
+  let healthKey: string | undefined;
+  const now = options.now ?? (() => new Date());
+  const keyHealth = (key: string | undefined) => {
+    if (key === healthKey) return;
+    healthKey = key;
+    health = { state: "unchecked" };
+  };
   return {
+    async setup(): Promise<SetupSummary | undefined> {
+      return options.journal?.snapshot();
+    },
     async call(
       payload: unknown,
       emit?: (delta: AssistantDelta) => void,
@@ -107,8 +171,7 @@ export function createAssistant(options: Options) {
       if (/sk-or-v1-[A-Za-z0-9_-]{20,}/.test(text)) {
         return {
           ok: false,
-          error:
-            "That looks like an OpenRouter API key. Remove it from your message and add it under Settings → Model connection instead. Nothing was sent.",
+          error: `That looks like an OpenRouter API key. Remove it from your message. In installed MARS, add it under Settings → Model connection. In attach mode: ${ATTACHED_KEY_SETUP} Nothing was sent.`,
         };
       }
       let context: Context;
@@ -121,6 +184,8 @@ export function createAssistant(options: Options) {
             "Connect to a workbench and reload to open this project's chat.",
         };
       }
+      keyHealth(context.key);
+      if (context.key) void options.journal?.mark("key_connected");
       if (request.action === "settings") {
         if (!context.settings)
           return {
@@ -226,6 +291,7 @@ export function createAssistant(options: Options) {
               "This conversation has reached its context limit. Start a new chat.",
           };
         active = context;
+        let replied = false;
         try {
           const reply = await (options.complete ?? complete)(
             messages,
@@ -237,6 +303,9 @@ export function createAssistant(options: Options) {
             },
           );
           context.signal?.throwIfAborted();
+          replied = true;
+          health = { state: "ok", at: now().toISOString() };
+          void options.journal?.mark("first_chat_reply");
           const updated: AssistantSession = {
             id: request.id,
             title: existing?.title ?? text.slice(0, 80),
@@ -262,13 +331,40 @@ export function createAssistant(options: Options) {
               reloadHistory: true,
             };
           sessions = saved;
-        } catch {
+        } catch (error) {
+          if (context.signal?.aborted || healthKey !== context.key)
+            return {
+              ok: false,
+              error: "Model settings or project changed. Please retry.",
+            };
+          if (!replied) {
+            const { issue, retryAfterSeconds } = classifyProviderFailure(error);
+            health = {
+              state: issue,
+              at: now().toISOString(),
+              ...(retryAfterSeconds ? { retryAfterSeconds } : {}),
+            };
+            void options.journal?.count(issue);
+          }
           return {
             ok: false,
-            error:
-              request.action === "interact"
-                ? "Could not finish or save the action. Please try again."
-                : "Could not finish or save the reply. Your draft is kept. Check your key and connection, or retry if the free model is busy.",
+            error: replied
+              ? request.action === "interact"
+                ? "Could not save the action. Please try again."
+                : "Could not save the reply. Your draft is kept; retry."
+              : `${
+                  health.state === "auth_failed" && !context.settings
+                    ? ATTACHED_AUTH_FAILED
+                    : FAILURE_MESSAGE[health.state as ChatIssue]
+                }${
+                  health.retryAfterSeconds
+                    ? ` OpenRouter suggests waiting ${health.retryAfterSeconds}s.`
+                    : ""
+                }`,
+            health,
+            ...(options.journal
+              ? { setup: await options.journal.snapshot() }
+              : {}),
           };
         } finally {
           if (active === context) active = undefined;
@@ -280,6 +376,8 @@ export function createAssistant(options: Options) {
         sessions,
         configured: Boolean(context.key),
         canConfigure: Boolean(context.settings),
+        health,
+        ...(options.journal ? { setup: await options.journal.snapshot() } : {}),
       };
     },
   };

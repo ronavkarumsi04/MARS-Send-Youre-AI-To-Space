@@ -2,7 +2,9 @@ import { expect, mock, test } from "bun:test";
 import { RpcRequestSchema } from "../../../packages/workbench/src/protocol";
 import { createBridge } from "../src/main/bridge";
 import { type IpcEventLike, registerBridge } from "../src/main/ipc";
+import type { AssistantApi } from "../src/shared/assistant";
 import { CLIPBOARD_CHANNEL, type ClipboardApi } from "../src/shared/clipboard";
+import { WORKBENCH_CHANGED } from "../src/shared/desktop-model";
 import {
   BRIDGE_CHANNEL,
   BRIDGE_GLOBAL,
@@ -11,6 +13,10 @@ import {
   isReadMethod,
   READ_METHODS,
 } from "../src/shared/methods";
+import {
+  PATCH_HANDOFF_CHANNEL,
+  type PatchHandoffApi,
+} from "../src/shared/patch-handoff";
 import {
   isTeamChatMethod,
   TEAM_CHAT_CHANNEL,
@@ -49,14 +55,18 @@ test("isReadMethod and isBridgeMethod accept exactly the whitelisted method name
   expect(isBridgeMethod("tasks.start")).toBe(true);
 });
 
-test("the preload exposes exactly the frozen workbench and team chat bridges", async () => {
+test("the preload exposes only the frozen workbench, assistant, team chat, patch handoff and clipboard bridges", async () => {
   const exposed: unknown[][] = [];
   const calls: unknown[][] = [];
+  const listeners = new Map<string, () => void>();
   mock.module("electron", () => ({
     contextBridge: {
       exposeInMainWorld: (...args: unknown[]) => exposed.push(args),
     },
     ipcRenderer: {
+      on: (channel: string, listener: () => void) => {
+        listeners.set(channel, listener);
+      },
       invoke: (...args: unknown[]) => {
         calls.push(args);
         return Promise.resolve({ ok: true, result: null });
@@ -64,12 +74,13 @@ test("the preload exposes exactly the frozen workbench and team chat bridges", a
     },
   }));
   await import("../src/preload/preload");
-  expect(exposed).toHaveLength(4);
+  expect(exposed).toHaveLength(5);
   expect(exposed[0]?.[0]).toBe(BRIDGE_GLOBAL);
   expect(exposed[1]?.[0]).toBe("marsAssistant");
   expect(exposed[2]?.[0]).toBe(TEAM_CHAT_GLOBAL);
-  expect(exposed[3]?.[0]).toBe("marsClipboard");
-  const clipboard = exposed[3]?.[1] as ClipboardApi;
+  expect(exposed[3]?.[0]).toBe("marsPatchHandoff");
+  expect(exposed[4]?.[0]).toBe("marsClipboard");
+  const clipboard = exposed[4]?.[1] as ClipboardApi;
   expect(Object.isFrozen(clipboard)).toBe(true);
   expect(Object.keys(clipboard)).toEqual(["writeText"]);
   const api = exposed[0]?.[1] as Record<
@@ -82,11 +93,28 @@ test("the preload exposes exactly the frozen workbench and team chat bridges", a
   >;
   expect(Object.isFrozen(api)).toBe(true);
   expect(Object.isFrozen(teamApi)).toBe(true);
+  const assistant = exposed[1]?.[1] as AssistantApi;
+  let refreshed = false;
+  assistant.onWorkbenchChanged?.(() => {
+    refreshed = true;
+  });
+  expect(refreshed).toBe(false);
+  listeners.get(WORKBENCH_CHANGED)?.();
+  expect(refreshed).toBe(true);
+  const handoff = exposed[3]?.[1] as PatchHandoffApi;
+  expect(Object.isFrozen(handoff)).toBe(true);
+  expect(Object.keys(handoff)).toEqual(["save"]);
   expect(Object.keys(api).sort()).toEqual([...BRIDGE_METHODS].sort());
   expect(Object.keys(teamApi).sort()).toEqual([...TEAM_CHAT_METHODS].sort());
   await api["tasks.list"]?.({});
   await api["tasks.journal"]?.({ task_id: "fixture", entry_ids: [] });
   await teamApi["team.state"]?.({});
+  const saveParams = {
+    task_id: "fixture",
+    expected_revision: "r1",
+    expected_patch_sha256: "0".repeat(64),
+  };
+  await handoff.save(saveParams);
   await clipboard.writeText("exact source");
   expect(calls).toEqual([
     [BRIDGE_CHANNEL, { method: "tasks.list", params: {} }],
@@ -98,6 +126,7 @@ test("the preload exposes exactly the frozen workbench and team chat bridges", a
       },
     ],
     [TEAM_CHAT_CHANNEL, { method: "team.state", params: {} }],
+    [PATCH_HANDOFF_CHANNEL, saveParams],
     [CLIPBOARD_CHANNEL, "exact source"],
   ]);
   mock.restore();
