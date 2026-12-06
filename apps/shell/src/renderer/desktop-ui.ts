@@ -3033,8 +3033,9 @@ export function createDesktopUI(host: DesktopHost) {
             throw new Error(
               "Enter a title and prompt under 8,000 characters without model keys.",
             );
-          if (selection.skillIds.length > 32)
-            throw new Error("Choose at most 32 skills.");
+          const skillSelection = selection.skillIds.length
+            ? { skill_ids: selection.skillIds }
+            : {};
           let folderId = selection.folderId;
           if (selection.newFolder)
             folderId = (
@@ -3074,7 +3075,7 @@ export function createDesktopUI(host: DesktopHost) {
               created_by_bot_id: id,
               folder_id: folderId,
               model_id: selection.modelId,
-              skill_ids: selection.skillIds,
+              ...skillSelection,
             }),
           );
           if (generation !== workspaceGeneration) return;
@@ -3087,7 +3088,7 @@ export function createDesktopUI(host: DesktopHost) {
                 expected_revision: created.revision,
                 approvals: { ...botApprovals },
                 model_id: selection.modelId,
-                skill_ids: selection.skillIds,
+                ...skillSelection,
                 ...(selection.pricing
                   ? { approved_model_pricing: selection.pricing }
                   : {}),

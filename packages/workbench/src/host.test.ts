@@ -6086,6 +6086,9 @@ test("repository conventions expand slash commands and freeze instruction files 
     repositorySkills: [repoSkill],
   };
   const api = await conventionsHost(f, conventions);
+  expect(await required(api.skills)(context())).toMatchObject([
+    { name: "release-notes", status: "active" },
+  ]);
   await api.create(context(), { ...task(), request: "/review src/app.ts" });
   await api.start(context(), {
     task_id: "task",

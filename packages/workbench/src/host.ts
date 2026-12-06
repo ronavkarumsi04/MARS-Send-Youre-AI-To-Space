@@ -2931,6 +2931,8 @@ export async function createWorkbenchHost(
       actor: actor ?? context.scope.owner_id,
       source: "operator",
     }),
+    options.conventions?.repositorySkills,
+    () => options.skillOperator,
   );
   const checked =
     <A extends unknown[], R>(
