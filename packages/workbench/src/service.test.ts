@@ -20,6 +20,8 @@ import {
 import { createMemoryStore } from "@mars/memory";
 import { loadModelRegistry } from "@mars/providers";
 import { SkillStore } from "@mars/skills";
+import { createTaskStore } from "@mars/tasks";
+import { createLocalWorkspaceProvider } from "@mars/workspaces";
 import {
   PROJECT_VERIFICATION_IMAGE,
   projectChecksFile,
@@ -40,6 +42,40 @@ afterEach(async () => {
   for (const close of cleanup.splice(0).reverse()) await close();
 });
 const scope = { owner_id: "test-owner", project_id: "test-project" };
+
+test("persists and reopens a workspace checkpoint backed by task artifacts", async () => {
+  const root = await mkdtemp(join(tmpdir(), "mars-checkpoint-"));
+  cleanup.push(() => rm(root, { recursive: true, force: true }));
+  const sourceRoot = join(root, "source");
+  await mkdir(sourceRoot);
+  await writeFile(join(sourceRoot, "README.md"), "checkpoint content");
+  const store = await createTaskStore({
+    rootDir: join(root, "tasks"),
+    workspaceRoots: [sourceRoot],
+  });
+  cleanup.push(() => store.close());
+  const options = {
+    rootDir: join(root, "workspaces"),
+    sourceRoot,
+    artifacts: store.artifacts,
+    approveCommand: () => false,
+  };
+  const context = {
+    schema_version: 1,
+    scope,
+    request_id: "checkpoint",
+  } as const;
+  const provider = await createLocalWorkspaceProvider(options);
+  cleanup.push(() => provider.close());
+  const workspace = await provider.prepare(context, "checkpoint-task");
+  await provider.checkpoint(context, workspace);
+  await provider.close();
+  const reopened = await createLocalWorkspaceProvider(options);
+  cleanup.push(() => reopened.close());
+  expect(await reopened.discover(context, "checkpoint-task")).toEqual(
+    workspace,
+  );
+});
 function deferred() {
   let resolve!: () => void;
   const promise = new Promise<void>((yes) => {

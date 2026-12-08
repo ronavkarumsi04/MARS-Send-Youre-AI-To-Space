@@ -116,6 +116,9 @@ jobs:
       - name: Verify Windows ACL enforcement
         if: runner.os == 'Windows'
         run: bun test packages/contracts/src/private-state.test.ts
+      - name: Verify Windows workspace checkpoints
+        if: runner.os == 'Windows'
+        run: bun test packages/workbench/src/service.test.ts -t 'persists and reopens a workspace checkpoint'
       - name: Build and smoke-test the bundled workbench
         run: bun run --cwd apps/shell package
       - name: Smoke-test the installed desktop window
