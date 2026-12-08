@@ -111,6 +111,7 @@ async function smokeWorkbench(runtime: string, scratch: string) {
     resources: runtime,
     source,
     state: join(scratch, "Application Support", "MARS", "local-workbench"),
+    packagingSmoke: true,
   });
   try {
     const connected = await host.connection();

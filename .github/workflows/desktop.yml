@@ -112,6 +112,9 @@ jobs:
           }
           if (!(Test-Path -LiteralPath $nsis)) { throw "NSIS was not installed" }
           "MARS_MAKENSIS=$nsis" >> $env:GITHUB_ENV
+      - name: Verify Windows ACL enforcement
+        if: runner.os == 'Windows'
+        run: bun test packages/contracts/src/private-state.test.ts
       - name: Build and smoke-test the bundled workbench
         run: bun run --cwd apps/shell package
       - name: Smoke-test the installed desktop window
@@ -121,12 +124,10 @@ jobs:
           sudo apt-get install -y xvfb "$PWD"/apps/shell/dist/installers/*.deb
           MARS_PACKAGED_ELECTRON=/opt/mars/mars bun test apps/shell/test/electron-xvfb.test.ts -t '^installed MARS opens its own workbench and workspace mods without a connection file$'
           MARS_PACKAGED_ELECTRON=/opt/mars/mars bun test apps/shell/test/electron-xvfb.test.ts -t '^installed desktop verified patch export and workbench flows$'
-      - name: Smoke-test the installed workbench and Windows ACLs
+      - name: Smoke-test the installed Windows workbench
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          bun test packages/contracts/src/private-state.test.ts
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $installer = Get-Item apps/shell/dist/installers/MARS-*-windows-x64-setup.exe
           $setup = Start-Process -FilePath $installer.FullName -ArgumentList /S -Wait -PassThru
           if ($setup.ExitCode -ne 0) { throw "MARS setup failed: $($setup.ExitCode)" }

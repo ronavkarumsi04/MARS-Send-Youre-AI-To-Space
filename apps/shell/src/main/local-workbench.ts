@@ -35,6 +35,7 @@ type WorkbenchOptions = {
   verifiedExportsOnly?: boolean;
   onExpired?: (name: string) => void;
   extensionTimeoutMs?: number;
+  packagingSmoke?: boolean;
 };
 
 const unavailable: ConnectionResult = {
@@ -72,11 +73,15 @@ export function startLocalWorkbench(options: WorkbenchOptions) {
     ],
     {
       cwd: options.resources,
+      ...(options.packagingSmoke
+        ? { env: { ...process.env, MARS_PACKAGING_SMOKE: "1" } }
+        : {}),
       stdio: ["pipe", "pipe", "pipe"],
     },
   );
   child.stdin.on("error", () => {});
-  child.stderr.resume();
+  if (options.packagingSmoke) child.stderr.pipe(process.stderr, { end: false });
+  else child.stderr.resume();
   const messages = createInterface({ input: child.stdout, terminal: false });
   const ready = Promise.withResolvers<boolean>();
   const exited = Promise.withResolvers<void>();

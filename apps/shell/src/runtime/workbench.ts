@@ -160,8 +160,14 @@ async function serve(): Promise<void> {
 if (import.meta.main) {
   try {
     await serve();
-  } catch {
+  } catch (error) {
     process.stderr.write("MARS could not start or stop its local workbench.\n");
+    if (process.env.MARS_PACKAGING_SMOKE === "1" && error instanceof Error) {
+      const frames = error.stack
+        ?.split("\n")
+        .filter((line) => /^\s+at /.test(line));
+      process.stderr.write(`${error.name}\n${frames?.join("\n") ?? ""}\n`);
+    }
     process.exitCode = 1;
   }
 }
