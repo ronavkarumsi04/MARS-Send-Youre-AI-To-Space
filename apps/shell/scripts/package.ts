@@ -40,6 +40,7 @@ function run(program: string, args: string[], cwd?: string) {
 
 async function stageWorkbench(resources: string, scratch: string) {
   const runtime = join(resources, "workbench");
+  const hoisted = process.platform === "win32";
   await mkdir(runtime, { recursive: true });
   await copyFile(process.execPath, join(runtime, bundledBunName));
   await chmod(join(runtime, bundledBunName), 0o755);
@@ -71,14 +72,27 @@ async function stageWorkbench(resources: string, scratch: string) {
       "--ignore-scripts",
       "--backend",
       "copyfile",
+      ...(hoisted ? ["--linker", "hoisted"] : []),
     ],
     runtime,
   );
   const runtimePackages = join(runtime, "packages");
+  const workspaceLinks = join(runtime, "node_modules", "@mars");
+  const hoistedWorkspaces = hoisted
+    ? new Set(
+        await Promise.all(
+          (await readdir(workspaceLinks)).map((name) =>
+            realpath(join(workspaceLinks, name)),
+          ),
+        ),
+      )
+    : undefined;
   for (const project of await readdir(runtimePackages)) {
     const target = join(runtimePackages, project);
-    // The filtered Bun install links the production workspace closure.
-    if (!(await readdir(target)).includes("node_modules")) continue;
+    const installed = hoistedWorkspaces
+      ? hoistedWorkspaces.has(await realpath(target))
+      : (await readdir(target)).includes("node_modules");
+    if (!installed) continue;
     await cp(join(repo, "packages", project, "src"), join(target, "src"), {
       recursive: true,
       filter: (path) => !/\.test\.[cm]?[jt]sx?$/.test(path),
