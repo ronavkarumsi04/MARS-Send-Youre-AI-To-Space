@@ -32,11 +32,55 @@ Section
 SectionEnd
 
 Section "Uninstall"
+  SetOutPath "$TEMP"
+  ClearErrors
+  Delete "$INSTDIR\MARS.exe"
+  IfErrors remove_failed
+
+  IfFileExists "$INSTDIR\resources\workbench\bun.exe" 0 find_payload
+  IfFileExists "$INSTDIR\resources\workbench\windows-junctions.ts" 0 find_payload
   nsExec::Exec '"$INSTDIR\resources\workbench\bun.exe" --no-env-file "$INSTDIR\resources\workbench\windows-junctions.ts" --remove'
   Pop $0
-  StrCmp $0 "0" +2
-    Abort "Could not remove the bundled MARS workbench."
+  StrCmp $0 "0" 0 remove_failed
+
+find_payload:
+  ClearErrors
+  FindFirst $0 $1 "$INSTDIR\*"
+  IfErrors remove_failed
+remove_payload:
+  StrCmp $1 "." next_entry
+  StrCmp $1 ".." next_entry
+  StrCmp $1 "Uninstall.exe" next_entry
+  ClearErrors
+  IfFileExists "$INSTDIR\$1\*" 0 remove_file
+  RMDir /r "$INSTDIR\$1"
+  Goto check_removed
+remove_file:
+  Delete "$INSTDIR\$1"
+check_removed:
+  IfErrors close_failed
+  IfFileExists "$INSTDIR\$1" close_failed
+next_entry:
+  ClearErrors
+  FindNext $0 $1
+  IfErrors payload_removed remove_payload
+close_failed:
+  FindClose $0
+  Goto remove_failed
+
+payload_removed:
+  FindClose $0
+  ClearErrors
+  Delete "$INSTDIR\Uninstall.exe"
+  IfErrors remove_failed
+  RMDir "$INSTDIR"
   DeleteRegKey HKCU "${UNINSTALL_KEY}"
   Delete "$SMPROGRAMS\MARS.lnk"
-  RMDir /r "$INSTDIR"
+  Goto uninstall_done
+
+remove_failed:
+  MessageBox MB_OK|MB_ICONEXCLAMATION "Could not remove MARS. Close MARS and try uninstalling again." /SD IDOK
+  SetErrorLevel 1
+  Abort
+uninstall_done:
 SectionEnd

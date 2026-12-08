@@ -139,8 +139,22 @@ jobs:
           if (!(Test-Path -LiteralPath "$install\MARS.exe")) { throw "Missing installed desktop app" }
           bun run --cwd apps/shell package --smoke-installed "$install\resources\workbench"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $uninstall = Start-Process -FilePath "$install\Uninstall.exe" -ArgumentList /S -Wait -PassThru
-          if ($uninstall.ExitCode -ne 0 -or (Test-Path -LiteralPath "$install\MARS.exe")) {
+          $uninstaller = Join-Path $env:RUNNER_TEMP 'Uninstall-MARS.exe'
+          Copy-Item -LiteralPath "$install\Uninstall.exe" -Destination $uninstaller
+          $uninstallArgs = "/S _?=$install"
+          $registration = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\MARS'
+          $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'MARS.lnk'
+          $lock = [IO.File]::OpenRead("$install\MARS.exe")
+          try {
+            $locked = Start-Process -FilePath $uninstaller -ArgumentList $uninstallArgs -Wait -PassThru
+            if ($locked.ExitCode -eq 0 -or !(Test-Path -LiteralPath $registration) -or !(Test-Path -LiteralPath $shortcut)) {
+              throw 'MARS uninstall did not preserve registration when the executable was locked'
+            }
+          } finally {
+            $lock.Dispose()
+          }
+          $uninstall = Start-Process -FilePath $uninstaller -ArgumentList $uninstallArgs -Wait -PassThru
+          if ($uninstall.ExitCode -ne 0 -or (Test-Path -LiteralPath $install) -or (Test-Path -LiteralPath $registration) -or (Test-Path -LiteralPath $shortcut)) {
             throw "MARS uninstall did not remove the app"
           }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
