@@ -47,3 +47,23 @@ test("Docker resolution returns unavailable when no candidate is executable", ()
     resolveDockerPath({ path: "/missing", isExecutable: () => false }),
   ).toBeUndefined();
 });
+
+test("Windows resolves docker.exe from PATH before the Docker Desktop fallback", () => {
+  const docker =
+    "C:\\Program Files\\Docker\\Docker\\resources\\bin\\docker.exe";
+  const custom = "D:\\Docker Tools\\docker.exe";
+  const options = {
+    platform: "win32",
+    path: 'relative;"D:\\Docker Tools"',
+    programFiles: "C:\\Program Files",
+  };
+  expect(resolveDockerPath({ ...options, isExecutable: () => true })).toBe(
+    custom,
+  );
+  expect(
+    resolveDockerPath({
+      ...options,
+      isExecutable: (candidate) => candidate === docker,
+    }),
+  ).toBe(docker);
+});
