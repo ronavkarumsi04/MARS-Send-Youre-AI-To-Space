@@ -30,3 +30,18 @@ export function isLocalDockerHost(
   if (host.startsWith("unix://")) return posix.isAbsolute(host.slice(7));
   return platform === "win32" && /^npipe:\/\/\/\/\.\/pipe\/[^/]+$/.test(host);
 }
+
+export function isDockerDaemonUnavailable(
+  detail: string,
+  platform: string = process.platform,
+): boolean {
+  return (
+    /cannot connect to the docker daemon|permission denied while trying to connect to the docker (?:api|daemon socket)|(?:connect|connection): (?:no such file or directory|connection refused|permission denied)/i.test(
+      detail,
+    ) ||
+    (platform === "win32" &&
+      /\bopen \/\/\.\/pipe\/[^/\r\n:]+: (?:the system cannot find the file specified\b|no such file or directory\b|ENOENT\b|access is denied\b)/i.test(
+        detail,
+      ))
+  );
+}

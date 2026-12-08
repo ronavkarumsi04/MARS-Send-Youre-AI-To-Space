@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  isDockerDaemonUnavailable,
   isLocalDockerHost,
   isSafeDockerWorkspacePath,
 } from "../src/docker-host";
@@ -66,6 +67,36 @@ test("named pipes are accepted only on Windows", () => {
   expect(isLocalDockerHost("npipe://remote/pipe/docker_engine", "win32")).toBe(
     false,
   );
+});
+
+test("a stopped or inaccessible Docker Desktop pipe is a daemon prerequisite failure", () => {
+  for (const error of [
+    "The system cannot find the file specified.",
+    "ENOENT",
+    "Access is denied.",
+  ]) {
+    const detail = `error during connect: open //./pipe/docker_engine: ${error}`;
+    expect(isDockerDaemonUnavailable(detail, "win32")).toBe(true);
+    expect(isDockerDaemonUnavailable(detail, "linux")).toBe(false);
+  }
+  expect(
+    isDockerDaemonUnavailable(
+      "dial unix /var/run/docker.sock: connect: no such file or directory",
+      "linux",
+    ),
+  ).toBe(true);
+  expect(
+    isDockerDaemonUnavailable(
+      "open C:/config.json: The system cannot find the file specified.",
+      "win32",
+    ),
+  ).toBe(false);
+  expect(
+    isDockerDaemonUnavailable(
+      "open //./pipe/docker_engine: invalid response",
+      "win32",
+    ),
+  ).toBe(false);
 });
 
 test("sandbox Docker environment does not implicitly inherit the user's endpoint or home", () => {
