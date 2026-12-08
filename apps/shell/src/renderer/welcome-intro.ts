@@ -295,6 +295,7 @@ export function mountWelcomeIntro(
     offSample = api.onSample(sample);
   return {
     inspect,
+    replay: () => play(true),
     dispose() {
       active?.stop();
       life.abort();

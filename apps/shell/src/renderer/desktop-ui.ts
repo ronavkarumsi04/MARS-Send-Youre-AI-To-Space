@@ -7,8 +7,10 @@ import {
   type Interaction,
   useGenUIActions,
 } from "../gen-ui/useGenUIActions";
+import { CATALOG } from "../runtime/extension-catalog";
 import type { AssistantApi, AssistantSession } from "../shared/assistant";
 import type { IdeApi } from "../shared/ide";
+import type { MenuAction, MenuApi } from "../shared/menu";
 import type {
   DescribeResult,
   DiffResult,
@@ -62,6 +64,7 @@ export type DesktopHost = {
   marsAssistant?: AssistantApi;
   marsExtensions?: ExtensionsApi;
   marsIde?: IdeApi;
+  marsMenu?: MenuApi;
   marsWelcome?: WelcomeApi;
   marsTeamChat?: TeamChatBridgeApi;
   marsPatchHandoff?: PatchHandoffApi;
@@ -125,6 +128,8 @@ export function createDesktopUI(host: DesktopHost) {
   let notice = "";
   let sidebarOpen = true;
   let profileOpen = false;
+  let menuOpen = "";
+  let extensionMenuOpen = false;
   let inspectorOpen = false;
   let selectedCheckIds: string[] = [];
   let detailTab: "overview" | "changes" | "checks" = "overview";
@@ -1408,6 +1413,177 @@ export function createDesktopUI(host: DesktopHost) {
             })
           : null,
       ),
+    );
+  }
+  async function installCatalogEntry(id: string, name: string) {
+    if (!host.marsExtensions) return;
+    try {
+      const result = await host.marsExtensions.install(id);
+      notice =
+        result === "installed"
+          ? `${name} installed.`
+          : result === "cancelled"
+            ? "No changes made."
+            : "This add-on is not available.";
+      extensions = await host.marsExtensions.list();
+    } catch {
+      notice = "The add-on could not be changed. Try again.";
+    }
+    render();
+  }
+  function menuBar() {
+    if (!host.marsMenu) return null;
+    const menu = host.marsMenu;
+    const platform =
+      doc.defaultView?.navigator?.platform ??
+      doc.defaultView?.navigator?.userAgent ??
+      "";
+    const mac = /mac/i.test(platform);
+    const mod = mac ? "⌘" : "Ctrl+";
+    const act = (action: MenuAction) => {
+      menuOpen = "";
+      void menu.act(action);
+      render();
+    };
+    const run = (fn: () => void) => {
+      menuOpen = "";
+      fn();
+    };
+    const option = (label: string, onPick: () => void, shortcut?: string) => {
+      const b = el(
+        "button",
+        { type: "button", class: "menu-option", role: "menuitem" },
+        el("span", {}, label),
+        shortcut ? el("span", { class: "menu-shortcut" }, shortcut) : null,
+      );
+      // Keep keyboard focus in the edited field so Cut/Copy/Paste land there.
+      b.addEventListener("mousedown", (event) => event.preventDefault());
+      b.addEventListener("click", onPick);
+      return b;
+    };
+    const separator = el("div", { class: "menu-separator", role: "separator" });
+    const extensionFlyout = () => {
+      const trigger = el(
+        "button",
+        {
+          type: "button",
+          class: `menu-option submenu-trigger${extensionMenuOpen ? " open" : ""}`,
+          role: "menuitem",
+          "aria-haspopup": "menu",
+          "aria-expanded": String(extensionMenuOpen),
+        },
+        el("span", {}, "Add Verified Extension"),
+        el("span", { class: "menu-shortcut" }, "›"),
+      );
+      trigger.addEventListener("mousedown", (event) => event.preventDefault());
+      trigger.addEventListener("click", () => {
+        extensionMenuOpen = !extensionMenuOpen;
+        render();
+      });
+      trigger.addEventListener("mouseenter", () => {
+        if (!extensionMenuOpen) {
+          extensionMenuOpen = true;
+          render();
+        }
+      });
+      return el(
+        "div",
+        { class: "menu-anchor submenu-anchor" },
+        trigger,
+        extensionMenuOpen
+          ? el(
+              "div",
+              { class: "menu-dropdown submenu-dropdown", role: "menu" },
+              ...CATALOG.map((entry) =>
+                option(entry.name, () =>
+                  run(() => void installCatalogEntry(entry.id, entry.name)),
+                ),
+              ),
+            )
+          : null,
+      );
+    };
+    const menus: [string, string, HTMLElement[]][] = [
+      [
+        "project",
+        "Project",
+        [
+          option("Open Project Folder…", () => act("open-project"), `${mod}O`),
+          option("Open Demo Project", () => act("open-demo")),
+          option("Open Verification Example", () =>
+            act("open-verification-example"),
+          ),
+          option("Set Up Verification Sandbox…", () =>
+            act("setup-verification"),
+          ),
+          separator,
+          extensionFlyout(),
+          option("Remove Project Extension…", () =>
+            run(() => navigate("mods")),
+          ),
+          separator.cloneNode() as HTMLElement,
+          option("Model Settings…", () => act("model-settings")),
+          option("Close", () => act("close-window"), mac ? "⌘W" : ""),
+        ],
+      ],
+      [
+        "edit",
+        "Edit",
+        [
+          option("Undo", () => act("undo"), `${mod}Z`),
+          option("Redo", () => act("redo"), mac ? "⇧⌘Z" : `${mod}Y`),
+          separator.cloneNode() as HTMLElement,
+          option("Cut", () => act("cut"), `${mod}X`),
+          option("Copy", () => act("copy"), `${mod}C`),
+          option("Paste", () => act("paste"), `${mod}V`),
+          option("Select All", () => act("select-all"), `${mod}A`),
+        ],
+      ],
+      [
+        "help",
+        "Help",
+        [
+          option("Replay Intro", () => run(() => intro?.replay())),
+          option("Explore Sample Run", () => run(() => navigate("sample"))),
+        ],
+      ],
+    ];
+    return el(
+      "div",
+      { class: "menubar", role: "menubar" },
+      ...menus.map(([id, label, entries]) => {
+        const open = menuOpen === id;
+        const trigger = el(
+          "button",
+          {
+            type: "button",
+            class: `menu-trigger${open ? " open" : ""}`,
+            "aria-haspopup": "menu",
+            "aria-expanded": String(open),
+          },
+          label,
+        );
+        trigger.addEventListener("click", () => {
+          menuOpen = open ? "" : id;
+          extensionMenuOpen = false;
+          render();
+        });
+        trigger.addEventListener("mouseenter", () => {
+          if (menuOpen && !open) {
+            menuOpen = id;
+            extensionMenuOpen = false;
+            render();
+          }
+        });
+        return el(
+          "div",
+          { class: "menu-anchor" },
+          trigger,
+          open
+            ? el("div", { class: "menu-dropdown", role: "menu" }, ...entries)
+            : null,
+        );
+      }),
     );
   }
   function checkbox(
@@ -2887,7 +3063,7 @@ export function createDesktopUI(host: DesktopHost) {
     doc.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
     root?.setAttribute(
       "class",
-      `${data.mods.includes("compact") ? "compact" : ""} ${sidebarOpen ? "" : "sidebar-hidden"}`,
+      `${data.mods.includes("compact") ? "compact" : ""} ${sidebarOpen ? "" : "sidebar-hidden"} ${host.marsMenu ? "with-menubar" : ""}`,
     );
     const content =
       page === "home"
@@ -2932,7 +3108,9 @@ export function createDesktopUI(host: DesktopHost) {
                             : page === "profile"
                               ? profilePage()
                               : helpPage();
+    const bar = menuBar();
     root?.replaceChildren(
+      ...(bar ? [bar] : []),
       rail(),
       sidebar(),
       el(
@@ -3024,12 +3202,46 @@ export function createDesktopUI(host: DesktopHost) {
       newSession();
       doc.querySelector<HTMLTextAreaElement>(".composer-input")?.focus();
     }
-    if (event.key === "Escape" && profileOpen) {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "o") {
+      if (host.marsMenu) {
+        event.preventDefault();
+        void host.marsMenu.act("open-project");
+      }
+    }
+    const editing = doc.activeElement;
+    if (
+      host.marsMenu &&
+      (event.ctrlKey || event.metaKey) &&
+      ["z", "y"].includes(event.key.toLowerCase()) &&
+      editing?.getAttribute("data-focus-key") === "ide-editor"
+    ) {
+      const action =
+        event.key.toLowerCase() === "z" && !event.shiftKey ? "undo" : "redo";
+      event.preventDefault();
+      editing.dispatchEvent(
+        new CustomEvent("mars-ide-edit", { bubbles: true, detail: action }),
+      );
+    }
+    if (event.key === "Escape" && (profileOpen || menuOpen)) {
       profileOpen = false;
+      menuOpen = "";
+      extensionMenuOpen = false;
       render();
     }
   };
   doc.addEventListener("keydown", onKey);
+  if (host.marsMenu)
+    doc.addEventListener("click", (event) => {
+      const target = event.target;
+      if (
+        menuOpen &&
+        !(target instanceof HTMLElement && target.closest(".menubar"))
+      ) {
+        menuOpen = "";
+        extensionMenuOpen = false;
+        render();
+      }
+    });
   host.marsAssistant?.onWorkbenchChanged?.(() => {
     stash();
     workspaceGeneration++;

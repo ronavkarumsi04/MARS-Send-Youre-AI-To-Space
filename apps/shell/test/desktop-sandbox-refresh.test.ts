@@ -29,6 +29,8 @@ import {
 } from "../src/main/verification-example";
 import { createAssistantPreloadApi } from "../src/preload/assistant";
 import { startShell } from "../src/renderer/workbench-test-adapter";
+import type { MenuAction } from "../src/shared/menu";
+import { MENU_CHANNEL } from "../src/shared/menu";
 import { BRIDGE_METHODS, type ShellBridge } from "../src/shared/methods";
 import { findAll, MiniDocument } from "./mini-dom";
 
@@ -92,8 +94,19 @@ esac
     { mode: 0o700 },
   );
 
-  const window = { isDestroyed: () => false } as BrowserWindow;
-  let menus: MenuItemConstructorOptions[] = [];
+  const contents = {
+    mainFrame: { url: "mars-shell://app/index.html" },
+    send() {},
+  };
+  const window = {
+    isDestroyed: () => false,
+    close() {},
+    webContents: contents,
+  } as unknown as BrowserWindow;
+  const ipcHandlers = new Map<
+    string,
+    (event: unknown, payload: unknown) => unknown
+  >();
   let notice = Promise.withResolvers<string>();
   const electron = {
     app: { getPath: () => directory },
@@ -106,12 +119,17 @@ esac
         notice.reject(new Error(`${title}: ${detail}`));
       },
     },
-    ipcMain: { handle() {} },
+    ipcMain: {
+      handle(
+        channel: string,
+        listener: (event: unknown, payload: unknown) => unknown,
+      ) {
+        ipcHandlers.set(channel, listener);
+      },
+    },
     Menu: {
       buildFromTemplate: (items: MenuItemConstructorOptions[]) => items,
-      setApplicationMenu: (items: MenuItemConstructorOptions[]) => {
-        menus = items;
-      },
+      setApplicationMenu: (_items: MenuItemConstructorOptions[]) => {},
     },
     safeStorage: { isEncryptionAvailable: () => false },
   } as unknown as Parameters<typeof createDesktop>[3]["electron"];
@@ -150,30 +168,31 @@ esac
     },
   );
 
-  const menu = menus.find((item) => item.label === "Project")?.submenu;
-  const checkSandbox = Array.isArray(menu)
-    ? menu.find((item) => item.label === "Set Up Verification Sandbox…")?.click
-    : undefined;
+  const menuHandler = ipcHandlers.get(MENU_CHANNEL);
+  const menuAction = (action: MenuAction) => {
+    if (!menuHandler) throw new Error("Menu handler not registered");
+    menuHandler({ sender: contents, senderFrame: contents.mainFrame }, action);
+  };
+  const projectItems: Record<string, MenuAction> = {
+    "Open Project Folder…": "open-project",
+    "Open Demo Project": "open-demo",
+    "Open Verification Example": "open-verification-example",
+  };
   return {
     bridge,
     desktop,
     async openProject(label: string) {
-      const item = Array.isArray(menu)
-        ? menu.find((item) => item.label === label)
-        : undefined;
-      if (!item?.click)
-        throw new Error(`Project menu item not found: ${label}`);
-      Reflect.apply(item.click, undefined, []);
+      const action = projectItems[label];
+      if (!action) throw new Error(`Project menu item not found: ${label}`);
+      menuAction(action);
       while (desktop.isChanging()) await Bun.sleep(1);
     },
     switchContext: () => writeFile(contextFile, newHost),
     verifiedHosts: async () =>
       (await readFile(probeLog, "utf8")).trim().split("\n"),
     async checkSandbox() {
-      if (!checkSandbox) throw new Error("Sandbox menu item not found");
       notice = Promise.withResolvers<string>();
-      // The menu callback does not use Electron's event arguments.
-      Reflect.apply(checkSandbox, undefined, []);
+      menuAction("setup-verification");
       return notice.promise;
     },
     assistant: createAssistantPreloadApi({
