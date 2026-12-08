@@ -1442,11 +1442,14 @@ export function createDesktopUI(host: DesktopHost) {
     const mod = mac ? "⌘" : "Ctrl+";
     const act = (action: MenuAction) => {
       menuOpen = "";
+      extensionMenuOpen = false;
+      refreshMenuBar();
       void menu.act(action);
-      render();
     };
     const run = (fn: () => void) => {
       menuOpen = "";
+      extensionMenuOpen = false;
+      refreshMenuBar();
       fn();
     };
     const option = (label: string, onPick: () => void, shortcut?: string) => {
@@ -1478,12 +1481,12 @@ export function createDesktopUI(host: DesktopHost) {
       trigger.addEventListener("mousedown", (event) => event.preventDefault());
       trigger.addEventListener("click", () => {
         extensionMenuOpen = !extensionMenuOpen;
-        render();
+        refreshMenuBar();
       });
       trigger.addEventListener("mouseenter", () => {
         if (!extensionMenuOpen) {
           extensionMenuOpen = true;
-          render();
+          refreshMenuBar();
         }
       });
       return el(
@@ -1566,13 +1569,13 @@ export function createDesktopUI(host: DesktopHost) {
         trigger.addEventListener("click", () => {
           menuOpen = open ? "" : id;
           extensionMenuOpen = false;
-          render();
+          refreshMenuBar();
         });
         trigger.addEventListener("mouseenter", () => {
           if (menuOpen && !open) {
             menuOpen = id;
             extensionMenuOpen = false;
-            render();
+            refreshMenuBar();
           }
         });
         return el(
@@ -1586,6 +1589,13 @@ export function createDesktopUI(host: DesktopHost) {
       }),
     );
   }
+  // Menu open/close rebuilds only the menubar, leaving workspace controls
+  // (composer history, selection, unsaved edits) untouched.
+  const refreshMenuBar = () => {
+    const current = root?.querySelector(".menubar");
+    const fresh = menuBar();
+    if (current && fresh) current.replaceWith(fresh);
+  };
   function checkbox(
     label: string,
     checked: boolean,
@@ -3208,25 +3218,13 @@ export function createDesktopUI(host: DesktopHost) {
         void host.marsMenu.act("open-project");
       }
     }
-    const editing = doc.activeElement;
-    if (
-      host.marsMenu &&
-      (event.ctrlKey || event.metaKey) &&
-      ["z", "y"].includes(event.key.toLowerCase()) &&
-      editing?.getAttribute("data-focus-key") === "ide-editor"
-    ) {
-      const action =
-        event.key.toLowerCase() === "z" && !event.shiftKey ? "undo" : "redo";
-      event.preventDefault();
-      editing.dispatchEvent(
-        new CustomEvent("mars-ide-edit", { bubbles: true, detail: action }),
-      );
-    }
     if (event.key === "Escape" && (profileOpen || menuOpen)) {
+      const closingProfile = profileOpen;
       profileOpen = false;
       menuOpen = "";
       extensionMenuOpen = false;
-      render();
+      if (closingProfile) render();
+      else refreshMenuBar();
     }
   };
   doc.addEventListener("keydown", onKey);
@@ -3239,7 +3237,7 @@ export function createDesktopUI(host: DesktopHost) {
       ) {
         menuOpen = "";
         extensionMenuOpen = false;
-        render();
+        refreshMenuBar();
       }
     });
   host.marsAssistant?.onWorkbenchChanged?.(() => {
