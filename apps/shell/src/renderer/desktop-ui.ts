@@ -1479,14 +1479,32 @@ export function createDesktopUI(host: DesktopHost) {
         el("span", { class: "menu-shortcut" }, "›"),
       );
       trigger.addEventListener("mousedown", (event) => event.preventDefault());
+      const placeFlyout = () => {
+        const panel = doc.querySelector<HTMLElement>(".submenu-dropdown");
+        const row = doc.querySelector<HTMLElement>(".submenu-trigger");
+        const menu = row?.closest(".menu-dropdown")?.getBoundingClientRect();
+        if (!panel || !row || !menu) return;
+        const viewHeight = doc.defaultView?.innerHeight ?? 720;
+        panel.style.position = "fixed";
+        panel.style.left = `${menu.right - 2}px`;
+        panel.style.top = `${Math.max(
+          40,
+          Math.min(
+            row.getBoundingClientRect().top - 5,
+            viewHeight - panel.offsetHeight - 8,
+          ),
+        )}px`;
+      };
       trigger.addEventListener("click", () => {
         extensionMenuOpen = !extensionMenuOpen;
         refreshMenuBar();
+        placeFlyout();
       });
       trigger.addEventListener("mouseenter", () => {
         if (!extensionMenuOpen) {
           extensionMenuOpen = true;
           refreshMenuBar();
+          placeFlyout();
         }
       });
       return el(

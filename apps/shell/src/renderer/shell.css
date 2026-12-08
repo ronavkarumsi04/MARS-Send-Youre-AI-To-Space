@@ -290,6 +290,8 @@ pre {
   top: calc(100% + 4px);
   left: 0;
   min-width: 240px;
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   padding: 5px;
@@ -302,8 +304,9 @@ pre {
 .submenu-dropdown {
   top: -5px;
   left: calc(100% - 2px);
-  /* Scrolling the parent dropdown would clip this flyout horizontally, so
-     the flyout caps its own height and scrolls internally instead. */
+  /* The parent dropdown scrolls in short windows, which would clip a
+     horizontally floating flyout; desktop-ui.ts repositions it with
+     position: fixed measured against the trigger. */
   max-height: calc(100vh - 64px);
   overflow-y: auto;
 }
