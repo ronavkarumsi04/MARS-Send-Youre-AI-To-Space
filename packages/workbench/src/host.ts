@@ -42,6 +42,7 @@ import {
   WorkbenchProviderSchema,
   WorkbenchVaultSchema,
 } from "@mars/contracts";
+import { hasPrivateStateAccess } from "@mars/contracts/private-state";
 import {
   type EditFormatEvidence,
   EXECUTION_PACKAGE_VERSION,
@@ -390,7 +391,7 @@ export async function createWorkbenchHost(
 ): Promise<WorkbenchHostApi> {
   const root = await realpath(options.stateRoot);
   const rootInfo = await stat(root);
-  if (!rootInfo.isDirectory() || (rootInfo.mode & 0o077) !== 0)
+  if (!rootInfo.isDirectory() || !(await hasPrivateStateAccess(root, rootInfo)))
     throw new Error("Host state root must be private.");
   if (
     !options.workspaceLabel ||

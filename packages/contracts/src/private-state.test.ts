@@ -1,0 +1,36 @@
+import { expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { readConnectionFile } from "./connection-file";
+import { hasPrivateStateAccess } from "./private-state";
+
+test.skipIf(process.platform !== "win32")(
+  "private state and connection files reject an ACL granting access to Everyone",
+  async () => {
+    const root = await mkdtemp(join(await realpath(tmpdir()), "mars-acl-"));
+    const file = join(root, "connection.json");
+    const grantEveryone = (path: string) => {
+      execFileSync(
+        join(process.env.SystemRoot ?? "", "System32", "icacls.exe"),
+        [path, "/grant", "*S-1-1-0:(R)"],
+      );
+    };
+    try {
+      await writeFile(file, "{}");
+      expect(await hasPrivateStateAccess(root, await stat(root))).toBe(true);
+      expect((await readConnectionFile(file)).ok).toBe(true);
+      grantEveryone(file);
+      expect(await readConnectionFile(file)).toEqual({
+        ok: false,
+        reason: "Connection file does not have a private Windows ACL.",
+      });
+      grantEveryone(root);
+      expect(await hasPrivateStateAccess(root, await stat(root))).toBe(false);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  20_000,
+);

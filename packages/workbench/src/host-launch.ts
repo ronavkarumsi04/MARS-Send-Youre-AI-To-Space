@@ -9,6 +9,7 @@ import {
   type Task,
 } from "@mars/contracts";
 import { isInsideOrEqual } from "@mars/contracts/path-containment";
+import { hasPrivateStateAccess } from "@mars/contracts/private-state";
 import { z } from "zod";
 import { FrozenCollaborationSchema } from "./collaboration-context";
 import { FrozenInstructionsSchema } from "./conventions-context";
@@ -103,13 +104,18 @@ export async function readLaunch(
   const dir = taskStateDir(location, task.task_id);
   if (!isInsideOrEqual(location.root, dir) || (await realpath(dir)) !== dir)
     throw new WorkbenchError("not_found");
+  const path = join(dir, "launch.json");
   const file = await open(
-    join(dir, "launch.json"),
-    constants.O_RDONLY | constants.O_NOFOLLOW,
+    path,
+    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0),
   );
   try {
     const info = await file.stat();
-    if (!info.isFile() || (info.mode & 0o077) !== 0 || info.size > 128 * 1024)
+    if (
+      !info.isFile() ||
+      info.size > 128 * 1024 ||
+      !(await hasPrivateStateAccess(path, info))
+    )
       throw new WorkbenchError("internal_error");
     const value = launchSchema.parse(JSON.parse(await file.readFile("utf8")));
     if (value.repository_map) {
@@ -189,7 +195,10 @@ export async function writeLaunch(
   launch: Launch,
 ): Promise<void> {
   const dir = taskStateDir(location, task.task_id);
-  if ((await realpath(dir)) !== dir || ((await stat(dir)).mode & 0o077) !== 0)
+  if (
+    (await realpath(dir)) !== dir ||
+    !(await hasPrivateStateAccess(dir, await stat(dir)))
+  )
     throw new WorkbenchError("internal_error");
   // Written aside and linked into place: `link` refuses an existing launch
   // like O_EXCL did, and readers only ever see a missing or complete file.
@@ -199,7 +208,7 @@ export async function writeLaunch(
     constants.O_WRONLY |
       constants.O_CREAT |
       constants.O_EXCL |
-      constants.O_NOFOLLOW,
+      (constants.O_NOFOLLOW ?? 0),
     0o600,
   );
   try {
@@ -221,7 +230,10 @@ export async function rewriteLaunch(
   launch: Launch,
 ): Promise<void> {
   const dir = taskStateDir(location, task.task_id);
-  if ((await realpath(dir)) !== dir || ((await stat(dir)).mode & 0o077) !== 0)
+  if (
+    (await realpath(dir)) !== dir ||
+    !(await hasPrivateStateAccess(dir, await stat(dir)))
+  )
     throw new WorkbenchError("internal_error");
   const temporary = join(dir, "launch.json." + randomUUID());
   const file = await open(
@@ -229,7 +241,7 @@ export async function rewriteLaunch(
     constants.O_WRONLY |
       constants.O_CREAT |
       constants.O_EXCL |
-      constants.O_NOFOLLOW,
+      (constants.O_NOFOLLOW ?? 0),
     0o600,
   );
   try {

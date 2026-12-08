@@ -10,6 +10,7 @@ import {
 } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { isInsideOrEqual } from "@mars/contracts/path-containment";
+import { hasPrivateStateAccess } from "@mars/contracts/private-state";
 import { z } from "zod";
 import { canonicalJSON, sha256 } from "./canonical";
 import { fail, IntegrationTrustError } from "./errors";
@@ -121,8 +122,9 @@ export class FileTrustStore implements TrustStore {
   private async mode(path: string, mode: number) {
     const s = await stat(path);
     if (
-      process.platform !== "win32" &&
-      ((s.mode & 0o777) !== mode || s.uid !== process.getuid?.())
+      process.platform === "win32"
+        ? !(await hasPrivateStateAccess(path, s))
+        : (s.mode & 0o777) !== mode || s.uid !== process.getuid?.()
     )
       fail("store_location_unsafe");
     if ((await realpath(path)) !== resolve(path)) fail("store_location_unsafe");
@@ -219,11 +221,13 @@ export class FileTrustStore implements TrustStore {
         } finally {
           await unlink(auditTmp).catch(() => undefined);
         }
-        const directory = await open(this.options.directory, "r");
-        try {
-          await directory.sync();
-        } finally {
-          await directory.close();
+        if (process.platform !== "win32") {
+          const directory = await open(this.options.directory, "r");
+          try {
+            await directory.sync();
+          } finally {
+            await directory.close();
+          }
         }
         const tmp = join(this.options.directory, `${randomUUID()}.tmp`),
           file = await open(tmp, "wx", 0o600);

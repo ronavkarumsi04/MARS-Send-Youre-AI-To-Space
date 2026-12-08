@@ -43,6 +43,8 @@ const unavailable: ConnectionResult = {
     "The local workbench couldn’t start. Retry or choose another project folder from the Project menu.",
 };
 
+export const bundledBunName = process.platform === "win32" ? "bun.exe" : "bun";
+
 async function canonicalWorkspacePath(path: string): Promise<string> {
   try {
     return await realpath(path);
@@ -56,7 +58,7 @@ async function canonicalWorkspacePath(path: string): Promise<string> {
 
 export function startLocalWorkbench(options: WorkbenchOptions) {
   const child = spawn(
-    join(options.resources, "bun"),
+    join(options.resources, bundledBunName),
     [
       "--no-env-file",
       join(
