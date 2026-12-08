@@ -7,11 +7,14 @@ import { promisify } from "node:util";
 const windowsAclScript = Buffer.from(
   `
 $ErrorActionPreference = 'Stop'
+$stage = 'identity'
+try {
 $path = $env:MARS_PRIVATE_STATE_PATH
 $sidType = [Security.Principal.SecurityIdentifier]
 $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
 $trusted = @($user.Value, 'S-1-5-18', 'S-1-5-32-544')
 if ($env:MARS_PRIVATE_STATE_CREATE -eq '1') {
+  $stage = 'acl-create'
   $security = [Security.AccessControl.DirectorySecurity]::new()
   $security.SetAccessRuleProtection($true, $false)
   $security.SetOwner($user)
@@ -22,20 +25,28 @@ if ($env:MARS_PRIVATE_STATE_CREATE -eq '1') {
   }
   [void][IO.Directory]::CreateDirectory($path, $security)
 }
+$stage = 'item-read'
 $item = Get-Item -LiteralPath $path -Force
-if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { exit 1 }
+if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { Write-Output 'reparse-point'; exit 1 }
+$stage = 'acl-read'
 $acl = Get-Acl -LiteralPath $path
-if ($acl.GetOwner($sidType).Value -notin $trusted) { exit 1 }
+$stage = 'acl-owner'
+if ($acl.GetOwner($sidType).Value -notin $trusted) { Write-Output 'untrusted-owner'; exit 1 }
+$stage = 'acl-rules'
 $userAllowed = $false
 foreach ($rule in $acl.GetAccessRules($true, $true, $sidType)) {
   if ($rule.AccessControlType -ne 'Allow') { continue }
   $sid = $rule.IdentityReference.Value
-  if ($sid -notin $trusted) { exit 1 }
+  if ($sid -notin $trusted) { Write-Output 'untrusted-allow-rule'; exit 1 }
   if ($sid -eq $user.Value -and -not ($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly)) {
     $userAllowed = $true
   }
 }
-if (-not $userAllowed) { exit 1 }
+if (-not $userAllowed) { Write-Output 'missing-user-allow-rule'; exit 1 }
+} catch {
+  Write-Output ("{0}:{1}" -f $stage, $_.Exception.GetType().Name)
+  exit 1
+}
 `,
   "utf16le",
 ).toString("base64");
@@ -85,16 +96,28 @@ export async function hasPrivateStateAccess(
 
 export async function ensurePrivateStateDirectory(
   path: string,
+  onFailure?: (diagnosis: string) => void,
 ): Promise<boolean> {
   if (process.platform === "win32") {
     const absolute = resolve(path);
+    let stage = "parent-mkdir";
     try {
       await mkdir(dirname(absolute), { recursive: true });
+      stage = "powershell";
       await windowsAcl(absolute, true);
-      if ((await realpath(absolute)).toLowerCase() !== absolute.toLowerCase())
+      stage = "canonical-path";
+      if ((await realpath(absolute)).toLowerCase() !== absolute.toLowerCase()) {
+        onFailure?.(stage);
         return false;
-      return (await lstat(absolute)).isDirectory();
-    } catch {
+      }
+      stage = "directory-stat";
+      if ((await lstat(absolute)).isDirectory()) return true;
+      onFailure?.(stage);
+      return false;
+    } catch (error) {
+      const failure = error as NodeJS.ErrnoException & { stdout?: string };
+      const detail = failure.stdout?.trim();
+      onFailure?.(`${stage}: ${detail || failure.code || failure.name}`);
       return false;
     }
   }
