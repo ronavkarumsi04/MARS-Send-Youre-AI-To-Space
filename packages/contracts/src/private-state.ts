@@ -26,10 +26,15 @@ if ($env:MARS_PRIVATE_STATE_CREATE -eq '1') {
   [void][IO.Directory]::CreateDirectory($path, $security)
 }
 $stage = 'item-read'
-$item = Get-Item -LiteralPath $path -Force
-if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { Write-Output 'reparse-point'; exit 1 }
+$attributes = [IO.File]::GetAttributes($path)
+if ($attributes -band [IO.FileAttributes]::ReparsePoint) { Write-Output 'reparse-point'; exit 1 }
 $stage = 'acl-read'
-$acl = Get-Acl -LiteralPath $path
+$sections = [Security.AccessControl.AccessControlSections]::Owner -bor [Security.AccessControl.AccessControlSections]::Access
+$acl = if ($attributes -band [IO.FileAttributes]::Directory) {
+  [IO.Directory]::GetAccessControl($path, $sections)
+} else {
+  [IO.File]::GetAccessControl($path, $sections)
+}
 $stage = 'acl-owner'
 if ($acl.GetOwner($sidType).Value -notin $trusted) { Write-Output 'untrusted-owner'; exit 1 }
 $stage = 'acl-rules'

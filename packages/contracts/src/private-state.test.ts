@@ -19,11 +19,11 @@ test.skipIf(process.platform !== "win32")(
       execFileSync("icacls.exe", [path, "/grant", "*S-1-1-0:(R)"]);
     };
     try {
-      expect(
-        await ensurePrivateStateDirectory(root, (diagnosis) => {
-          throw new Error(`Windows private state: ${diagnosis}`);
-        }),
-      ).toBe(true);
+      let diagnosis: string | undefined;
+      const created = await ensurePrivateStateDirectory(root, (failure) => {
+        diagnosis = failure;
+      });
+      expect(created, diagnosis).toBe(true);
       await writeFile(file, "{}");
       expect(await hasPrivateStateAccess(root, await stat(root))).toBe(true);
       expect((await readConnectionFile(file)).ok).toBe(true);
