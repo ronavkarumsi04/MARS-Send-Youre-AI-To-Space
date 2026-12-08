@@ -290,6 +290,8 @@ pre {
   top: calc(100% + 4px);
   left: 0;
   min-width: 240px;
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   padding: 5px;
