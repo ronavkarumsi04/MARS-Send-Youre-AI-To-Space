@@ -7,6 +7,7 @@ on:
     paths: &desktop-paths
       - ".github/workflows/desktop.yml"
       - ".bun-version"
+      - ".gitattributes"
       - "apps/shell/**"
       - "bun.lock"
       - "package.json"
