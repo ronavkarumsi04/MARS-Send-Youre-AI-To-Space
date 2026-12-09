@@ -119,6 +119,9 @@ jobs:
       - name: Verify Windows workspace checkpoints
         if: runner.os == 'Windows'
         run: bun test packages/workbench/src/service.test.ts -t 'persists and reopens a workspace checkpoint'
+      - name: Verify Windows memory exports
+        if: runner.os == 'Windows'
+        run: bun test packages/memory/src/index.test.ts -t 'memory export persists and can be read'
       - name: Build and smoke-test the bundled workbench
         run: bun run --cwd apps/shell package
       - name: Smoke-test the installed desktop window
