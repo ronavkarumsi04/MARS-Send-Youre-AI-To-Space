@@ -1,8 +1,16 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  lstat,
+  mkdir,
+  mkdtemp,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import type { GitHandoffParams, GitHandoffResult } from "./protocol";
 
@@ -156,6 +164,7 @@ export function createGitHandoff(source: string) {
         ).includes("\r\n")
           ? join(scratch, "checkout")
           : undefined;
+        let pathspec: string | undefined;
         if (worktree) {
           const unsafe = await unsafeWorktree();
           if (unsafe) return blocked(unsafe);
@@ -166,17 +175,6 @@ export function createGitHandoff(source: string) {
             index,
             worktree,
           );
-        }
-        const apply = [
-          "-c",
-          "apply.ignoreWhitespace=no",
-          "apply",
-          ...(worktree ? [] : ["--cached"]),
-          "--whitespace=nowarn",
-        ];
-        await git([...apply, "--check", "--", patchFile], index, worktree);
-        await git([...apply, "--", patchFile], index, worktree);
-        if (worktree) {
           const names = await git(
             ["apply", "--numstat", "-z", "--", patchFile],
             index,
@@ -189,10 +187,45 @@ export function createGitHandoff(source: string) {
             .map(
               (entry) => /^(?:[0-9]+|-)\t(?:[0-9]+|-)\t(.+)$/s.exec(entry)?.[1],
             );
-          if (!paths.length || paths.some((path) => !path))
-            throw new Error("Missing patch paths");
-          const pathspec = join(scratch, "paths");
+          if (!paths.length) throw new Error("Missing patch paths");
+          for (const path of paths) {
+            if (
+              !path ||
+              isAbsolute(path) ||
+              path.includes("\\") ||
+              path.split("/").some((part) => part === "..")
+            )
+              throw new Error("Invalid patch path");
+            const target = join(worktree, path);
+            const entry = await lstat(target).catch((error) => {
+              if (error.code !== "ENOENT" && error.code !== "ENOTDIR")
+                throw error;
+              return null;
+            });
+            if (!entry || entry.isDirectory()) continue;
+            const original = await realpath(join(source, path));
+            if (
+              !entry.isFile() ||
+              original !== join(source, path) ||
+              !(await lstat(original)).isFile() ||
+              (await realpath(target)) !== target
+            )
+              throw new Error("Patch path is not a regular tracked file");
+            await copyFile(original, target);
+          }
+          pathspec = join(scratch, "paths");
           await writeFile(pathspec, `${paths.join("\0")}\0`);
+        }
+        const apply = [
+          "-c",
+          "apply.ignoreWhitespace=no",
+          "apply",
+          ...(worktree ? [] : ["--cached"]),
+          "--whitespace=nowarn",
+        ];
+        await git([...apply, "--check", "--", patchFile], index, worktree);
+        await git([...apply, "--", patchFile], index, worktree);
+        if (pathspec) {
           await git(
             [
               ...filterOverrides,

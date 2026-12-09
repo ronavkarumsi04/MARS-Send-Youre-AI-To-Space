@@ -222,6 +222,23 @@ test("Git handoff refuses an edit that normalizes back to the parent tree", asyn
   });
 });
 
+test("Git handoff replays a patch with mixed line endings in one source file", async () => {
+  await repository(async (source, git) => {
+    git("config", "core.autocrlf", "true");
+    await writeFile(join(source, "sum.txt"), "before\none\r\nafter\n");
+    git("add", "sum.txt");
+    git("commit", "--no-gpg-sign", "-m", "mixed checkout");
+    expect(git("status", "--porcelain")).toBe("");
+    const result = await createGitHandoff(source)("branch", async () =>
+      Buffer.from(
+        "diff --git a/sum.txt b/sum.txt\n--- a/sum.txt\n+++ b/sum.txt\n@@ -1,3 +1,3 @@\n before\n-one\r\n+two\r\n after\n",
+      ),
+    );
+    if (result.status !== "committed") throw new Error(result.reason);
+    expect(git("show", `${result.commit}:sum.txt`)).toBe("before\ntwo\nafter");
+  });
+});
+
 test.skipIf(process.platform === "win32")(
   "Git handoff refuses checkout-only executable bits even when Git ignores modes",
   async () => {
