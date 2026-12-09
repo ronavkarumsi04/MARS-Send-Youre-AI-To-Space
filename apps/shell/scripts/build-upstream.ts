@@ -31,7 +31,7 @@ export async function buildUpstream(destination: string) {
             build.onLoad(
               {
                 filter:
-                  /server-(?:filesystem|sequential-thinking)\/dist\/version\.js$/,
+                  /server-(?:filesystem|sequential-thinking)[\\/]dist[\\/]version\.js$/,
               },
               () => ({
                 contents: `export const SERVER_VERSION = ${JSON.stringify(manifest.version)};`,

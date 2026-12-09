@@ -1,7 +1,11 @@
 import { constants } from "node:fs";
 import { access } from "node:fs/promises";
 import { isAbsolute } from "node:path";
-import { isLocalDockerHost, isSafeDockerWorkspacePath } from "./docker-host";
+import {
+  isDockerDaemonUnavailable,
+  isLocalDockerHost,
+  isSafeDockerWorkspacePath,
+} from "./docker-host";
 import {
   DockerSandboxPrerequisiteError,
   DockerSandboxRootUserError,
@@ -214,11 +218,7 @@ export function createDockerSandbox(
         );
         if (version.exitCode !== 0) {
           const detail = version.stderr.toString().trim();
-          if (
-            /cannot connect to the docker daemon|permission denied while trying to connect to the docker (?:api|daemon socket)|(?:connect|connection): (?:no such file or directory|connection refused|permission denied)/i.test(
-              detail,
-            )
-          ) {
+          if (isDockerDaemonUnavailable(detail)) {
             throw new DockerSandboxPrerequisiteError(
               "Docker daemon is unavailable",
               { cause: new Error(detail) },

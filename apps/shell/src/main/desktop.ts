@@ -10,6 +10,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { basename, isAbsolute, join } from "node:path";
+import { ensurePrivateStateDirectory } from "@mars/contracts/private-state";
 import type {
   BrowserWindow,
   MenuItemConstructorOptions,
@@ -97,8 +98,13 @@ export async function createDesktop(
   const projectFile = join(root, "project.txt");
   const projectVerificationRoot = join(root, "project-verification");
   const keyFile = join(root, "openrouter-key.bin");
+  if (process.platform !== "win32") {
+    await mkdir(root, { recursive: true, mode: 0o700 });
+    await chmod(root, 0o700);
+  }
+  if (!(await ensurePrivateStateDirectory(root)))
+    throw new Error("Local workbench state must be private.");
   await mkdir(demo, { recursive: true, mode: 0o700 });
-  await chmod(root, 0o700);
   const verification = await seedVerificationExample(root);
   const verificationState = await verificationStateRoot(
     join(root, "projects"),

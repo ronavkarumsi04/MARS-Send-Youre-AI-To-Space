@@ -365,6 +365,17 @@ test("workspace overlay budgets include overlays other than writer", async () =>
   expect((await s.snapshot(c)).entries).toEqual([]);
 });
 
+test("memory export persists and can be read from a reopened store", async () => {
+  const dir = root();
+  const s = open(dir);
+  const fact = "fact preserved in the memory export";
+  await add(s, entry("exported", fact));
+  const ref = await s.export(c);
+  const bytes = await open(dir).readExport(c, ref);
+  expect(bytes.byteLength).toBe(ref.byte_length);
+  expect(new TextDecoder().decode(bytes)).toContain(fact);
+});
+
 test("read APIs do not acquire the SQLite cross-process writer lock", async () => {
   const dir = root(),
     s = open(dir);

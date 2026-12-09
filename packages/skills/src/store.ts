@@ -394,6 +394,7 @@ export class SkillStore implements SkillLifecycleService {
     }
   }
   private async syncParents(path: string) {
+    if (process.platform === "win32") return;
     for (
       let current = path;
       current.startsWith(this.root);

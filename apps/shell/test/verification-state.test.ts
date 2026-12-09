@@ -32,3 +32,20 @@ test("unsafe state and home keep browsing available but disable verification wit
     reason: expect.stringContaining("without spaces or special characters"),
   });
 });
+
+test("verification state keeps a local Windows root with spaces", async () => {
+  const state = "C:\\Users\\User Name\\AppData\\Local\\MARS\\projects";
+  expect(
+    await verificationStateRoot(state, "C:\\Users\\User Name", "win32"),
+  ).toEqual({ state });
+});
+
+test("verification does not use a Windows network share", async () => {
+  const state = "\\\\server\\share\\MARS";
+  expect(
+    await verificationStateRoot(state, "\\\\server\\share", "win32"),
+  ).toMatchObject({
+    state,
+    reason: expect.stringContaining("local drive"),
+  });
+});

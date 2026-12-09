@@ -10,7 +10,6 @@ import {
   rm,
   stat,
   unlink,
-  writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
 import { ArtifactRefSchema } from "@mars/contracts";
@@ -312,17 +311,15 @@ export async function saveMeta(
   const directory = join(rootDir, "meta", meta.workspace_id);
   const target = join(directory, "workspace.json");
   const temporary = join(directory, `.workspace-${randomUUID()}.tmp`);
-  await writeFile(temporary, `${JSON.stringify(parsed.data)}\n`, {
-    flag: "wx",
-    mode: 0o600,
-  });
-  const fileHandle = await open(temporary, constants.O_RDONLY);
+  const fileHandle = await open(temporary, "wx", 0o600);
   try {
+    await fileHandle.writeFile(`${JSON.stringify(parsed.data)}\n`);
     await fileHandle.sync();
   } finally {
     await fileHandle.close();
   }
   await rename(temporary, target);
+  if (process.platform === "win32") return;
   const dirHandle = await open(directory, constants.O_RDONLY);
   try {
     await dirHandle.sync();

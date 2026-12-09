@@ -3,6 +3,7 @@ import {
   chmod,
   copyFile,
   cp,
+  lstat,
   mkdir,
   mkdtemp,
   readdir,
@@ -14,9 +15,12 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createBridge } from "../src/main/bridge";
-import { startLocalWorkbench } from "../src/main/local-workbench";
+import {
+  bundledBunName,
+  startLocalWorkbench,
+} from "../src/main/local-workbench";
 import { createLoopbackTransport } from "../src/main/transport";
 import { buildShell } from "./build";
 import { buildUpstream } from "./build-upstream";
@@ -36,9 +40,10 @@ function run(program: string, args: string[], cwd?: string) {
 
 async function stageWorkbench(resources: string, scratch: string) {
   const runtime = join(resources, "workbench");
+  const hoisted = process.platform === "win32";
   await mkdir(runtime, { recursive: true });
-  await copyFile(process.execPath, join(runtime, "bun"));
-  await chmod(join(runtime, "bun"), 0o755);
+  await copyFile(process.execPath, join(runtime, bundledBunName));
+  await chmod(join(runtime, bundledBunName), 0o755);
   for (const name of [".bun-version", "bun.lock", "package.json"])
     await copyFile(join(repo, name), join(runtime, name));
   for (const group of ["apps", "packages"]) {
@@ -67,14 +72,27 @@ async function stageWorkbench(resources: string, scratch: string) {
       "--ignore-scripts",
       "--backend",
       "copyfile",
+      ...(hoisted ? ["--linker", "hoisted"] : []),
     ],
     runtime,
   );
   const runtimePackages = join(runtime, "packages");
+  const workspaceLinks = join(runtime, "node_modules", "@mars");
+  const hoistedWorkspaces = hoisted
+    ? new Set(
+        await Promise.all(
+          (await readdir(workspaceLinks)).map((name) =>
+            realpath(join(workspaceLinks, name)),
+          ),
+        ),
+      )
+    : undefined;
   for (const project of await readdir(runtimePackages)) {
     const target = join(runtimePackages, project);
-    // The filtered Bun install links the production workspace closure.
-    if (!(await readdir(target)).includes("node_modules")) continue;
+    const installed = hoistedWorkspaces
+      ? hoistedWorkspaces.has(await realpath(target))
+      : (await readdir(target)).includes("node_modules");
+    if (!installed) continue;
     await cp(join(repo, "packages", project, "src"), join(target, "src"), {
       recursive: true,
       filter: (path) => !/\.test\.[cm]?[jt]sx?$/.test(path),
@@ -97,12 +115,17 @@ async function stageWorkbench(resources: string, scratch: string) {
   await buildUpstream(
     join(runtime, "apps", "shell", "src", "runtime", "catalog"),
   );
+  await smokeWorkbench(runtime, scratch);
+}
+
+async function smokeWorkbench(runtime: string, scratch: string) {
   const source = join(scratch, "source");
   await mkdir(source);
   const host = startLocalWorkbench({
     resources: runtime,
     source,
     state: join(scratch, "Application Support", "MARS", "local-workbench"),
+    packagingSmoke: true,
   });
   try {
     const connected = await host.connection();
@@ -112,12 +135,16 @@ async function stageWorkbench(resources: string, scratch: string) {
       connectionScope: connected.connection.scope,
     }).call("workbench.describe", {});
     if (!result.ok) throw new Error("Packaged workbench did not answer RPC.");
-    for (const id of ["mcp-filesystem", "mcp-sequential-thinking"]) {
-      await host.extensionAction({ action: "install", id });
-      if (
-        !(await host.extensionAction({ action: "list" })).installed.includes(id)
-      )
-        throw new Error(`Missing packaged upstream MCP: ${id}`);
+    if (process.platform !== "win32") {
+      for (const id of ["mcp-filesystem", "mcp-sequential-thinking"]) {
+        await host.extensionAction({ action: "install", id });
+        if (
+          !(await host.extensionAction({ action: "list" })).installed.includes(
+            id,
+          )
+        )
+          throw new Error(`Missing packaged upstream MCP: ${id}`);
+      }
     }
     // Native menus and the library can refresh or install at the same time.
     const [before, , after] = await Promise.all([
@@ -135,7 +162,7 @@ async function stageWorkbench(resources: string, scratch: string) {
   }
   const execution = join(runtime, "packages", "execution", "src", "index.ts");
   run(
-    join(runtime, "bun"),
+    join(runtime, bundledBunName),
     [
       "--no-env-file",
       "-e",
@@ -257,11 +284,59 @@ async function packageLinux(stage: string) {
   ]);
 }
 
+async function prepareWindowsPayload(runtime: string) {
+  const links: { path: string; target: string }[] = [];
+  async function collect(directory: string) {
+    for (const name of await readdir(directory)) {
+      const path = join(directory, name);
+      const info = await lstat(path);
+      if (info.isSymbolicLink()) {
+        const target = await realpath(path);
+        const local = relative(runtime, target);
+        if (isAbsolute(local) || local === ".." || local.startsWith(".." + sep))
+          throw new Error("Bundled module link escapes the Windows payload.");
+        if ((await lstat(target)).isDirectory()) {
+          links.push({ path: relative(runtime, path), target: local });
+        } else {
+          await rm(path);
+          await copyFile(target, path);
+        }
+      } else if (info.isDirectory()) {
+        await collect(path);
+      }
+    }
+  }
+  await collect(runtime);
+  for (const link of links) await rm(join(runtime, link.path));
+  await writeFile(join(runtime, "junctions.json"), JSON.stringify(links));
+  await copyFile(
+    join(import.meta.dir, "windows-junctions.ts"),
+    join(runtime, "windows-junctions.ts"),
+  );
+}
+
+async function packageWindows(stage: string) {
+  const app = join(stage, "windows");
+  await cp(electron, app, { recursive: true });
+  await rename(join(app, "electron.exe"), join(app, "MARS.exe"));
+  const resources = join(app, "resources");
+  await stageApp(resources, stage);
+  await prepareWindowsPayload(join(resources, "workbench"));
+  run(process.env.MARS_MAKENSIS ?? "makensis", [
+    `/DAPP_VERSION=${version}`,
+    `/DPAYLOAD=${app}`,
+    `/DINSTALLER=${join(output, `MARS-${version}-windows-${process.arch}-setup.exe`)}`,
+    join(import.meta.dir, "windows-installer.nsi"),
+  ]);
+}
+
 if (
-  !["darwin", "linux"].includes(process.platform) ||
-  !["arm64", "x64"].includes(process.arch)
+  (process.platform === "win32" && process.arch !== "x64") ||
+  (process.platform !== "win32" &&
+    (!["darwin", "linux"].includes(process.platform) ||
+      !["arm64", "x64"].includes(process.arch)))
 )
-  throw new Error("Build MARS on a supported macOS or Linux host.");
+  throw new Error("Build MARS on a supported macOS, Linux or Windows host.");
 const expectedBun = (await readFile(join(repo, ".bun-version"), "utf8")).trim();
 if (Bun.version !== expectedBun)
   throw new Error(`Use Bun ${expectedBun} to package MARS.`);
@@ -269,10 +344,19 @@ await mkdir(output, { recursive: true });
 // Stage outside the checkout so missing dependencies cannot resolve from its node_modules.
 const stage = await mkdtemp(join(await realpath(tmpdir()), "mars-desktop-"));
 try {
-  await (process.platform === "darwin"
-    ? packageMac(stage)
-    : packageLinux(stage));
-  console.log(`Built MARS in ${basename(output)}/`);
+  if (process.argv[2] === "--smoke-installed" && process.argv[3]) {
+    await smokeWorkbench(resolve(process.argv[3]), stage);
+    console.log(
+      "Installed workbench responded to RPC and passed its runtime probes.",
+    );
+  } else {
+    await (process.platform === "darwin"
+      ? packageMac(stage)
+      : process.platform === "win32"
+        ? packageWindows(stage)
+        : packageLinux(stage));
+    console.log(`Built MARS in ${basename(output)}/`);
+  }
 } finally {
   await rm(stage, { force: true, recursive: true });
 }

@@ -30,6 +30,18 @@ const StartSchema = z
   })
   .strict();
 
+function reportPackagingError(error: unknown) {
+  if (process.env.MARS_PACKAGING_SMOKE !== "1" || !(error instanceof Error))
+    return;
+  const frames = error.stack
+    ?.split("\n")
+    .filter((line) => /^\s+at /.test(line));
+  const code = (error as NodeJS.ErrnoException).code;
+  process.stderr.write(
+    `${error.name}${code ? ` (${code})` : ""}\n${frames?.join("\n") ?? ""}\n`,
+  );
+}
+
 async function serve(): Promise<void> {
   const input = createInterface({ input: process.stdin, terminal: false });
   let stop: () => void = () => {};
@@ -135,7 +147,10 @@ async function serve(): Promise<void> {
         }
       };
       pending = run()
-        .then(reply, () => reply(null))
+        .then(reply, (error) => {
+          reportPackagingError(error);
+          reply(null);
+        })
         .finally(() => {
           pending = undefined;
         });
@@ -160,8 +175,9 @@ async function serve(): Promise<void> {
 if (import.meta.main) {
   try {
     await serve();
-  } catch {
+  } catch (error) {
     process.stderr.write("MARS could not start or stop its local workbench.\n");
+    reportPackagingError(error);
     process.exitCode = 1;
   }
 }

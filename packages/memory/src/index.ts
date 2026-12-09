@@ -1210,11 +1210,13 @@ export class DurableMemoryStore
       } finally {
         closeSync(fd);
       }
-      const directory = openSync(dir, "r");
-      try {
-        fsyncSync(directory);
-      } finally {
-        closeSync(directory);
+      if (process.platform !== "win32") {
+        const directory = openSync(dir, "r");
+        try {
+          fsyncSync(directory);
+        } finally {
+          closeSync(directory);
+        }
       }
       this.db
         .query("INSERT OR IGNORE INTO exports VALUES(?,?,?)")

@@ -7,6 +7,7 @@ import {
   JournalResultSchema,
   WorkbenchUsageSchema,
 } from "@mars/contracts";
+import { hasPrivateStateAccess } from "@mars/contracts/private-state";
 import { z } from "zod";
 import { WorkbenchError } from "./server";
 
@@ -50,7 +51,10 @@ export async function readJournalFile(
 ): Promise<unknown[]> {
   const wanted = new Set(JournalEntryIdsSchema.parse(requested));
   const canonicalRoot = await realpath(root);
-  if (canonicalRoot !== root || ((await stat(root)).mode & 0o077) !== 0)
+  if (
+    canonicalRoot !== root ||
+    !(await hasPrivateStateAccess(root, await stat(root)))
+  )
     throw new WorkbenchError("not_found");
   const canonical = await realpath(path);
   const rel = relative(canonicalRoot, canonical);
@@ -62,10 +66,18 @@ export async function readJournalFile(
     canonical !== path
   )
     throw new WorkbenchError("not_found");
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const file = await open(
+    path,
+    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0),
+  );
   try {
     const info = await file.stat();
-    if (!info.isFile()) throw new WorkbenchError("not_found");
+    if (
+      !info.isFile() ||
+      (process.platform === "win32" &&
+        !(await hasPrivateStateAccess(path, info)))
+    )
+      throw new WorkbenchError("not_found");
     const entries: unknown[] = [];
     let headerSeen = false;
     let titleSeen = false;

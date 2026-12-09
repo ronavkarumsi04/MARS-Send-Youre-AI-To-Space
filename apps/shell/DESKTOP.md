@@ -19,6 +19,10 @@ bun run --cwd apps/shell package
 On Linux, install the generated `apps/shell/dist/installers/*.deb`, then open
 **MARS** from the application launcher. On macOS, packaging on a Mac produces a
 DMG for that Mac's architecture; open it and drag MARS into Applications.
+On Windows x64, install the generated `*-windows-x64-setup.exe` and open
+**MARS** from the Start menu. Packaging on Windows requires NSIS 3.11
+(`makensis` on PATH, or set `MARS_MAKENSIS` to its full path). Protected
+local MCP servers are not available on Windows.
 The packaged app includes its own workbench and a demo project. Use the native
 Project menu to open your own project or set up the verification sandbox.
 
