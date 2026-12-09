@@ -12,7 +12,7 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { isInsideOrEqual } from "@mars/contracts/path-containment";
 import { isSafeDockerWorkspacePath } from "../../../../packages/workspaces/src/docker-host";
 import { projectRootIdentity } from "../runtime/project-root";
@@ -35,6 +35,7 @@ const lockfileCandidates = [
 ] as const;
 const manifestLimit = 64 * 1024;
 const lockfileLimit = 16 * 1024 * 1024;
+const maxWorkspaceManifests = 64;
 const pinnedImagePattern = /^[a-z0-9][a-z0-9._/:-]*@sha256:[a-f0-9]{64}$/;
 const digestPattern = /^[a-f0-9]{64}$/;
 const digest = (bytes: string | Buffer) =>
@@ -46,10 +47,16 @@ export interface ProjectDependencyLockfile {
   frozenLockfile: boolean;
 }
 
+export interface ProjectWorkspaceManifest {
+  path: string;
+  bytes: Buffer;
+}
+
 export interface ProjectDependenciesInfo {
   declared: boolean;
   count: number;
   lockfile?: ProjectDependencyLockfile;
+  workspaceManifests: ProjectWorkspaceManifest[];
   digest: string;
 }
 
@@ -103,8 +110,10 @@ async function readRegularFile(path: string, limit: number): Promise<Buffer> {
   }
 }
 
-function countDeclaredDependencies(parsed: Record<string, unknown>): number {
-  const names = new Set<string>();
+function collectDeclaredDependencies(
+  parsed: Record<string, unknown>,
+  names: Set<string>,
+) {
   for (const field of dependencyFields) {
     const group = Object.getOwnPropertyDescriptor(parsed, field)?.value;
     if (!group || typeof group !== "object" || Array.isArray(group)) continue;
@@ -112,7 +121,99 @@ function countDeclaredDependencies(parsed: Record<string, unknown>): number {
       if (name) names.add(name);
     }
   }
-  return names.size;
+}
+
+function readWorkspacePatterns(parsed: Record<string, unknown>): string[] {
+  const raw = Object.getOwnPropertyDescriptor(parsed, "workspaces")?.value;
+  if (Array.isArray(raw)) {
+    return raw.filter((item): item is string => typeof item === "string");
+  }
+  if (raw && typeof raw === "object") {
+    const packages = Object.getOwnPropertyDescriptor(raw, "packages")?.value;
+    if (Array.isArray(packages)) {
+      return packages.filter(
+        (item): item is string => typeof item === "string",
+      );
+    }
+  }
+  return [];
+}
+
+function isSafeWorkspaceSegment(segment: string): boolean {
+  return (
+    segment.length > 0 &&
+    segment !== "." &&
+    segment !== ".." &&
+    segment !== "node_modules" &&
+    !segment.includes("*") &&
+    !segment.includes("\0") &&
+    !segment.includes("\\")
+  );
+}
+
+async function detectWorkspaceManifests(
+  source: string,
+  parsed: Record<string, unknown>,
+): Promise<ProjectWorkspaceManifest[]> {
+  const patterns = readWorkspacePatterns(parsed);
+  if (!patterns.length) return [];
+  const seen = new Map<string, Buffer>();
+  const addMember = async (segments: string[]) => {
+    if (seen.size >= maxWorkspaceManifests) return;
+    if (!segments.length || !segments.every(isSafeWorkspaceSegment)) return;
+    let cursor = source;
+    for (const segment of segments) {
+      cursor = join(cursor, segment);
+      if (!(await isRealDirectory(cursor))) return;
+    }
+    const relPath = `${segments.join("/")}/package.json`;
+    if (seen.has(relPath)) return;
+    try {
+      const bytes = await readRegularFile(
+        join(cursor, "package.json"),
+        manifestLimit,
+      );
+      seen.set(relPath, bytes);
+    } catch {
+      /* Missing, symlinked, or oversized workspace manifests are skipped. */
+    }
+  };
+  for (const rawPattern of patterns) {
+    if (seen.size >= maxWorkspaceManifests) break;
+    const trimmed = rawPattern.trim().replace(/\/+$/, "");
+    if (!trimmed || trimmed.startsWith("!") || trimmed.startsWith("/"))
+      continue;
+    if (trimmed.includes("\\") || trimmed.includes("\0")) continue;
+    const parts = trimmed.split("/");
+    if (parts[parts.length - 1] === "*") {
+      const parentSegments = parts.slice(0, -1);
+      if (!parentSegments.every(isSafeWorkspaceSegment)) continue;
+      let parentDir = source;
+      let validParent = true;
+      for (const segment of parentSegments) {
+        parentDir = join(parentDir, segment);
+        if (!(await isRealDirectory(parentDir))) {
+          validParent = false;
+          break;
+        }
+      }
+      if (!validParent) continue;
+      const entries = await readdir(parentDir, { withFileTypes: true }).catch(
+        () => [],
+      );
+      entries.sort((a, b) => a.name.localeCompare(b.name));
+      for (const entry of entries) {
+        if (seen.size >= maxWorkspaceManifests) break;
+        if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
+        await addMember([...parentSegments, entry.name]);
+      }
+    } else {
+      await addMember(parts);
+    }
+  }
+  return Array.from(seen.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([path, bytes]) => ({ path, bytes }));
 }
 
 async function detectLockfile(
@@ -171,12 +272,39 @@ export async function suggestProjectChecks(source: string) {
         : [];
     });
     if (!checks.length) return undefined;
-    const count = countDeclaredDependencies(parsed as Record<string, unknown>);
-    const lockfile = count > 0 ? await detectLockfile(source) : undefined;
+    const workspaceManifests = await detectWorkspaceManifests(
+      source,
+      parsed as Record<string, unknown>,
+    );
+    const depNames = new Set<string>();
+    collectDeclaredDependencies(parsed as Record<string, unknown>, depNames);
+    for (const member of workspaceManifests) {
+      try {
+        const memberParsed: unknown = JSON.parse(member.bytes.toString("utf8"));
+        if (
+          memberParsed &&
+          typeof memberParsed === "object" &&
+          !Array.isArray(memberParsed)
+        ) {
+          collectDeclaredDependencies(
+            memberParsed as Record<string, unknown>,
+            depNames,
+          );
+        }
+      } catch {
+        /* Invalid member manifest JSON does not abort root script discovery. */
+      }
+    }
+    const count = depNames.size;
+    const lockfile =
+      count > 0 || workspaceManifests.length > 0
+        ? await detectLockfile(source)
+        : undefined;
     const dependencies: ProjectDependenciesInfo = {
-      declared: count > 0,
+      declared: count > 0 || workspaceManifests.length > 0,
       count,
       ...(lockfile ? { lockfile } : {}),
+      workspaceManifests,
       digest: digest(
         JSON.stringify({
           manifest: digest(manifest),
@@ -184,6 +312,14 @@ export async function suggestProjectChecks(source: string) {
             ? {
                 lockfile: lockfile.name,
                 lockfileSha256: digest(lockfile.bytes),
+              }
+            : {}),
+          ...(workspaceManifests.length > 0
+            ? {
+                workspaceManifests: workspaceManifests.map((member) => ({
+                  path: member.path,
+                  sha256: digest(member.bytes),
+                })),
               }
             : {}),
         }),
@@ -248,31 +384,47 @@ export interface InstalledProjectDependencies {
 
 const depsDirPattern = /^deps-[a-f0-9]{64}-[a-f0-9]{16}$/;
 
-export async function hasInstalledDependencies(
+export async function findInstalledDependencies(
   root: string,
   source: string,
   depDigest: string,
-): Promise<boolean> {
-  if (!digestPattern.test(depDigest)) return false;
+): Promise<InstalledProjectDependencies | undefined> {
+  if (!digestPattern.test(depDigest)) return undefined;
   const identity = projectRootIdentity(source);
-  if (!identity) return false;
+  if (!identity) return undefined;
   try {
     const directory = approvalDirectory(root, source, identity);
     const prefix = `deps-${depDigest}-`;
     const entries = await readdir(directory);
+    entries.sort().reverse();
     for (const name of entries) {
       if (
         name.startsWith(prefix) &&
         depsDirPattern.test(name) &&
         (await isRealDirectory(join(directory, name, "node_modules")))
       ) {
-        return true;
+        const stored = (
+          await readFile(join(directory, name, "install.sha256"), "utf8").catch(
+            () => "",
+          )
+        ).trim();
+        if (digestPattern.test(stored)) {
+          return { digest: stored, mountDir: name };
+        }
       }
     }
-    return false;
+    return undefined;
   } catch {
-    return false;
+    return undefined;
   }
+}
+
+export async function hasInstalledDependencies(
+  root: string,
+  source: string,
+  depDigest: string,
+): Promise<boolean> {
+  return Boolean(await findInstalledDependencies(root, source, depDigest));
 }
 
 export function buildDependencyInstallDockerArgs(
@@ -349,8 +501,7 @@ export async function installProjectDependencies(
   run: DependencyInstallRunner,
   options: { image?: string } = {},
 ): Promise<
-  | ({ ok: true } & InstalledProjectDependencies)
-  | { ok: false; reason: string }
+  ({ ok: true } & InstalledProjectDependencies) | { ok: false; reason: string }
 > {
   if (projectRootIdentity(source) !== proposal.identity) {
     return {
@@ -382,6 +533,11 @@ export async function installProjectDependencies(
         mode: 0o600,
       });
     }
+    for (const member of proposal.dependencies.workspaceManifests) {
+      const dest = join(staging, member.path);
+      await mkdir(dirname(dest), { recursive: true, mode: 0o700 });
+      await writeFile(dest, member.bytes, { flag: "wx", mode: 0o600 });
+    }
     const dockerOptions: DependencyInstallDockerOptions = {
       stagingDir: staging,
       ...(options.image ? { image: options.image } : {}),
@@ -403,14 +559,17 @@ export async function installProjectDependencies(
           "Dependency installation did not produce a node_modules directory.",
       };
     }
-    await rm(join(staging, "package.json"), { force: true });
-    if (lockfile) await rm(join(staging, lockfile.name), { force: true });
     const installDigest = digest(
       `${proposal.dependencies.digest}:${randomUUID()}`,
     );
     const mountDir = `deps-${proposal.dependencies.digest}-${installDigest.slice(0, 16)}`;
     const target = join(canonicalDir, mountDir);
-    await rename(staging, target);
+    await mkdir(target, { mode: 0o700 });
+    await writeFile(join(target, "install.sha256"), installDigest, {
+      flag: "wx",
+      mode: 0o600,
+    });
+    await rename(join(staging, "node_modules"), join(target, "node_modules"));
     return { ok: true, digest: installDigest, mountDir };
   } finally {
     await rm(staging, { recursive: true, force: true });
@@ -496,6 +655,16 @@ export async function saveProjectChecks(
     keepFiles.add(lockfileSnapshot);
     await writePrivate(lockfileSnapshot, lockfile.bytes);
     protectedFiles.push({ path: lockfile.name, source: lockfileSnapshot });
+  }
+  if (installedDeps) {
+    for (const member of proposal.dependencies.workspaceManifests) {
+      const memberSnapshot = `package-${digest(member.bytes)}.json`;
+      if (!keepFiles.has(memberSnapshot)) {
+        keepFiles.add(memberSnapshot);
+        await writePrivate(memberSnapshot, member.bytes);
+      }
+      protectedFiles.push({ path: member.path, source: memberSnapshot });
+    }
   }
   await writePrivate(
     "checks.json",

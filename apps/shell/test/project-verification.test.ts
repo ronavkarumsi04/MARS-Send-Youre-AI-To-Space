@@ -292,7 +292,9 @@ test("detects declared dependencies and lockfiles, installs into an isolated mou
     },
   );
   if (!installed.ok) throw new Error("Expected install to succeed");
-  expect(installed.mountDir.startsWith(`deps-${proposalV1.dependencies.digest}-`)).toBe(true);
+  expect(
+    installed.mountDir.startsWith(`deps-${proposalV1.dependencies.digest}-`),
+  ).toBe(true);
   expect(stagingFiles).toEqual(["bun.lock", "package.json"]);
   expect(
     await hasInstalledDependencies(
@@ -443,4 +445,60 @@ test("skips symlinked lockfiles and falls back to non-frozen lockfile detection"
   const proposal = await suggestProjectChecks(source);
   expect(proposal?.dependencies.lockfile?.name).toBe("package-lock.json");
   expect(proposal?.dependencies.lockfile?.frozenLockfile).toBe(false);
+});
+
+test("detects, stages, and protects workspace member manifests for monorepos", async () => {
+  await writeFile(
+    join(source, "package.json"),
+    JSON.stringify({
+      name: "mono-root",
+      workspaces: ["packages/*"],
+      scripts: { test: "bun test" },
+    }),
+  );
+  await mkdir(join(source, "packages", "core"), { recursive: true });
+  await writeFile(
+    join(source, "packages", "core", "package.json"),
+    JSON.stringify({
+      name: "@mono/core",
+      dependencies: { ms: "^2.1.3" },
+    }),
+  );
+  const proposal = await suggestProjectChecks(source);
+  if (!proposal) throw new Error("Missing monorepo proposal");
+  expect(proposal.dependencies.declared).toBe(true);
+  expect(proposal.dependencies.count).toBe(1);
+  expect(proposal.dependencies.workspaceManifests.map((m) => m.path)).toEqual([
+    "packages/core/package.json",
+  ]);
+
+  let stagedMember = "";
+  const installed = await installProjectDependencies(
+    approvals,
+    source,
+    proposal,
+    async (args) => {
+      const mountArg = args[args.indexOf("--mount") + 1] ?? "";
+      const stagingDir = mountArg
+        .replace(/^type=bind,src=/, "")
+        .replace(/,dst=\/workspace$/, "");
+      stagedMember = await readFile(
+        join(stagingDir, "packages", "core", "package.json"),
+        "utf8",
+      );
+      await mkdir(join(stagingDir, "node_modules"), { recursive: true });
+      return { ok: true, output: "" };
+    },
+  );
+  if (!installed.ok) throw new Error("Expected monorepo install to succeed");
+  expect(stagedMember).toContain("@mono/core");
+  await saveProjectChecks(approvals, source, proposal, new Set(["test"]), {
+    dependencies: { digest: installed.digest, mountDir: installed.mountDir },
+  });
+  const checksPath = await projectChecksFile(approvals, source);
+  const loaded = await loadHostChecks(checksPath!);
+  expect(loaded[0]?.protected_files.map((file) => file.path)).toEqual([
+    "package.json",
+    "packages/core/package.json",
+  ]);
 });

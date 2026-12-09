@@ -32,6 +32,7 @@ import { desktopExtensionsMenu } from "./extensions";
 import { startLocalWorkbench } from "./local-workbench";
 import { hasRemovableKey } from "./model-key";
 import {
+  findInstalledDependencies,
   hasInstalledDependencies,
   installProjectDependencies,
   PROJECT_VERIFICATION_IMAGE,
@@ -501,15 +502,13 @@ export async function createDesktop(
         if (answer.response === 2) selected.add(name);
       }
       if (!selected.size) return;
-      const existingDeps =
-        proposal.dependencies.declared &&
-        (await hasInstalledDependencies(
-          projectVerificationRoot,
-          project,
-          proposal.dependencies.digest,
-        ))
-          ? proposal.dependencies.digest
-          : undefined;
+      const existingDeps = proposal.dependencies.declared
+        ? await findInstalledDependencies(
+            projectVerificationRoot,
+            project,
+            proposal.dependencies.digest,
+          )
+        : undefined;
       if (
         !(await change(
           () =>
@@ -518,7 +517,7 @@ export async function createDesktop(
               project,
               proposal,
               selected,
-              existingDeps ? { dependenciesDigest: existingDeps } : {},
+              existingDeps ? { dependencies: existingDeps } : {},
             ),
           "project",
           { stopFirst: true },
