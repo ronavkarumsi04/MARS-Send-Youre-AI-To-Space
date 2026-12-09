@@ -155,6 +155,7 @@ import {
   CheckpointRefSchema,
   type DiffResult,
   type EvidenceRecord,
+  type ExportParams,
   type StartParams,
   WorkspaceRefSchema,
 } from "./protocol";
@@ -266,6 +267,7 @@ export interface WorkbenchEditFormats {
 
 export interface WorkbenchHostOptions {
   verifiedExportsOnly?: boolean;
+  gitHandoff?: ReturnType<typeof import("./git-handoff").createGitHandoff>;
   verificationReadiness?: {
     status: "ready" | "unavailable";
     reason: string;
@@ -327,6 +329,7 @@ export type WorkbenchHostApi = WorkbenchOperations &
   Required<
     Pick<
       WorkbenchOperations,
+      | "gitHandoff"
       | "memoryProposals"
       | "acceptMemoryProposal"
       | "rejectMemoryProposal"
@@ -2857,10 +2860,74 @@ export async function createWorkbenchHost(
       return run(context, ...args);
     };
 
+  async function preparePatch(context: RequestContext, params: ExportParams) {
+    const task = await options.store.inspect(context, params.task_id);
+    if (task.status === "running" || active.has(params.task_id))
+      throw new WorkbenchError("conflict");
+    if (!options.workspace.exportPatch) throw new WorkbenchError("unavailable");
+    const candidate = WorkspaceRefSchema.parse(
+      await options.workspace.reopen(context, params.task_id),
+    );
+    if (candidate.revision !== params.expected_revision)
+      throw new WorkbenchError("conflict");
+    const exported = await options.workspace.exportPatch(
+      context,
+      candidate,
+      params.review_handoff
+        ? {
+            compareSourceBaseline: true,
+            ...(params.review_destination === undefined
+              ? {}
+              : { destination: params.review_destination }),
+          }
+        : undefined,
+    );
+    const after = await options.workspace.reopen(context, params.task_id);
+    if (after.revision !== candidate.revision)
+      throw new WorkbenchError("conflict");
+    if (!artifactResponseFits(exported.patch.byteLength, "text/x-diff"))
+      throw new WorkbenchError("too_large");
+    const sha256 = createHash("sha256").update(exported.patch).digest("hex");
+    if (sha256 !== params.expected_patch_sha256)
+      throw new WorkbenchError("conflict");
+    const patterns = await privatePatterns(context, params.task_id);
+    assertPublicBytes(exported.patch, patterns);
+    const records = await verificationRecords(
+      verificationHost,
+      context,
+      params.task_id,
+    );
+    const presentation = verificationStateFor(
+      candidate.revision,
+      records,
+      sha256,
+    );
+    const verdict = presentation.record;
+    if (params.review_handoff) {
+      if (
+        presentation.state !== "verified" ||
+        verdict?.patch_sha256 !== sha256 ||
+        !exported.files
+      )
+        throw new WorkbenchError("conflict");
+      if (exported.round_trip.status !== "passed")
+        throw new WorkbenchError("patch_round_trip_failed");
+      assertPublicBytes(Buffer.from(JSON.stringify(verdict)), patterns);
+    }
+    if (
+      options.verifiedExportsOnly &&
+      (presentation.state !== "verified" ||
+        exported.round_trip.status !== "passed")
+    )
+      throw new WorkbenchError("conflict");
+    return { candidate, exported, sha256, presentation, verdict };
+  }
+
   const api: WorkbenchOperations &
     Required<
       Pick<
         WorkbenchOperations,
+        | "gitHandoff"
         | "journal"
         | "memoryProposals"
         | "acceptMemoryProposal"
@@ -2936,7 +3003,13 @@ export async function createWorkbenchHost(
       return {
         scope: options.scope,
         workspaceLabel: options.workspaceLabel,
-        capabilities: { execute: options.canExecute, checkpoint: true },
+        capabilities: {
+          execute: options.canExecute,
+          checkpoint: true,
+          ...(describeOptions?.include_git_handoff && options.gitHandoff
+            ? { git_handoff: true as const }
+            : {}),
+        },
         ...(options.checks?.length
           ? { checks: summarizeHostChecks(options.checks) }
           : {}),
@@ -3729,68 +3802,8 @@ export async function createWorkbenchHost(
     async export(context, params): Promise<PatchExport> {
       checkContext(context);
       return exclusiveCandidate(params.task_id, async () => {
-        const task = await options.store.inspect(context, params.task_id);
-        if (task.status === "running" || active.has(params.task_id))
-          throw new WorkbenchError("conflict");
-        if (!options.workspace.exportPatch)
-          throw new WorkbenchError("unavailable");
-        const candidate = WorkspaceRefSchema.parse(
-          await options.workspace.reopen(context, params.task_id),
-        );
-        if (candidate.revision !== params.expected_revision)
-          throw new WorkbenchError("conflict");
-        const exported = await options.workspace.exportPatch(
-          context,
-          candidate,
-          params.review_handoff
-            ? {
-                compareSourceBaseline: true,
-                ...(params.review_destination === undefined
-                  ? {}
-                  : { destination: params.review_destination }),
-              }
-            : undefined,
-        );
-        const after = await options.workspace.reopen(context, params.task_id);
-        if (after.revision !== candidate.revision)
-          throw new WorkbenchError("conflict");
-        if (!artifactResponseFits(exported.patch.byteLength, "text/x-diff"))
-          throw new WorkbenchError("too_large");
-        const sha256 = createHash("sha256")
-          .update(exported.patch)
-          .digest("hex");
-        if (sha256 !== params.expected_patch_sha256)
-          throw new WorkbenchError("conflict");
-        const patterns = await privatePatterns(context, params.task_id);
-        assertPublicBytes(exported.patch, patterns);
-        const records = await verificationRecords(
-          verificationHost,
-          context,
-          params.task_id,
-        );
-        const presentation = verificationStateFor(
-          candidate.revision,
-          records,
-          sha256,
-        );
-        const verdict = presentation.record;
-        if (params.review_handoff) {
-          if (
-            presentation.state !== "verified" ||
-            verdict?.patch_sha256 !== sha256 ||
-            !exported.files
-          )
-            throw new WorkbenchError("conflict");
-          if (exported.round_trip.status !== "passed")
-            throw new WorkbenchError("patch_round_trip_failed");
-          assertPublicBytes(Buffer.from(JSON.stringify(verdict)), patterns);
-        }
-        if (
-          options.verifiedExportsOnly &&
-          (presentation.state !== "verified" ||
-            exported.round_trip.status !== "passed")
-        )
-          throw new WorkbenchError("conflict");
+        const { candidate, exported, sha256, presentation, verdict } =
+          await preparePatch(context, params);
         const artifact = await options.store.artifacts.put(
           context,
           exported.patch,
@@ -3840,6 +3853,20 @@ export async function createWorkbenchHost(
           })),
         });
       });
+    },
+    async gitHandoff(context, { action, ...params }) {
+      checkContext(context);
+      const handoff = options.gitHandoff;
+      if (!handoff) throw new WorkbenchError("unavailable");
+      return exclusiveCandidate(params.task_id, () =>
+        handoff(action, async () => {
+          const { exported } = await preparePatch(context, {
+            ...params,
+            review_handoff: true,
+          });
+          return exported.source_baseline === "matches" ? exported.patch : null;
+        }),
+      );
     },
     async restore(context, taskId, checkpointId, revision) {
       checkContext(context);
@@ -3930,6 +3957,7 @@ export async function createWorkbenchHost(
     checkpoint: track(api.checkpoint),
     verification: track(api.verification),
     export: track(api.export),
+    gitHandoff: track(api.gitHandoff),
     restore: serialize((_, taskId) => taskId, api.restore),
     memoryProposals: track(api.memoryProposals),
     acceptMemoryProposal: track(api.acceptMemoryProposal),

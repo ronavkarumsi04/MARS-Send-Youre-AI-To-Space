@@ -1204,6 +1204,32 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
       ).toBe("verified");
 
       await cdp.evaluate(
+        "Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Commit to Git branch').click()",
+      );
+      await waitForCondition(
+        cdp,
+        "document.querySelector('.notice')?.textContent.includes('Committed verified patch to mars/verified-1')",
+        "Git branch handoff result",
+      );
+      await cdp.evaluate(
+        "Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Push and open pull request').click()",
+      );
+      await waitForCondition(
+        cdp,
+        "document.querySelector('.notice')?.textContent.includes('https://github.com/fixture/repo/compare/')",
+        "manual PR handoff instructions",
+      );
+      expect(await cdp.evaluate("window.marsUITest.handoffs")).toEqual(
+        ["branch", "pull_request"].map((action) => ({
+          action,
+          task_id: "fixture-completed-verified",
+          expected_revision: "fixture-r5",
+          expected_patch_sha256:
+            "8590e49d2fdd2604026bdc73975697b8f8edb871ee321bae0d6c69ec4eda0a47",
+        })),
+      );
+
+      await cdp.evaluate(
         `document.querySelector('[data-session-id="fixture-pending"]').click()`,
       );
       await waitForCondition(

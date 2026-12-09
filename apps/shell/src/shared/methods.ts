@@ -24,6 +24,7 @@ export const WRITE_METHODS = [
   "tasks.steer",
   "tasks.cancel",
   "tasks.export",
+  "tasks.gitHandoff",
 ] as const;
 
 export const BRIDGE_METHODS = [...READ_METHODS, ...WRITE_METHODS] as const;
@@ -122,7 +123,11 @@ export function bridgeFailure(kind: BridgeErrorKind): {
 }
 
 export type ShellBridge = {
-  readonly [M in BridgeMethod]: (
+  readonly [M in Exclude<BridgeMethod, "tasks.gitHandoff">]: (
     params: ParamsFor<M>,
   ) => Promise<BridgeResult<ResultFor<M>>>;
+} & {
+  readonly "tasks.gitHandoff"?: (
+    params: ParamsFor<"tasks.gitHandoff">,
+  ) => Promise<BridgeResult<ResultFor<"tasks.gitHandoff">>>;
 };

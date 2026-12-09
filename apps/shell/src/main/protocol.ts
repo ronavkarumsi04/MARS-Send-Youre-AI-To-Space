@@ -12,6 +12,7 @@ import {
   DiffResultSchema,
   EvidenceResultSchema,
   ExportParamsSchema,
+  GitHandoffResultSchema,
   InspectResultSchema,
   RpcRequestSchema,
 } from "../../../../packages/workbench/src/protocol";
@@ -55,6 +56,7 @@ export const ParamsSchema = {
   "tasks.steer": paramsSchema("tasks.steer"),
   "tasks.cancel": paramsSchema("tasks.cancel"),
   "tasks.export": paramsSchema("tasks.export"),
+  "tasks.gitHandoff": paramsSchema("tasks.gitHandoff"),
 } satisfies ParamsByMethod;
 
 export const ResultSchema = {
@@ -73,6 +75,7 @@ export const ResultSchema = {
   "tasks.steer": z.null(),
   "tasks.cancel": z.null(),
   "tasks.export": PatchExportSchema,
+  "tasks.gitHandoff": GitHandoffResultSchema,
 } satisfies Record<BridgeMethod, z.ZodTypeAny>;
 
 export type ParsedParams<M extends BridgeMethod> = z.infer<

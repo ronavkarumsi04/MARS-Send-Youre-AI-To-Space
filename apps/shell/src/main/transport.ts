@@ -91,12 +91,15 @@ export function createLoopbackTransport(options: {
   const origin = validateLoopbackUrl(options.url);
   const endpoint = `${origin}/v1/rpc`;
   const fetchImpl = options.fetch ?? globalThis.fetch;
-  const timeoutMs = options.timeoutMs ?? 15_000;
   const maxBytes = options.maxResponseBytes ?? MAX_DEFAULT_RESPONSE_BYTES;
   return {
     async send(request) {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      const timer = setTimeout(
+        () => controller.abort(),
+        options.timeoutMs ??
+          (request.method === "tasks.gitHandoff" ? 120_000 : 15_000),
+      );
       let response: Response;
       let body: string;
       try {

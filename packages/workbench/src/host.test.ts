@@ -490,6 +490,7 @@ async function fixture(editFormat?: "hashline" | "replace" | "apply_patch") {
       | "skillOutcomes"
       | "browser"
       | "editFormats"
+      | "gitHandoff"
     > & {
       canExecute?: boolean;
       workspaceOverrides?: Partial<WorkspaceHost>;
@@ -6599,7 +6600,11 @@ async function hostCheckFixture() {
   });
   const runs: { argv: readonly string[]; overlay: string[] }[] = [];
   let exitCode = 0;
-  const host = (overrides: Partial<WorkspaceHost> = {}, sandbox = true) =>
+  const host = (
+    overrides: Partial<WorkspaceHost> = {},
+    sandbox = true,
+    gitHandoff?: WorkbenchHostOptions["gitHandoff"],
+  ) =>
     f.makeHost(
       undefined,
       undefined,
@@ -6610,6 +6615,7 @@ async function hostCheckFixture() {
       {
         checks: [definition],
         canExecute: true,
+        ...(gitHandoff ? { gitHandoff } : {}),
         workspaceOverrides: {
           ...(sandbox ? { runCheck } : {}),
           ...overrides,
@@ -6884,6 +6890,96 @@ test("export returns the exact verified patch bytes and refuses a moved revision
       Buffer.from(patchText(), "utf8"),
     ),
   ).toBe(true);
+  await api.close();
+});
+
+test("Git handoff requires the verified revision, exact patch, round trip, and matching source", async () => {
+  const { f, host, setExit } = await hostCheckFixture();
+  f.diffFiles = [{ path: "sum.ts", status: "modified", patch: "-1\n+2\n" }];
+  const patch = new TextEncoder().encode(f.diffFiles[0]?.patch);
+  let sourceMatches = true;
+  let roundTripPasses = true;
+  const received: Uint8Array[] = [];
+  const api = await host(
+    {
+      async exportPatch(_context, workspace, options) {
+        expect(options?.compareSourceBaseline).toBe(true);
+        return {
+          workspace,
+          patch,
+          files: 1,
+          round_trip: {
+            status: roundTripPasses ? "passed" : "failed",
+            reason: null,
+          },
+          unsupported: [],
+          source_baseline: sourceMatches ? "matches" : "mismatch",
+        };
+      },
+    },
+    true,
+    async (_action, verifiedPatch) => {
+      const bytes = await verifiedPatch();
+      if (!bytes)
+        return { status: "blocked", reason: "Source baseline mismatch" };
+      received.push(bytes);
+      return {
+        status: "committed",
+        branch: "mars/verified-1",
+        commit: "a".repeat(40),
+        publication: { status: "local" },
+      };
+    },
+  );
+  const view = await runHostCheckTask(f, api, "task", 0);
+  expect(view.state).toBe("verified");
+  const params = {
+    task_id: "task",
+    expected_revision: view.candidate?.revision ?? "missing",
+    expected_patch_sha256: view.patch_sha256 ?? "missing",
+    action: "branch" as const,
+  };
+  expect((await api.describe()).capabilities.git_handoff).toBeUndefined();
+  expect(
+    (await api.describe({ include_git_handoff: true })).capabilities
+      .git_handoff,
+  ).toBe(true);
+  await expect(
+    api.gitHandoff(context(), { ...params, expected_revision: "old" }),
+  ).rejects.toMatchObject({ code: "conflict" });
+  await expect(
+    api.gitHandoff(context(), {
+      ...params,
+      expected_patch_sha256: "0".repeat(64),
+    }),
+  ).rejects.toMatchObject({ code: "conflict" });
+  sourceMatches = false;
+  expect(await api.gitHandoff(context(), params)).toMatchObject({
+    status: "blocked",
+  });
+  sourceMatches = true;
+  roundTripPasses = false;
+  await expect(api.gitHandoff(context(), params)).rejects.toMatchObject({
+    code: "patch_round_trip_failed",
+  });
+  roundTripPasses = true;
+  setExit(1);
+  const failed = await runHostCheckTask(f, api, "task-2", 1);
+  expect(failed.state).toBe("failed");
+  await expect(
+    api.gitHandoff(context(), {
+      ...params,
+      task_id: "task-2",
+      expected_revision: failed.candidate?.revision ?? "missing",
+      expected_patch_sha256:
+        failed.patch_sha256 ?? params.expected_patch_sha256,
+    }),
+  ).rejects.toMatchObject({ code: "conflict" });
+  expect(received).toEqual([]);
+  expect(await api.gitHandoff(context(), params)).toMatchObject({
+    status: "committed",
+  });
+  expect(received).toEqual([patch]);
   await api.close();
 });
 

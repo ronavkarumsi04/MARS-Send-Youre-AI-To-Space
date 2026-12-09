@@ -1,0 +1,237 @@
+import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import type { GitHandoffParams, GitHandoffResult } from "./protocol";
+
+const exec = promisify(execFile);
+const title = "Apply MARS verified patch";
+
+function githubRepo(remote: string) {
+  return /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+\/[\w.-]+?)(?:\.git)?$/.exec(
+    remote,
+  )?.[1];
+}
+
+export function createGitHandoff(source: string) {
+  return async (
+    action: GitHandoffParams["action"],
+    verifiedPatch: () => Promise<Uint8Array | null>,
+  ): Promise<GitHandoffResult> => {
+    const blocked = (reason: string) => ({
+      status: "blocked" as const,
+      reason,
+    });
+    const env = {
+      ...Object.fromEntries(
+        Object.entries(process.env).filter(
+          ([key]) => !key.toUpperCase().startsWith("GIT_"),
+        ),
+      ),
+      GIT_TERMINAL_PROMPT: "0",
+      GIT_OPTIONAL_LOCKS: "0",
+      GCM_INTERACTIVE: "never",
+      GH_PROMPT_DISABLED: "1",
+    };
+    const git = async (args: string[], index?: string) =>
+      (
+        await exec("git", ["-c", "core.fsmonitor=false", ...args], {
+          cwd: source,
+          env: index ? { ...env, GIT_INDEX_FILE: index } : env,
+          timeout: 10_000,
+          maxBuffer: 1024 * 1024,
+        })
+      ).stdout.trim();
+    const head = () => git(["rev-parse", "--verify", "HEAD"]);
+    const clean = async () =>
+      (await git([
+        "status",
+        "--porcelain=v1",
+        "--untracked-files=all",
+        "--ignore-submodules=none",
+      ])) === "";
+    let base: string;
+    let baseBranch: string | null = null;
+    try {
+      const root = await git(["rev-parse", "--show-toplevel"]);
+      if ((await realpath(root)) !== source)
+        return blocked(
+          "Git handoff requires the project to be opened at its Git repository root.",
+        );
+      base = await head();
+      if (!(await clean()))
+        return blocked(
+          "The project Git worktree is dirty. Commit or stash your changes before handing off the patch.",
+        );
+      baseBranch = await git([
+        "symbolic-ref",
+        "--quiet",
+        "--short",
+        "HEAD",
+      ]).catch(() => null);
+    } catch {
+      return blocked(
+        "Git handoff requires an available Git repository with an existing commit.",
+      );
+    }
+
+    const patch = await verifiedPatch();
+    if (!patch?.byteLength)
+      return blocked(
+        "The verified patch is empty or the project no longer matches its verified baseline.",
+      );
+
+    const branch = `mars/verified-${randomUUID()}`;
+    const ref = `refs/heads/${branch}`;
+    const scratch = await mkdtemp(join(tmpdir(), "mars-git-"));
+    let commit: string;
+    try {
+      const index = join(scratch, "index");
+      const patchFile = join(scratch, "verified.patch");
+      await writeFile(patchFile, patch, { mode: 0o600 });
+      await git(["read-tree", base], index);
+      try {
+        const apply = [
+          "-c",
+          "apply.ignoreWhitespace=no",
+          "apply",
+          "--cached",
+          "--whitespace=nowarn",
+        ];
+        await git([...apply, "--check", "--", patchFile], index);
+        await git([...apply, "--", patchFile], index);
+      } catch {
+        return blocked(
+          "The verified patch does not apply cleanly to the project Git commit. No branch was created.",
+        );
+      }
+      const tree = await git(["write-tree"], index);
+      commit = await git([
+        "commit-tree",
+        tree,
+        "-p",
+        base,
+        "--no-gpg-sign",
+        "-m",
+        title,
+      ]);
+      if (!(await clean()) || (await head()) !== base)
+        return blocked(
+          "The project Git worktree or HEAD changed during handoff. No branch was created.",
+        );
+      await git([
+        "-c",
+        `core.hooksPath=${scratch}`,
+        "update-ref",
+        "--no-deref",
+        ref,
+        commit,
+        "",
+      ]);
+    } catch {
+      return blocked(
+        "Could not create a Git commit and branch. Check your Git identity and repository permissions.",
+      );
+    } finally {
+      await rm(scratch, { recursive: true, force: true }).catch(
+        () => undefined,
+      );
+    }
+
+    const committed = { status: "committed" as const, branch, commit };
+    if (action === "branch")
+      return { ...committed, publication: { status: "local" } };
+
+    const manual = (instructions: string): GitHandoffResult => ({
+      ...committed,
+      publication: { status: "manual", instructions },
+    });
+    const next =
+      "Review the branch, push it to your remote, and open a pull request manually.";
+    const fetchRemote = await git(["remote", "get-url", "origin"]).catch(
+      () => "",
+    );
+    const pushRemotes = await git([
+      "remote",
+      "get-url",
+      "--push",
+      "--all",
+      "origin",
+    ]).catch(() => "");
+    const repo = githubRepo(fetchRemote);
+    if (!repo || githubRepo(pushRemotes) !== repo || !baseBranch)
+      return manual(
+        "Automatic publishing needs a matching GitHub origin and a checked-out base branch. " +
+          next,
+      );
+
+    const baseRef = `refs/heads/${baseBranch}`;
+    const remoteBase = await git([
+      "ls-remote",
+      "--exit-code",
+      "--refs",
+      "--",
+      pushRemotes,
+      baseRef,
+    ]).catch(() => "");
+    if (remoteBase !== `${base}\t${baseRef}`)
+      return manual(
+        "Could not confirm the local base commit matches the remote base branch. Nothing was pushed. " +
+          next,
+      );
+    try {
+      await git([
+        "push",
+        "--no-verify",
+        "--no-follow-tags",
+        "--recurse-submodules=no",
+        "--signed=false",
+        "--",
+        pushRemotes,
+        `${commit}:${ref}`,
+      ]);
+    } catch {
+      return manual(
+        "Could not confirm the Git push. Check remote access and whether the branch was pushed, then open a pull request manually.",
+      );
+    }
+
+    const url = `https://github.com/${repo}`;
+    const fallback =
+      "Branch pushed. Open a pull request at " +
+      url +
+      "/compare/" +
+      encodeURIComponent(baseBranch) +
+      "..." +
+      encodeURIComponent(branch) +
+      "?expand=1";
+    try {
+      const { stdout } = await exec(
+        "gh",
+        [
+          "pr",
+          "create",
+          "--repo",
+          url,
+          "--head",
+          branch,
+          "--base",
+          baseBranch,
+          "--title",
+          title,
+          "--body",
+          "Applies the patch verified by the MARS workbench.",
+        ],
+        { cwd: source, env, timeout: 10_000, maxBuffer: 1024 * 1024 },
+      );
+      const prUrl = stdout.trim();
+      if (prUrl.startsWith(`${url}/pull/`) && /\/pull\/\d+$/.test(prUrl))
+        return { ...committed, publication: { status: "opened", url: prUrl } };
+    } catch {
+      return manual(fallback);
+    }
+    return manual(fallback);
+  };
+}

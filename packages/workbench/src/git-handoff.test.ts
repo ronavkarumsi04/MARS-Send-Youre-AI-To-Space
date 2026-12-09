@@ -1,0 +1,116 @@
+import { expect, test } from "bun:test";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createGitHandoff } from "./git-handoff";
+
+async function repository(
+  run: (source: string, git: (...args: string[]) => string) => Promise<void>,
+) {
+  const source = await realpath(
+    await mkdtemp(join(tmpdir(), "mars-git-test-")),
+  );
+  const git = (...args: string[]) => {
+    const result = Bun.spawnSync(["git", ...args], { cwd: source });
+    if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+    return result.stdout.toString().trimEnd();
+  };
+  try {
+    git("init", "-b", "main");
+    await writeFile(join(source, "sum.txt"), "before\n");
+    git("add", "sum.txt");
+    git(
+      "-c",
+      "user.name=MARS test",
+      "-c",
+      "user.email=mars@example.com",
+      "commit",
+      "--no-gpg-sign",
+      "-m",
+      "baseline",
+    );
+    git("config", "--local", "user.name", "MARS test");
+    git("config", "--local", "user.email", "mars@example.com");
+    await run(source, git);
+  } finally {
+    await rm(source, { recursive: true, force: true });
+  }
+}
+
+const patch = (before = "before") =>
+  new TextEncoder().encode(
+    "diff --git a/sum.txt b/sum.txt\n--- a/sum.txt\n+++ b/sum.txt\n@@ -1 +1 @@\n-" +
+      before +
+      "\n+after\n",
+  );
+
+test("Git handoff commits exactly the patch on a new branch without touching HEAD or the index", async () => {
+  await repository(async (source, git) => {
+    const base = git("rev-parse", "HEAD");
+    const index = await readFile(join(source, ".git", "index"));
+    const result = await createGitHandoff(source)("branch", async () =>
+      patch(),
+    );
+    expect(result.status).toBe("committed");
+    if (result.status !== "committed") throw new Error(result.reason);
+    expect(result.publication).toEqual({ status: "local" });
+    expect(git("rev-parse", result.branch)).toBe(result.commit);
+    expect(git("rev-parse", `${result.commit}^`)).toBe(base);
+    expect(git("show", `${result.commit}:sum.txt`)).toBe("after");
+    expect(git("branch", "--show-current")).toBe("main");
+    expect(git("rev-parse", "HEAD")).toBe(base);
+    expect(await readFile(join(source, "sum.txt"), "utf8")).toBe("before\n");
+    expect(await readFile(join(source, ".git", "index"))).toEqual(index);
+    expect(git("status", "--porcelain")).toBe("");
+  });
+});
+
+test("Git handoff refuses dirty, moved, or non-applying source without creating a branch", async () => {
+  await repository(async (source, git) => {
+    const handoff = createGitHandoff(source);
+    const untracked = join(source, "untracked");
+    await writeFile(untracked, "dirty");
+    expect(
+      await handoff("branch", async () => {
+        throw new Error("Dirty worktree should not prepare a patch");
+      }),
+    ).toMatchObject({
+      status: "blocked",
+      reason: expect.stringContaining("dirty"),
+    });
+    await rm(untracked);
+    expect(
+      await handoff("branch", async () => patch("not the baseline")),
+    ).toMatchObject({
+      status: "blocked",
+      reason: expect.stringContaining("does not apply cleanly"),
+    });
+    expect(
+      await handoff("branch", async () => {
+        await writeFile(untracked, "changed during handoff");
+        return patch();
+      }),
+    ).toMatchObject({
+      status: "blocked",
+      reason: expect.stringContaining("changed during handoff"),
+    });
+    expect(git("for-each-ref", "--format=%(refname)", "refs/heads")).toBe(
+      "refs/heads/main",
+    );
+  });
+});
+
+test("requesting a PR without a suitable origin preserves the local commit and gives manual next steps", async () => {
+  await repository(async (source, git) => {
+    const result = await createGitHandoff(source)("pull_request", async () =>
+      patch(),
+    );
+    expect(result.status).toBe("committed");
+    if (result.status !== "committed") throw new Error(result.reason);
+    expect(result.publication).toMatchObject({
+      status: "manual",
+      instructions: expect.stringContaining("open a pull request manually"),
+    });
+    expect(git("rev-parse", result.branch)).toBe(result.commit);
+  });
+});

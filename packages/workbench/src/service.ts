@@ -88,6 +88,7 @@ import {
 } from "@mars/workspaces-remote";
 import type { WorkbenchCollaboration } from "./collaboration-context";
 import type { WorkbenchConventions } from "./conventions-context";
+import { createGitHandoff } from "./git-handoff";
 import {
   createWorkbenchHost,
   type WorkbenchEditFormats,
@@ -694,6 +695,7 @@ export async function createWorkbenchService(
       canExecute,
       ...(verificationReadiness ? { verificationReadiness } : {}),
       verifiedExportsOnly: Boolean(options.verifiedExportsOnly),
+      ...(!remoteProvider ? { gitHandoff: createGitHandoff(source) } : {}),
       ...(checks.length ? { checks } : {}),
       ...(sandbox && options.image ? { image: options.image } : {}),
       ...(providerStatus ? { providerStatus } : {}),
