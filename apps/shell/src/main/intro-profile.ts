@@ -32,6 +32,7 @@ export async function prepareIntroProfile(directory: string) {
   }
   let claimed = false;
   return {
+    pending: available,
     claim() {
       if (!available || claimed) return false;
       claimed = true;

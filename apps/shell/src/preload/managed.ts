@@ -9,6 +9,7 @@ import {
   HELP_REPLAY,
   HELP_SAMPLE,
   INTRO_CLAIM,
+  INTRO_PRESENT,
   INTRO_SEEN,
   type WelcomeApi,
 } from "../shared/welcome";
@@ -25,6 +26,7 @@ contextBridge.exposeInMainWorld(
   "marsWelcome",
   Object.freeze({
     claim: () => ipcRenderer.invoke(INTRO_CLAIM),
+    present: () => ipcRenderer.invoke(INTRO_PRESENT),
     finish: () => ipcRenderer.invoke(INTRO_SEEN),
     onReplay: (run) => subscribe(HELP_REPLAY, run),
     onSample: (open) => subscribe(HELP_SAMPLE, open),

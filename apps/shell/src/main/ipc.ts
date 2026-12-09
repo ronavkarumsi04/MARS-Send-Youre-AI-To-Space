@@ -11,7 +11,7 @@ import {
   type PatchHandoffResult,
 } from "../shared/patch-handoff";
 import { TEAM_CHAT_CHANNEL } from "../shared/team-chat";
-import { INTRO_CLAIM, INTRO_SEEN } from "../shared/welcome";
+import { INTRO_CLAIM, INTRO_PRESENT, INTRO_SEEN } from "../shared/welcome";
 import type { createAssistant } from "./assistant";
 import type { Bridge } from "./bridge";
 import type { createIde } from "./ide";
@@ -63,12 +63,19 @@ function trustedSender(event: IpcEventLike, policy: SenderPolicy): boolean {
 
 export function registerWelcomeBridge(
   ipc: IpcMainLike,
-  profile: { claim(): boolean; finish(): Promise<void> },
+  profile: {
+    claim(): boolean;
+    present(): Promise<void>;
+    finish(): Promise<void>;
+  },
   options: SenderPolicy,
 ) {
   ipc.handle(
     INTRO_CLAIM,
     (event) => trustedSender(event, options) && profile.claim(),
+  );
+  ipc.handle(INTRO_PRESENT, (event) =>
+    trustedSender(event, options) ? profile.present() : undefined,
   );
   ipc.handle(INTRO_SEEN, (event) =>
     trustedSender(event, options) ? profile.finish() : undefined,

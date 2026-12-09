@@ -86,6 +86,7 @@ export async function createDesktop(
     >;
     resources?: string;
     locateDocker?: typeof locateDocker;
+    beginIntro?: () => boolean;
   },
 ) {
   const { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, shell } =
@@ -609,7 +610,10 @@ export async function createDesktop(
         submenu: [
           {
             label: "Replay intro",
-            click: () => window.webContents.send(HELP_REPLAY),
+            click: () => {
+              if (runtime.beginIntro?.() !== false)
+                window.webContents.send(HELP_REPLAY);
+            },
           },
           {
             label: "Explore sample run",

@@ -1790,7 +1790,6 @@ export function createDesktopUI(host: DesktopHost) {
                 "div",
                 {
                   class: "intro-slot",
-                  "data-welcome-mark": "",
                   "aria-hidden": "true",
                 },
                 el("div", { class: "orbit-mark" }),
@@ -2976,13 +2975,6 @@ export function createDesktopUI(host: DesktopHost) {
             el("div", { class: "menu-footer" }, "MARS · Local workspace"),
           )
         : el("span", { hidden: "" }),
-    );
-    intro?.inspect(
-      page === "home" && !task() && !chat() && activeBot().id === "mars"
-        ? initialLoad
-          ? "loading"
-          : "welcome"
-        : "other",
     );
     for (const item of scroll) {
       const node = Array.from(

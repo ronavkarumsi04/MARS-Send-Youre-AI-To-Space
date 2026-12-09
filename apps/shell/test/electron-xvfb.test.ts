@@ -47,7 +47,7 @@ function stopXvfb(child: ReturnType<typeof spawn> | undefined) {
 }
 
 test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
-  "Chromium welcome timeline releases art, focus and input on every handoff",
+  "Chromium welcome timeline covers the app and blocks input until reveal",
   async () => {
     const dir = await mkdtemp(join(tmpdir(), "mars-intro-"));
     try {
@@ -61,9 +61,13 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
         new URL("../src/renderer/shell.css", import.meta.url),
         join(dir, "shell.css"),
       );
+      await copyFile(
+        new URL("../assets/CommitMono-Regular.woff2", import.meta.url),
+        join(dir, "CommitMono-Regular.woff2"),
+      );
       await writeFile(
         join(dir, "index.html"),
-        `<!doctype html><link rel="stylesheet" href="./shell.css"><div id="app"><nav class="rail"><div class="desktop-brand"><button class="brand-mark">M</button></div></nav><div class="sidebar"><footer class="sidebar-footer">Workbench</footer></div><main class="main-pane"><header class="topbar"></header><div class="intro-slot" data-welcome-mark aria-hidden="true"></div><h1 id="welcome-heading" tabindex="-1">Welcome</h1><button class="task">Start</button><textarea>my draft</textarea></main></div><script type="module" src="./intro-lifecycle.js"></script>`,
+        `<!doctype html><link rel="stylesheet" href="./shell.css"><div id="app"><nav class="rail"><button class="brand-mark">M</button></nav><main class="main-pane"><button class="task">Start</button><textarea>my draft</textarea></main></div><script type="module" src="./intro-lifecycle.js"></script>`,
       );
       await writeFile(
         join(dir, "test.cjs"),
@@ -71,7 +75,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
       const {app,BrowserWindow}=require('electron');
       const timer=setTimeout(()=>app.exit(2),12000);
       app.whenReady().then(()=>{
-        const w=new BrowserWindow({webPreferences:{backgroundThrottling:false}});
+        const w=new BrowserWindow({width:1280,height:840,webPreferences:{backgroundThrottling:false}});
         w.on('page-title-updated',(_,title)=>{
           if(title==='PASS'||title.startsWith('FAIL:')){console.log(title);clearTimeout(timer);app.exit(title==='PASS'?0:1);}
         });
