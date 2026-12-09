@@ -41,7 +41,7 @@ import {
   WorkspacePolicyError,
 } from "./errors";
 import { resolveSafePath, validateRelativePath } from "./paths";
-import { isValidArgv } from "./sandbox";
+import { isSafeReadonlyMountTarget, isValidArgv } from "./sandbox";
 import { searchWorkspaceTree } from "./search";
 import {
   acquireProviderLock,
@@ -1002,6 +1002,36 @@ export async function createLocalWorkspaceProvider(
           throw new RevisionConflictError();
         if (!isValidArgv(request.argv))
           throw new WorkspacePolicyError("Invalid command arguments");
+        const readonlyMounts = request.readonlyMounts ?? [];
+        const seenMountTargets: string[] = [];
+        for (const mount of readonlyMounts) {
+          if (!isSafeReadonlyMountTarget(mount.target))
+            throw new WorkspacePolicyError("Invalid readonly mount target");
+          if (!isSafeDockerWorkspacePath(mount.source))
+            throw new WorkspacePolicyError("Invalid readonly mount source");
+          if (
+            seenMountTargets.some(
+              (existing) =>
+                existing === mount.target ||
+                existing.startsWith(`${mount.target}/`) ||
+                mount.target.startsWith(`${existing}/`),
+            )
+          )
+            throw new WorkspacePolicyError(
+              "Overlapping readonly mount targets",
+            );
+          let info: Awaited<ReturnType<typeof lstat>>;
+          try {
+            info = await lstat(mount.source);
+          } catch {
+            throw new WorkspacePolicyError("Readonly mount source is missing");
+          }
+          if (info.isSymbolicLink() || !info.isDirectory())
+            throw new WorkspacePolicyError(
+              "Readonly mount source must be a directory",
+            );
+          seenMountTargets.push(mount.target);
+        }
         if (!options.sandbox)
           throw new SandboxUnavailableError("No sandbox is configured");
         const snapshot = await treeSnapshot(current, true, true);
@@ -1041,6 +1071,10 @@ export async function createLocalWorkspaceProvider(
               await place(file.path, file.data, file.mode);
           for (const file of request.overlay)
             await place(file.path, file.data, 0o644);
+          for (const mount of readonlyMounts) {
+            const mountPoint = await resolveSafePath(copy, mount.target);
+            await mkdir(mountPoint, { recursive: true });
+          }
           const timeoutMs = Math.min(request.timeoutMs, limits.maxExecutionMs);
           const controller = new AbortController();
           const abort = (): void => controller.abort(request.signal?.reason);
@@ -1050,6 +1084,7 @@ export async function createLocalWorkspaceProvider(
             const result = await options.sandbox.run({
               workspaceDir: copy,
               argv: [...request.argv],
+              ...(readonlyMounts.length > 0 ? { readonlyMounts } : {}),
               timeoutMs,
               maxOutputBytes: limits.maxOutputBytes,
               signal: controller.signal,

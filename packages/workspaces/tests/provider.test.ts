@@ -2786,3 +2786,110 @@ test("review handoff detects both direct and symlinked destinations inside the s
     await fixture.close();
   }
 });
+
+test("Docker args and runCheck validate and mount readonly directories", async () => {
+  const image = `mirror.gcr.io/library/busybox@sha256:${digest}`;
+  const resolved = resolveDockerConfig({
+    image,
+    user: { uid: 1000, gid: 1000 },
+  });
+  const baseRequest: SandboxRunRequest = {
+    workspaceDir: "/tmp/workspaces/ws_abc/tree",
+    argv: ["bun", "test"],
+    timeoutMs: 1000,
+    maxOutputBytes: 1000,
+    signal: new AbortController().signal,
+    runId: "run-ro",
+    labels: { "mars.workspace": "ws_abc" },
+  };
+  const args = buildDockerRunArgs(
+    resolved,
+    {
+      ...baseRequest,
+      readonlyMounts: [
+        { source: "/tmp/approvals/deps/node_modules", target: "node_modules" },
+      ],
+    },
+    "mars-ws-run-ro",
+  );
+  expect(args).toContain(
+    "type=bind,src=/tmp/approvals/deps/node_modules,dst=/workspace/node_modules,readonly",
+  );
+  for (const bad of [
+    [{ source: "/tmp/bad,path", target: "node_modules" }],
+    [{ source: "/tmp/approvals/deps", target: "../escape" }],
+    [{ source: "/tmp/approvals/deps", target: "/abs" }],
+    [
+      { source: "/tmp/approvals/a", target: "node_modules" },
+      { source: "/tmp/approvals/b", target: "node_modules/sub" },
+    ],
+  ]) {
+    expect(() =>
+      buildDockerRunArgs(
+        resolved,
+        { ...baseRequest, readonlyMounts: bad },
+        "mars-ws-run-ro",
+      ),
+    ).toThrow();
+  }
+
+  const depsRoot = await mkdtemp(join(tmpdir(), "mars-ro-mount-"));
+  const depsDir = join(depsRoot, "node_modules");
+  const symlinkDir = join(depsRoot, "node_modules_link");
+  const regularFile = join(depsRoot, "not-a-dir");
+  await mkdir(depsDir, { recursive: true });
+  await writeFile(join(depsDir, "marker.txt"), "ok\n");
+  await symlink(depsDir, symlinkDir, "dir");
+  await writeFile(regularFile, "file\n");
+
+  let observedMount: SandboxRunRequest["readonlyMounts"];
+  let mountpointCreated = false;
+  const runner = createStubRunner(async (request: SandboxRunRequest) => {
+    observedMount = request.readonlyMounts;
+    mountpointCreated = (
+      await lstat(join(request.workspaceDir, "node_modules"))
+    ).isDirectory();
+    return {
+      exitCode: 0,
+      stdout: new Uint8Array(),
+      stderr: new Uint8Array(),
+      stdoutTruncated: false,
+      stderrTruncated: false,
+      timedOut: false,
+      cancelled: false,
+    };
+  });
+  const fixture = await makeFixture({ runner });
+  try {
+    const result = await fixture.provider.runCheck(context, fixture.workspace, {
+      argv: ["bun", "test"],
+      overlay: [],
+      readonlyMounts: [{ source: depsDir, target: "node_modules" }],
+      timeoutMs: 5000,
+    });
+    expect(result.exit_code).toBe(0);
+    expect(mountpointCreated).toBe(true);
+    expect(observedMount).toEqual([
+      { source: depsDir, target: "node_modules" },
+    ]);
+    expect(await readFile(join(depsDir, "marker.txt"), "utf8")).toBe("ok\n");
+    for (const invalid of [
+      { source: symlinkDir, target: "node_modules" },
+      { source: regularFile, target: "node_modules" },
+      { source: join(depsRoot, "missing"), target: "node_modules" },
+      { source: depsDir, target: "../escape" },
+    ]) {
+      await expect(
+        fixture.provider.runCheck(context, fixture.workspace, {
+          argv: ["bun", "test"],
+          overlay: [],
+          readonlyMounts: [invalid],
+          timeoutMs: 5000,
+        }),
+      ).rejects.toBeInstanceOf(WorkspacePolicyError);
+    }
+  } finally {
+    await rm(depsRoot, { recursive: true, force: true });
+    await fixture.close();
+  }
+});

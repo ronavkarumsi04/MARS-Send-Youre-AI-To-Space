@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { lstat, readFile } from "node:fs/promises";
 import { dirname, isAbsolute, resolve } from "node:path";
 import {
   HostCheckIdSchema,
@@ -7,6 +7,7 @@ import {
   REQUIRED_CHECK_DEFAULT_TIMEOUT_MS,
   REQUIRED_CHECK_MAX_TIMEOUT_MS,
 } from "@mars/contracts";
+import type { SandboxReadonlyMount } from "@mars/workspaces";
 import { z } from "zod";
 
 const relativePath = z
@@ -22,6 +23,11 @@ const relativePath = z
         .every((part) => part !== "" && part !== "." && part !== ".."),
     { message: "Check paths are relative, normalised workspace paths" },
   );
+
+const readonlyMountPath = relativePath.refine(
+  (path) => /^[A-Za-z0-9._/-]+$/.test(path),
+  { message: "Readonly mount paths must be safe container paths" },
+);
 
 /**
  * A protected check the host operator defines. Clients and the model only
@@ -40,6 +46,22 @@ export const HostCheckDefinitionSchema = z
         z.object({ path: relativePath, source: z.string().min(1) }).strict(),
       )
       .max(64)
+      .default([]),
+    /** Host directories bind-mounted read-only under `/workspace` during check runs. */
+    readonly_mounts: z
+      .array(
+        z
+          .object({
+            path: readonlyMountPath,
+            source: z.string().min(1),
+            sha256: z
+              .string()
+              .regex(/^[a-f0-9]{64}$/)
+              .optional(),
+          })
+          .strict(),
+      )
+      .max(16)
       .default([]),
     /** Removed from the candidate copy (exact paths, or directory prefixes ending in `/`). */
     exclude_paths: z.array(z.string().min(1).max(1024)).max(64).default([]),
@@ -70,6 +92,7 @@ export interface ResolvedHostCheck {
   definition: HostCheckDefinition;
   sha256: string;
   overlay: { path: string; data: Uint8Array }[];
+  readonlyMounts: SandboxReadonlyMount[];
 }
 
 const sha256 = (data: Uint8Array | string) =>
@@ -86,6 +109,10 @@ export async function loadHostChecks(
     ...check,
     protected_files: check.protected_files.map((entry) => ({
       path: entry.path,
+      source: resolve(dirname(file), entry.source),
+    })),
+    readonly_mounts: check.readonly_mounts.map((entry) => ({
+      ...entry,
       source: resolve(dirname(file), entry.source),
     })),
   }));
@@ -115,6 +142,17 @@ export async function resolveHostCheck(
       data: new Uint8Array(await readFile(entry.source)),
     })),
   );
+  const readonlyMounts = await Promise.all(
+    definition.readonly_mounts.map(async (entry) => {
+      const info = await lstat(entry.source);
+      if (info.isSymbolicLink() || !info.isDirectory()) {
+        throw new Error(
+          `Readonly mount source is not a directory: ${entry.path}`,
+        );
+      }
+      return { target: entry.path, source: entry.source };
+    }),
+  );
   const digest = sha256(
     JSON.stringify({
       id: definition.id,
@@ -125,18 +163,31 @@ export async function resolveHostCheck(
         path: file.path,
         sha256: sha256(file.data),
       })),
+      ...(definition.readonly_mounts.length > 0
+        ? {
+            readonly_mounts: definition.readonly_mounts.map((entry) => ({
+              path: entry.path,
+              ...(entry.sha256
+                ? { sha256: entry.sha256 }
+                : { source: entry.source }),
+            })),
+          }
+        : {}),
     }),
   );
-  return { definition, sha256: digest, overlay };
+  return { definition, sha256: digest, overlay, readonlyMounts };
 }
 
-/** True when `path` is one the check owns: protected, or excluded from the copy. */
+/** True when `path` is one the check owns: protected, readonly-mounted, or excluded from the copy. */
 export function checkOwnsPath(
   definition: HostCheckDefinition,
   path: string,
 ): boolean {
   return (
     definition.protected_files.some((entry) => entry.path === path) ||
+    definition.readonly_mounts.some(
+      (entry) => entry.path === path || path.startsWith(`${entry.path}/`),
+    ) ||
     definition.exclude_paths.some((rule) =>
       rule.endsWith("/") ? path.startsWith(rule) : path === rule,
     )

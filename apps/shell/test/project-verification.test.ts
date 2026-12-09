@@ -13,14 +13,19 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { loadHostChecks } from "@mars/workbench";
+import { loadHostChecks, resolveHostCheck } from "@mars/workbench";
 import {
   sandboxRefreshState,
   sandboxStatusBridge,
 } from "../src/main/docker-setup";
 import { startLocalWorkbench } from "../src/main/local-workbench";
 import {
+  buildDependencyInstallDockerArgs,
+  hasInstalledDependencies,
+  installProjectDependencies,
+  PROJECT_VERIFICATION_IMAGE,
   projectChecksFile,
+  readSavedProjectCheckNames,
   removeProjectChecks,
   saveProjectChecks,
   suggestProjectChecks,
@@ -222,3 +227,190 @@ test("the local workbench advertises approved checks and reports when Docker is 
     }
   }
 }, 30000);
+
+test("detects declared dependencies and lockfiles, installs into an isolated mount, attaches readonly_mounts, and prunes old snapshots", async () => {
+  const manifestV1 = JSON.stringify({
+    scripts: { test: "bun test", lint: "echo lint" },
+    dependencies: { zod: "^3.23.0" },
+    devDependencies: { typescript: "^5.0.0", zod: "^3.23.0" },
+  });
+  await writeFile(join(source, "package.json"), manifestV1);
+  await writeFile(join(source, "bun.lock"), "lockfile-v1\n");
+  await writeFile(join(source, "secret.txt"), "do-not-copy\n");
+
+  const proposalV1 = await suggestProjectChecks(source);
+  if (!proposalV1) throw new Error("Missing proposal");
+  expect(proposalV1.dependencies.declared).toBe(true);
+  expect(proposalV1.dependencies.count).toBe(2);
+  expect(proposalV1.dependencies.lockfile?.name).toBe("bun.lock");
+  expect(proposalV1.dependencies.lockfile?.frozenLockfile).toBe(true);
+
+  const dockerArgs = buildDependencyInstallDockerArgs({
+    stagingDir: "/tmp/mars-deps-staging",
+    frozenLockfile: true,
+    uid: 1000,
+    gid: 1000,
+  });
+  expect(dockerArgs).toContain("--pull=never");
+  expect(dockerArgs).toContain("--read-only");
+  expect(dockerArgs).toContain("--ignore-scripts");
+  expect(dockerArgs).toContain("--frozen-lockfile");
+  expect(dockerArgs).toContain(PROJECT_VERIFICATION_IMAGE);
+  expect(() =>
+    buildDependencyInstallDockerArgs({
+      stagingDir: "/tmp/bad,dir",
+      uid: 1000,
+      gid: 1000,
+    }),
+  ).toThrow();
+  expect(() =>
+    buildDependencyInstallDockerArgs({
+      stagingDir: "/tmp/mars-deps-staging",
+      image: "oven/bun:latest",
+      uid: 1000,
+      gid: 1000,
+    }),
+  ).toThrow();
+
+  let stagingFiles: string[] = [];
+  const installed = await installProjectDependencies(
+    approvals,
+    source,
+    proposalV1,
+    async (args) => {
+      const mountArg = args[args.indexOf("--mount") + 1] ?? "";
+      const stagingDir = mountArg
+        .replace(/^type=bind,src=/, "")
+        .replace(/,dst=\/workspace$/, "");
+      stagingFiles = (await readdir(stagingDir)).sort();
+      await mkdir(join(stagingDir, "node_modules", "zod"), { recursive: true });
+      await writeFile(
+        join(stagingDir, "node_modules", "zod", "index.js"),
+        "export const ok = true;\n",
+      );
+      return { ok: true, output: "installed" };
+    },
+  );
+  expect(installed).toEqual({
+    ok: true,
+    digest: proposalV1.dependencies.digest,
+  });
+  expect(stagingFiles).toEqual(["bun.lock", "package.json"]);
+  expect(
+    await hasInstalledDependencies(
+      approvals,
+      source,
+      proposalV1.dependencies.digest,
+    ),
+  ).toBe(true);
+
+  await saveProjectChecks(approvals, source, proposalV1, new Set(["test"]), {
+    dependenciesDigest: proposalV1.dependencies.digest,
+  });
+  expect(await readSavedProjectCheckNames(approvals, source)).toEqual(["test"]);
+  const checksPath = await projectChecksFile(approvals, source);
+  if (!checksPath) throw new Error("Missing saved checks");
+  const loaded = await loadHostChecks(checksPath);
+  expect(loaded[0]?.readonly_mounts).toEqual([
+    {
+      path: "node_modules",
+      source: join(
+        dirname(checksPath),
+        `deps-${proposalV1.dependencies.digest}`,
+        "node_modules",
+      ),
+      sha256: proposalV1.dependencies.digest,
+    },
+  ]);
+  const resolved = await resolveHostCheck(loaded[0]!);
+  expect(resolved.readonlyMounts).toEqual([
+    {
+      target: "node_modules",
+      source: join(
+        dirname(checksPath),
+        `deps-${proposalV1.dependencies.digest}`,
+        "node_modules",
+      ),
+    },
+  ]);
+
+  // Failing install cleans up staging and returns failure reason.
+  const failed = await installProjectDependencies(
+    approvals,
+    source,
+    proposalV1,
+    async () => ({ ok: false, output: "registry error" }),
+  );
+  expect(failed).toEqual({ ok: false, reason: "registry error" });
+  expect(
+    (await readdir(dirname(checksPath))).some((name) =>
+      name.startsWith("deps-staging-"),
+    ),
+  ).toBe(false);
+
+  // Saving with a missing dependency digest fails closed.
+  await expect(
+    saveProjectChecks(approvals, source, proposalV1, new Set(["test"]), {
+      dependenciesDigest: "0".repeat(64),
+    }),
+  ).rejects.toThrow("missing");
+
+  // Updating to a new dependency set prunes old deps-* directory.
+  await writeFile(join(source, "bun.lock"), "lockfile-v2\n");
+  const proposalV2 = await suggestProjectChecks(source);
+  if (!proposalV2) throw new Error("Missing proposalV2");
+  expect(proposalV2.dependencies.digest).not.toBe(
+    proposalV1.dependencies.digest,
+  );
+  await installProjectDependencies(
+    approvals,
+    source,
+    proposalV2,
+    async (args) => {
+      const mountArg = args[args.indexOf("--mount") + 1] ?? "";
+      const stagingDir = mountArg
+        .replace(/^type=bind,src=/, "")
+        .replace(/,dst=\/workspace$/, "");
+      await mkdir(join(stagingDir, "node_modules"), { recursive: true });
+      return { ok: true, output: "" };
+    },
+  );
+  await saveProjectChecks(approvals, source, proposalV2, new Set(["test"]), {
+    dependenciesDigest: proposalV2.dependencies.digest,
+  });
+  expect(
+    await hasInstalledDependencies(
+      approvals,
+      source,
+      proposalV1.dependencies.digest,
+    ),
+  ).toBe(false);
+  expect(
+    await hasInstalledDependencies(
+      approvals,
+      source,
+      proposalV2.dependencies.digest,
+    ),
+  ).toBe(true);
+
+  // Removing checks prunes deps-* as well.
+  await removeProjectChecks(approvals, source);
+  expect(await readdir(dirname(checksPath))).toEqual([]);
+});
+
+test("skips symlinked lockfiles and falls back to non-frozen lockfile detection", async () => {
+  await writeFile(
+    join(source, "package.json"),
+    JSON.stringify({
+      scripts: { test: "bun test" },
+      dependencies: { ms: "^2.1.3" },
+    }),
+  );
+  const externalLock = join(root, "external.lock");
+  await writeFile(externalLock, "outside");
+  await symlink(externalLock, join(source, "bun.lock"));
+  await writeFile(join(source, "package-lock.json"), '{"lockfileVersion":3}\n');
+  const proposal = await suggestProjectChecks(source);
+  expect(proposal?.dependencies.lockfile?.name).toBe("package-lock.json");
+  expect(proposal?.dependencies.lockfile?.frozenLockfile).toBe(false);
+});
