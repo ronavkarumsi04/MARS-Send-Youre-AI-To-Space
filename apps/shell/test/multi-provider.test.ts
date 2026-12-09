@@ -3,10 +3,10 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BUILTIN_PROVIDERS } from "@mars/providers";
 import { createAssistant } from "../src/main/assistant";
 import {
   buildProviderEnvVars,
+  desktopProviderEndpoint,
   detectApiKeyInText,
   detectEnvProviderKeys,
   isAllowedProviderBaseUrl,
@@ -48,26 +48,26 @@ const xorCipher: KeyCipher = {
     Buffer.from(value.map((b) => b ^ 0x5a)).toString("utf8"),
 };
 
-test("built-in provider presets include OpenAI, Anthropic, xAI (Grok), and DeepSeek", () => {
-  const byId = new Map(BUILTIN_PROVIDERS.map((p) => [p.id, p]));
+test("desktop provider presets include OpenAI, Anthropic, xAI (Grok), and DeepSeek", () => {
+  const byId = new Map(DESKTOP_PROVIDERS.map((p) => [p.id, p]));
   expect(byId.get("openai")).toMatchObject({
     kind: "openai-compatible",
-    apiKeyEnv: "OPENAI_API_KEY",
+    envVar: "OPENAI_API_KEY",
   });
   expect(byId.get("anthropic")).toMatchObject({
     kind: "anthropic",
-    apiKeyEnv: "ANTHROPIC_API_KEY",
+    envVar: "ANTHROPIC_API_KEY",
   });
   expect(byId.get("xai")).toMatchObject({
     kind: "openai-compatible",
-    apiKeyEnv: "XAI_API_KEY",
+    envVar: "XAI_API_KEY",
   });
   expect(byId.get("deepseek")).toMatchObject({
     kind: "openai-compatible",
-    apiKeyEnv: "DEEPSEEK_API_KEY",
+    envVar: "DEEPSEEK_API_KEY",
   });
   for (const id of ["openrouter", "openai", "anthropic", "xai", "deepseek"]) {
-    expect(DESKTOP_PROVIDERS.some((p) => p.id === id)).toBe(true);
+    expect(desktopProviderEndpoint(id)?.baseUrl).toBeTruthy();
   }
 });
 
@@ -110,6 +110,15 @@ test("detectApiKeyInText catches leaked keys across providers", () => {
   expect(detectApiKeyInText("xai-1234567890abcdefghij1234567890")).toBe(
     "Grok (xAI)",
   );
+  expect(detectApiKeyInText("token ghp_1234567890abcdefghij1234567890")).toBe(
+    "GitHub",
+  );
+  expect(
+    detectApiKeyInText("github_pat_11ABCDEFG0123456789_abcdefghijklmnop"),
+  ).toBe("GitHub");
+  expect(
+    detectApiKeyInText("Check task-orchestration-service.ts for the bug"),
+  ).toBe(undefined);
   expect(detectApiKeyInText("just a normal question about coding")).toBe(
     undefined,
   );
@@ -167,6 +176,7 @@ test("encrypted multi-provider key store migrates legacy OpenRouter key and pers
 test("custom provider validation, URL policy, persistence, and env mapping", async () => {
   expect(isAllowedProviderBaseUrl("https://api.mistral.ai/v1")).toBe(true);
   expect(isAllowedProviderBaseUrl("http://127.0.0.1:8000/v1")).toBe(true);
+  expect(isAllowedProviderBaseUrl("http://[::1]:8080/v1")).toBe(true);
   expect(isAllowedProviderBaseUrl("http://localhost:11434/v1")).toBe(true);
   expect(isAllowedProviderBaseUrl("http://api.mistral.ai/v1")).toBe(false);
   expect(isAllowedProviderBaseUrl("https://user:pass@api.mistral.ai/v1")).toBe(
@@ -293,6 +303,18 @@ test("assistant service streams through Anthropic and OpenAI-compatible adapters
     consent: true,
   });
   expect(leaked.ok).toBe(false);
+  expect(seenUrls).toHaveLength(0);
+
+  const mismatchedProvider = await service.call({
+    action: "send",
+    workspace: loaded.workspace,
+    seenMessages: 0,
+    id: chatId,
+    providerId: "openrouter",
+    text: "Say hi",
+    consent: true,
+  });
+  expect(mismatchedProvider.ok).toBe(false);
   expect(seenUrls).toHaveLength(0);
 
   const chunks: string[] = [];

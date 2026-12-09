@@ -4,6 +4,8 @@ import { loadModelRegistry } from "@mars/providers";
 import { createWorkbenchService } from "@mars/workbench";
 import { z } from "zod";
 import { isLocalDockerHost } from "../../../../packages/workspaces/src/docker-host";
+import { desktopProviderEndpoint } from "../main/model-key";
+import { DESKTOP_PROVIDERS } from "../shared/desktop-model";
 import {
   type CatalogStatus,
   EXPIRED_PREFIX,
@@ -100,18 +102,36 @@ async function serve(): Promise<void> {
         ...(openRouterKey ? { OPENROUTER_API_KEY: openRouterKey } : {}),
       },
     });
+    const configuredDesktopProviders = DESKTOP_PROVIDERS.flatMap((spec) => {
+      if (!providerKeys?.[spec.envVar] || baseRegistry.getProvider(spec.id))
+        return [];
+      const endpoint = desktopProviderEndpoint(spec.id);
+      if (!endpoint) return [];
+      return [
+        {
+          id: spec.id,
+          kind: spec.kind,
+          baseUrl: endpoint.baseUrl,
+          apiKeyEnv: spec.envVar,
+        },
+      ];
+    });
     const newCustomProviders = (customProviders ?? []).filter(
       (provider) => !baseRegistry.getProvider(provider.id),
     );
+    const extraProviders = [
+      ...configuredDesktopProviders,
+      ...newCustomProviders.map((provider) => ({
+        id: provider.id,
+        kind: provider.kind,
+        baseUrl: provider.baseUrl,
+        apiKeyEnv: provider.apiKeyEnv,
+      })),
+    ];
     const registry =
-      newCustomProviders.length > 0
+      extraProviders.length > 0
         ? baseRegistry.extend({
-            providers: newCustomProviders.map((provider) => ({
-              id: provider.id,
-              kind: provider.kind,
-              baseUrl: provider.baseUrl,
-              apiKeyEnv: provider.apiKeyEnv,
-            })),
+            providers: extraProviders,
             models: newCustomProviders.map((provider) => ({
               id: `${provider.id}/${provider.defaultModel}`,
               providerId: provider.id,
