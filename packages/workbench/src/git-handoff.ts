@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -35,11 +35,16 @@ export function createGitHandoff(source: string) {
       GCM_INTERACTIVE: "never",
       GH_PROMPT_DISABLED: "1",
     };
-    const git = async (args: string[], index?: string) =>
+    let gitDir: string | undefined;
+    const git = async (args: string[], index?: string, worktree?: string) =>
       (
         await exec("git", ["-c", "core.fsmonitor=false", ...args], {
-          cwd: source,
-          env: index ? { ...env, GIT_INDEX_FILE: index } : env,
+          cwd: worktree ?? source,
+          env: {
+            ...env,
+            ...(index ? { GIT_INDEX_FILE: index } : {}),
+            ...(worktree ? { GIT_DIR: gitDir, GIT_WORK_TREE: worktree } : {}),
+          },
           timeout: 10_000,
           maxBuffer: 1024 * 1024,
         })
@@ -76,10 +81,12 @@ export function createGitHandoff(source: string) {
         return "Git handoff cannot inspect submodule worktrees safely. Save the verified patch and apply it manually.";
       return null;
     };
+    const fileMode =
+      process.platform === "win32" ? [] : ["-c", "core.fileMode=true"];
     const clean = async () =>
       (await git([
         ...filterOverrides,
-        ...(process.platform === "win32" ? [] : ["-c", "core.fileMode=true"]),
+        ...fileMode,
         "status",
         "--porcelain=v1",
         "--untracked-files=all",
@@ -128,15 +135,39 @@ export function createGitHandoff(source: string) {
       await writeFile(patchFile, patch, { mode: 0o600 });
       await git(["read-tree", base], index);
       try {
+        const worktree = Buffer.from(
+          patch.buffer,
+          patch.byteOffset,
+          patch.byteLength,
+        ).includes("\r\n")
+          ? join(scratch, "checkout")
+          : undefined;
+        if (worktree) {
+          const unsafe = await unsafeWorktree();
+          if (unsafe) return blocked(unsafe);
+          gitDir = await git(["rev-parse", "--absolute-git-dir"]);
+          await mkdir(worktree);
+          await git(
+            [...filterOverrides, "checkout-index", "--all"],
+            index,
+            worktree,
+          );
+        }
         const apply = [
           "-c",
           "apply.ignoreWhitespace=no",
           "apply",
-          "--cached",
+          ...(worktree ? [] : ["--cached"]),
           "--whitespace=nowarn",
         ];
-        await git([...apply, "--check", "--", patchFile], index);
-        await git([...apply, "--", patchFile], index);
+        await git([...apply, "--check", "--", patchFile], index, worktree);
+        await git([...apply, "--", patchFile], index, worktree);
+        if (worktree)
+          await git(
+            [...filterOverrides, ...fileMode, "add", "-A", "-f"],
+            index,
+            worktree,
+          );
       } catch {
         return blocked(
           "The verified patch does not apply cleanly to the project Git commit. No branch was created.",

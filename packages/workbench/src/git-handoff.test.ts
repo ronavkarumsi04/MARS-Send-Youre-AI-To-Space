@@ -45,11 +45,13 @@ async function repository(
   }
 }
 
-const patch = (before = "before") =>
+const patch = (before = "before", eol = "\n") =>
   new TextEncoder().encode(
     "diff --git a/sum.txt b/sum.txt\n--- a/sum.txt\n+++ b/sum.txt\n@@ -1 +1 @@\n-" +
       before +
-      "\n+after\n",
+      eol +
+      "+after" +
+      eol,
   );
 
 test("Git handoff commits exactly the patch on a new branch without touching HEAD or the index", async () => {
@@ -137,6 +139,22 @@ test("Git handoff does not execute a configured clean filter", async () => {
       reason: expect.stringContaining("content filters"),
     });
     expect(await Bun.file(join(source, "filter-ran")).exists()).toBe(false);
+  });
+});
+
+test("Git handoff accepts a verified CRLF patch and normalizes the committed blob", async () => {
+  await repository(async (source, git) => {
+    git("config", "core.autocrlf", "true");
+    await writeFile(join(source, "sum.txt"), "before\r\n");
+    git("add", "--renormalize", "sum.txt");
+    expect(git("status", "--porcelain")).toBe("");
+    const result = await createGitHandoff(source)("branch", async () =>
+      patch("before", "\r\n"),
+    );
+    expect(result.status).toBe("committed");
+    if (result.status !== "committed") throw new Error(result.reason);
+    expect(git("show", `${result.commit}:sum.txt`)).toBe("after");
+    expect(await readFile(join(source, "sum.txt"), "utf8")).toBe("before\r\n");
   });
 });
 
