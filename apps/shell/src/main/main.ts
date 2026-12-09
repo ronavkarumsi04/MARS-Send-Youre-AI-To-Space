@@ -52,6 +52,8 @@ app.enableSandbox();
 const trustedOrigin = "mars-shell://app";
 const indexPage = `${trustedOrigin}/index.html`;
 const recoveryPage = `${trustedOrigin}/recovery.html`;
+const INTRO_STARTUP_TIMEOUT_MS = 10_000;
+const INTRO_PLAYBACK_TIMEOUT_MS = 10_000;
 let desktop: Awaited<ReturnType<typeof createDesktop>> | undefined;
 const teamChat = createDesktopTeamChat(process.env, () => {
   const root = desktop?.ideContext()?.root;
@@ -186,7 +188,7 @@ app.on("ready", async () => {
     introTimeout = setTimeout(() => {
       endIntro();
       showWindow();
-    }, 10_000);
+    }, INTRO_STARTUP_TIMEOUT_MS);
     return true;
   };
   window.webContents.on("before-input-event", (event) => {
@@ -224,7 +226,7 @@ app.on("ready", async () => {
             showWindow();
           }
           clearTimeout(watchdog);
-          introTimeout = setTimeout(endIntro, 10_000);
+          introTimeout = setTimeout(endIntro, INTRO_PLAYBACK_TIMEOUT_MS);
         },
         async finish() {
           endIntro();
