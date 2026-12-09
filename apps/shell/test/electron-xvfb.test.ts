@@ -1064,6 +1064,17 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
       await waitForCondition(cdp, "!!window.marsUITest", "test renderer");
       await cdp.evaluate("window.marsUITest.ready");
       await cdp.evaluate(
+        "document.querySelector('[aria-label=Settings]').click()",
+      );
+      expect(
+        await cdp.evaluate(
+          "document.querySelector('.settings-section').textContent.includes('OpenRouter bills Chat usage separately from task budgets.')",
+        ),
+      ).toBe(true);
+      await cdp.evaluate(
+        "document.querySelector('.rail [aria-label=\"New session\"]').click()",
+      );
+      await cdp.evaluate(
         `(()=>{const i=document.querySelector('.composer-input');i.value='Keep this unsaved prompt';i.dispatchEvent(new Event('input',{bubbles:true}));window.marsUITest.changeProject('first-project');})()`,
       );
       await waitForCondition(

@@ -2826,7 +2826,7 @@ export function createDesktopUI(host: DesktopHost) {
         el(
           "p",
           { class: "muted" },
-          "One OpenRouter key for paid Chat and agent sessions. Your key stays in the native desktop app, never in browser storage.",
+          "One OpenRouter key for paid Chat and agent sessions. OpenRouter bills Chat usage separately from task budgets. Your key stays in the native desktop app, never in browser storage.",
         ),
         el(
           "div",
