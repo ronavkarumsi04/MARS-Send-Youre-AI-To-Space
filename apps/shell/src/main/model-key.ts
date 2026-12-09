@@ -82,13 +82,31 @@ const CHAT_KEY_LEAK_PATTERNS: ReadonlyArray<{
   label: string;
   pattern: RegExp;
 }> = [
-  { label: "OpenRouter", pattern: /sk-or-v1-[A-Za-z0-9_-]{20,}/ },
-  { label: "Anthropic", pattern: /sk-ant-[A-Za-z0-9_-]{20,}/ },
-  { label: "OpenAI", pattern: /sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}/ },
-  { label: "Grok (xAI)", pattern: /xai-[A-Za-z0-9_-]{20,}/ },
-  { label: "Groq", pattern: /gsk_[A-Za-z0-9_-]{20,}/ },
-  { label: "Google Gemini", pattern: /AIza[A-Za-z0-9_-]{20,}/ },
-  { label: "NVIDIA", pattern: /nvapi-[A-Za-z0-9_-]{20,}/ },
+  {
+    label: "OpenRouter",
+    pattern: /(?:^|[^A-Za-z0-9_-])sk-or-v1-[A-Za-z0-9_-]{20,}/,
+  },
+  {
+    label: "Anthropic",
+    pattern: /(?:^|[^A-Za-z0-9_-])sk-ant-[A-Za-z0-9_-]{20,}/,
+  },
+  {
+    label: "OpenAI",
+    pattern:
+      /(?:^|[^A-Za-z0-9_-])sk-(?:(?:proj|svcacct)-[A-Za-z0-9_-]{20,}|[A-Za-z0-9]{20,})/,
+  },
+  { label: "Grok (xAI)", pattern: /(?:^|[^A-Za-z0-9_-])xai-[A-Za-z0-9_-]{20,}/ },
+  { label: "Groq", pattern: /(?:^|[^A-Za-z0-9_-])gsk_[A-Za-z0-9_-]{20,}/ },
+  {
+    label: "Google Gemini",
+    pattern: /(?:^|[^A-Za-z0-9_-])AIza[A-Za-z0-9_-]{20,}/,
+  },
+  { label: "NVIDIA", pattern: /(?:^|[^A-Za-z0-9_-])nvapi-[A-Za-z0-9_-]{20,}/ },
+  {
+    label: "GitHub",
+    pattern:
+      /(?:^|[^A-Za-z0-9_-])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})/,
+  },
 ];
 
 export const CustomProviderMetadataSchema = z
