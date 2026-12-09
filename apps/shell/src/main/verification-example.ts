@@ -1,8 +1,16 @@
 import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export const VERIFICATION_IMAGE =
-  "mirror.gcr.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec";
+const busyboxDigest =
+  "sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec";
+export const VERIFICATION_IMAGE = `mirror.gcr.io/library/busybox@${busyboxDigest}`;
+export const VERIFICATION_IMAGES = [
+  { reference: VERIFICATION_IMAGE },
+  {
+    reference: `docker.io/library/busybox@${busyboxDigest}`,
+    localReference: `busybox@${busyboxDigest}`,
+  },
+] as const;
 
 export const EXAMPLE_BUG = `#!/bin/sh
 total=0
