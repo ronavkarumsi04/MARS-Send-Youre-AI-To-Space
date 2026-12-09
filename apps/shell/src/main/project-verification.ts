@@ -241,6 +241,13 @@ async function isRealDirectory(path: string): Promise<boolean> {
   }
 }
 
+export interface InstalledProjectDependencies {
+  digest: string;
+  mountDir: string;
+}
+
+const depsDirPattern = /^deps-[a-f0-9]{64}-[a-f0-9]{16}$/;
+
 export async function hasInstalledDependencies(
   root: string,
   source: string,
@@ -251,9 +258,18 @@ export async function hasInstalledDependencies(
   if (!identity) return false;
   try {
     const directory = approvalDirectory(root, source, identity);
-    return await isRealDirectory(
-      join(directory, `deps-${depDigest}`, "node_modules"),
-    );
+    const prefix = `deps-${depDigest}-`;
+    const entries = await readdir(directory);
+    for (const name of entries) {
+      if (
+        name.startsWith(prefix) &&
+        depsDirPattern.test(name) &&
+        (await isRealDirectory(join(directory, name, "node_modules")))
+      ) {
+        return true;
+      }
+    }
+    return false;
   } catch {
     return false;
   }
@@ -332,7 +348,10 @@ export async function installProjectDependencies(
   proposal: ProjectCheckProposal,
   run: DependencyInstallRunner,
   options: { image?: string } = {},
-): Promise<{ ok: true; digest: string } | { ok: false; reason: string }> {
+): Promise<
+  | ({ ok: true } & InstalledProjectDependencies)
+  | { ok: false; reason: string }
+> {
   if (projectRootIdentity(source) !== proposal.identity) {
     return {
       ok: false,
@@ -386,10 +405,13 @@ export async function installProjectDependencies(
     }
     await rm(join(staging, "package.json"), { force: true });
     if (lockfile) await rm(join(staging, lockfile.name), { force: true });
-    const target = join(canonicalDir, `deps-${proposal.dependencies.digest}`);
-    await rm(target, { recursive: true, force: true });
+    const installDigest = digest(
+      `${proposal.dependencies.digest}:${randomUUID()}`,
+    );
+    const mountDir = `deps-${proposal.dependencies.digest}-${installDigest.slice(0, 16)}`;
+    const target = join(canonicalDir, mountDir);
     await rename(staging, target);
-    return { ok: true, digest: proposal.dependencies.digest };
+    return { ok: true, digest: installDigest, mountDir };
   } finally {
     await rm(staging, { recursive: true, force: true });
   }
@@ -413,7 +435,8 @@ async function pruneSnapshots(
           (name !== keepManifest &&
             /^package-[a-f0-9]{64}\.json$/.test(name)) ||
           (name !== keepDepsDir &&
-            (/^deps-[a-f0-9]{64}$/.test(name) ||
+            (depsDirPattern.test(name) ||
+              /^deps-[a-f0-9]{64}$/.test(name) ||
               name.startsWith("deps-staging-"))),
       )
       .map((name) =>
@@ -427,7 +450,7 @@ export async function saveProjectChecks(
   source: string,
   proposal: ProjectCheckProposal,
   selected: ReadonlySet<string>,
-  options: { dependenciesDigest?: string } = {},
+  options: { dependencies?: InstalledProjectDependencies } = {},
 ) {
   const checks = proposal.checks.filter(({ name }) => selected.has(name));
   if (!checks.length || projectRootIdentity(source) !== proposal.identity)
@@ -436,14 +459,17 @@ export async function saveProjectChecks(
     );
   const directory = approvalDirectory(root, source, proposal.identity);
   await mkdir(directory, { recursive: true, mode: 0o700 });
-  const depsDigest = options.dependenciesDigest;
-  const keepDepsDir = depsDigest ? `deps-${depsDigest}` : undefined;
-  if (depsDigest) {
-    if (!digestPattern.test(depsDigest))
-      throw new Error("Invalid dependency digest.");
+  const installedDeps = options.dependencies;
+  const keepDepsDir = installedDeps?.mountDir;
+  if (installedDeps) {
+    if (
+      !digestPattern.test(installedDeps.digest) ||
+      !depsDirPattern.test(installedDeps.mountDir)
+    )
+      throw new Error("Invalid dependency snapshot.");
     if (
       !(await isRealDirectory(
-        join(directory, `deps-${depsDigest}`, "node_modules"),
+        join(directory, installedDeps.mountDir, "node_modules"),
       ))
     )
       throw new Error("Installed dependencies are missing for this project.");
@@ -466,18 +492,18 @@ export async function saveProjectChecks(
       checks: checks.map(({ name }) => ({
         id: `project-${name}`,
         label: `Project script: ${name}`,
-        description: depsDigest
+        description: installedDeps
           ? "Uses the approved package.json and installed dependencies; project test code can change with the candidate."
           : "Uses the approved package.json; project test code can change with the candidate.",
         argv: ["bun", "run", "--no-env-file", "--no-install", name],
         protected_files: [{ path: "package.json", source: snapshot }],
-        ...(depsDigest
+        ...(installedDeps
           ? {
               readonly_mounts: [
                 {
                   path: "node_modules",
-                  source: `deps-${depsDigest}/node_modules`,
-                  sha256: depsDigest,
+                  source: `${installedDeps.mountDir}/node_modules`,
+                  sha256: installedDeps.digest,
                 },
               ],
             }

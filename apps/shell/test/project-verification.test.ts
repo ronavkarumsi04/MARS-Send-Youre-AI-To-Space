@@ -291,10 +291,8 @@ test("detects declared dependencies and lockfiles, installs into an isolated mou
       return { ok: true, output: "installed" };
     },
   );
-  expect(installed).toEqual({
-    ok: true,
-    digest: proposalV1.dependencies.digest,
-  });
+  if (!installed.ok) throw new Error("Expected install to succeed");
+  expect(installed.mountDir.startsWith(`deps-${proposalV1.dependencies.digest}-`)).toBe(true);
   expect(stagingFiles).toEqual(["bun.lock", "package.json"]);
   expect(
     await hasInstalledDependencies(
@@ -305,7 +303,7 @@ test("detects declared dependencies and lockfiles, installs into an isolated mou
   ).toBe(true);
 
   await saveProjectChecks(approvals, source, proposalV1, new Set(["test"]), {
-    dependenciesDigest: proposalV1.dependencies.digest,
+    dependencies: { digest: installed.digest, mountDir: installed.mountDir },
   });
   expect(await readSavedProjectCheckNames(approvals, source)).toEqual(["test"]);
   const checksPath = await projectChecksFile(approvals, source);
@@ -314,25 +312,46 @@ test("detects declared dependencies and lockfiles, installs into an isolated mou
   expect(loaded[0]?.readonly_mounts).toEqual([
     {
       path: "node_modules",
-      source: join(
-        dirname(checksPath),
-        `deps-${proposalV1.dependencies.digest}`,
-        "node_modules",
-      ),
-      sha256: proposalV1.dependencies.digest,
+      source: join(dirname(checksPath), installed.mountDir, "node_modules"),
+      sha256: installed.digest,
     },
   ]);
   const resolved = await resolveHostCheck(loaded[0]!);
   expect(resolved.readonlyMounts).toEqual([
     {
       target: "node_modules",
-      source: join(
-        dirname(checksPath),
-        `deps-${proposalV1.dependencies.digest}`,
-        "node_modules",
-      ),
+      source: join(dirname(checksPath), installed.mountDir, "node_modules"),
     },
   ]);
+
+  // Reinstalling for the same manifest creates a distinct snapshot & check digest.
+  const reinstalled = await installProjectDependencies(
+    approvals,
+    source,
+    proposalV1,
+    async (args) => {
+      const mountArg = args[args.indexOf("--mount") + 1] ?? "";
+      const stagingDir = mountArg
+        .replace(/^type=bind,src=/, "")
+        .replace(/,dst=\/workspace$/, "");
+      await mkdir(join(stagingDir, "node_modules", "zod"), { recursive: true });
+      return { ok: true, output: "reinstalled" };
+    },
+  );
+  if (!reinstalled.ok) throw new Error("Expected reinstall to succeed");
+  expect(reinstalled.digest).not.toBe(installed.digest);
+  expect(reinstalled.mountDir).not.toBe(installed.mountDir);
+  await saveProjectChecks(approvals, source, proposalV1, new Set(["test"]), {
+    dependencies: {
+      digest: reinstalled.digest,
+      mountDir: reinstalled.mountDir,
+    },
+  });
+  const reloadedAfterReinstall = await loadHostChecks(checksPath);
+  const resolvedAfterReinstall = await resolveHostCheck(
+    reloadedAfterReinstall[0]!,
+  );
+  expect(resolvedAfterReinstall.sha256).not.toBe(resolved.sha256);
 
   // Failing install cleans up staging and returns failure reason.
   const failed = await installProjectDependencies(
@@ -348,10 +367,13 @@ test("detects declared dependencies and lockfiles, installs into an isolated mou
     ),
   ).toBe(false);
 
-  // Saving with a missing dependency digest fails closed.
+  // Saving with a missing dependency snapshot fails closed.
   await expect(
     saveProjectChecks(approvals, source, proposalV1, new Set(["test"]), {
-      dependenciesDigest: "0".repeat(64),
+      dependencies: {
+        digest: "0".repeat(64),
+        mountDir: `deps-${"0".repeat(64)}-${"0".repeat(16)}`,
+      },
     }),
   ).rejects.toThrow("missing");
 
@@ -362,7 +384,7 @@ test("detects declared dependencies and lockfiles, installs into an isolated mou
   expect(proposalV2.dependencies.digest).not.toBe(
     proposalV1.dependencies.digest,
   );
-  await installProjectDependencies(
+  const installedV2 = await installProjectDependencies(
     approvals,
     source,
     proposalV2,
@@ -375,8 +397,12 @@ test("detects declared dependencies and lockfiles, installs into an isolated mou
       return { ok: true, output: "" };
     },
   );
+  if (!installedV2.ok) throw new Error("Expected V2 install to succeed");
   await saveProjectChecks(approvals, source, proposalV2, new Set(["test"]), {
-    dependenciesDigest: proposalV2.dependencies.digest,
+    dependencies: {
+      digest: installedV2.digest,
+      mountDir: installedV2.mountDir,
+    },
   });
   expect(
     await hasInstalledDependencies(

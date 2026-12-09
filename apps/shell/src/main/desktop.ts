@@ -375,7 +375,12 @@ export async function createDesktop(
             project,
             proposal,
             selected,
-            { dependenciesDigest: installed.digest },
+            {
+              dependencies: {
+                digest: installed.digest,
+                mountDir: installed.mountDir,
+              },
+            },
           ),
         "project",
         { stopFirst: true },
