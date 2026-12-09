@@ -2885,8 +2885,6 @@ export async function createWorkbenchHost(
     const after = await options.workspace.reopen(context, params.task_id);
     if (after.revision !== candidate.revision)
       throw new WorkbenchError("conflict");
-    if (!artifactResponseFits(exported.patch.byteLength, "text/x-diff"))
-      throw new WorkbenchError("too_large");
     const sha256 = createHash("sha256").update(exported.patch).digest("hex");
     if (sha256 !== params.expected_patch_sha256)
       throw new WorkbenchError("conflict");
@@ -3804,6 +3802,8 @@ export async function createWorkbenchHost(
       return exclusiveCandidate(params.task_id, async () => {
         const { candidate, exported, sha256, presentation, verdict } =
           await preparePatch(context, params);
+        if (!artifactResponseFits(exported.patch.byteLength, "text/x-diff"))
+          throw new WorkbenchError("too_large");
         const artifact = await options.store.artifacts.put(
           context,
           exported.patch,

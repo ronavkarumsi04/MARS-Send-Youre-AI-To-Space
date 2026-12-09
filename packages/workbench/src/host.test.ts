@@ -7019,6 +7019,51 @@ test("export serves any patch whose tasks.artifact response fits the server cap 
   await api.close();
 });
 
+test("Git handoff accepts verified bytes too large to download as an artifact", async () => {
+  const { f, host } = await hostCheckFixture();
+  const text = "a".repeat(3 * 1024 * 1024);
+  f.diffFiles = [{ path: "sum.ts", status: "modified", patch: text }];
+  const patch = new TextEncoder().encode(text);
+  const api = await host(
+    {
+      async exportPatch(_context, workspace) {
+        return {
+          workspace,
+          patch,
+          files: 1,
+          round_trip: { status: "passed", reason: null },
+          unsupported: [],
+          source_baseline: "matches",
+        };
+      },
+    },
+    true,
+    async (_action, verifiedPatch) => {
+      expect(await verifiedPatch()).toBe(patch);
+      return {
+        status: "committed",
+        branch: "mars/verified-1",
+        commit: "a".repeat(40),
+        publication: { status: "local" },
+      };
+    },
+  );
+  const view = await runHostCheckTask(f, api, "task", 0);
+  expect(view.state).toBe("verified");
+  const params = {
+    task_id: "task",
+    expected_revision: view.candidate?.revision ?? "missing",
+    expected_patch_sha256: view.patch_sha256 ?? "missing",
+  };
+  await expect(
+    api.export(context(), { ...params, review_handoff: true }),
+  ).rejects.toMatchObject({ code: "too_large" });
+  expect(
+    await api.gitHandoff(context(), { ...params, action: "branch" }),
+  ).toMatchObject({ status: "committed" });
+  await api.close();
+});
+
 test("evidence keeps Watch records apart and adds the host verdict only when asked", async () => {
   const { f, host } = await hostCheckFixture();
   const api = await host();
