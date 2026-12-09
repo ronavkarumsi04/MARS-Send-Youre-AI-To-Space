@@ -628,4 +628,28 @@ describe("remote provider robustness (FAKE Agent Server)", () => {
     },
     T,
   );
+
+  test(
+    "runCheck refuses readonlyMounts instead of silently omitting them",
+    async () => {
+      const fx = await remoteFixture();
+      try {
+        const ws = await fx.provider.prepare(context, "task-readonly-mounts");
+        const err = await failure(
+          fx.provider.runCheck(context, ws, {
+            argv: ["bun", "test"],
+            overlay: [],
+            readonlyMounts: [
+              { source: "/tmp/approvals/deps/node_modules", target: "node_modules" },
+            ],
+            timeoutMs: 5000,
+          }),
+        );
+        expect(err.code).toBe("policy");
+      } finally {
+        await fx.close();
+      }
+    },
+    T,
+  );
 });
