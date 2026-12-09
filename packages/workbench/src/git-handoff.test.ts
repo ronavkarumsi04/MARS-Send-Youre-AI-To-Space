@@ -5,6 +5,7 @@ import {
   readFile,
   realpath,
   rm,
+  symlink,
   utimes,
   writeFile,
 } from "node:fs/promises";
@@ -238,6 +239,34 @@ for (const flag of ["assume-unchanged", "skip-worktree"]) {
     });
   });
 }
+
+test.skipIf(process.platform === "win32")(
+  "Git handoff accepts a symlinked temporary directory for CRLF replay",
+  async () => {
+    await repository(async (source, git) => {
+      git("config", "core.autocrlf", "true");
+      await writeFile(join(source, "sum.txt"), "before\r\n");
+      git("add", "--renormalize", "sum.txt");
+      const directory = await mkdtemp(join(tmpdir(), "mars-git-alias-"));
+      const alias = join(directory, "alias");
+      await symlink(directory, alias);
+      const previous = process.env.TMPDIR;
+      try {
+        process.env.TMPDIR = alias;
+        expect(tmpdir()).toBe(alias);
+        const result = await createGitHandoff(source)("branch", async () =>
+          patch("before", "\r\n"),
+        );
+        if (result.status !== "committed") throw new Error(result.reason);
+        expect(git("show", `${result.commit}:sum.txt`)).toBe("after");
+      } finally {
+        if (previous === undefined) delete process.env.TMPDIR;
+        else process.env.TMPDIR = previous;
+        await rm(directory, { recursive: true, force: true });
+      }
+    });
+  },
+);
 
 test("Git handoff refuses an edit that normalizes back to the parent tree", async () => {
   await repository(async (source, git) => {

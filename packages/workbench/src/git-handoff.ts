@@ -181,7 +181,9 @@ export function createGitHandoff(source: string) {
       await writeFile(patchFile, patch, { mode: 0o600 });
       await git(["read-tree", base], index);
       try {
-        const worktree = replayCheckout ? join(scratch, "checkout") : undefined;
+        const worktree = replayCheckout
+          ? join(await realpath(scratch), "checkout")
+          : undefined;
         let pathspec: string | undefined;
         if (worktree) {
           const unsafe = await unsafeWorktree();
