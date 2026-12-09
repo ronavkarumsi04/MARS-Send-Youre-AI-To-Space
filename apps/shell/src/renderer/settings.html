@@ -15,26 +15,61 @@
       <span class="masthead-dots" aria-hidden="true"></span>MARS / model settings
       <button id="close-settings" type="button" aria-label="Close model settings">Close</button>
     </header>
-    <main>
-      <div class="setup-step">MODEL CONNECTION / OPENROUTER</div>
-      <h1 id="key-heading">Connect your model</h1>
-      <p>Use one OpenRouter key for chat and agent tasks. MARS uses it to sign in to OpenRouter, not as part of your prompts.</p>
-      <div class="key-help">
-        <p><strong id="key-step">1. Create your key</strong></p>
-        <p>Visit <strong>openrouter.ai/settings/keys</strong>, choose Create API key, and copy it.</p>
-        <button id="get-key" type="button">Open OpenRouter key settings ↗</button>
-      </div>
-      <form>
-        <label id="key-label" for="model-key">2. Paste your OpenRouter API key</label>
-        <input id="model-key" type="password" maxlength="512" placeholder="sk-or-v1-…" autocomplete="off" spellcheck="false" required aria-describedby="model-status key-privacy" />
-        <p id="model-status" role="status" aria-live="polite"></p>
-        <div class="model-actions">
-          <button type="submit">Save &amp; connect</button>
-          <button id="clear-key" type="button" disabled>Remove from MARS</button>
+    <main class="model-settings-layout">
+      <aside class="provider-rail" aria-label="Model providers">
+        <div class="setup-step">PROVIDERS</div>
+        <div id="provider-list" class="provider-list" role="tablist" aria-label="Choose a model provider"></div>
+        <button id="add-custom-provider" type="button" class="provider-item provider-item-add">+ Other provider</button>
+      </aside>
+      <section class="provider-detail">
+        <div id="provider-panel">
+          <div id="provider-eyebrow" class="setup-step">MODEL CONNECTION / OPENROUTER</div>
+          <h1 id="key-heading">Connect your model</h1>
+          <p id="provider-summary">Use one or more provider API keys for chat and agent tasks. MARS uses them to sign in to your chosen provider, never as part of your prompts.</p>
+          <div id="key-help" class="key-help">
+            <p><strong id="key-step">1. Create your key</strong></p>
+            <p id="key-help-copy">Visit <strong>openrouter.ai/settings/keys</strong>, choose Create API key, and copy it.</p>
+            <button id="get-key" type="button">Open OpenRouter key settings ↗</button>
+          </div>
+          <form id="key-form">
+            <label id="key-label" for="model-key">2. Paste your OpenRouter API key</label>
+            <input id="model-key" type="password" maxlength="512" placeholder="sk-or-v1-…" autocomplete="off" spellcheck="false" required aria-describedby="model-status key-privacy" />
+            <div class="model-actions">
+              <button type="submit">Save &amp; connect</button>
+              <button id="use-for-chat" type="button" hidden>Use for chat</button>
+              <button id="clear-key" type="button" disabled>Remove from MARS</button>
+              <button id="delete-custom" type="button" hidden>Delete provider</button>
+            </div>
+          </form>
         </div>
-      </form>
-      <p id="key-privacy">Stored in your system’s secure storage when available; otherwise used only until MARS quits. Saving checks the format only. Removing a key from MARS does not revoke it at OpenRouter.</p>
-      <p>Chat uses OpenRouter’s free route. Agent tasks use the host’s default model unless you explicitly choose a paid one.</p>
+        <form id="custom-provider-form" hidden>
+          <div class="setup-step">MODEL CONNECTION / OTHER PROVIDER</div>
+          <h1>Add another provider</h1>
+          <p>Connect any OpenAI-compatible or Anthropic-compatible API endpoint (for example Mistral, Together, Fireworks, Perplexity, or a local gateway).</p>
+          <div class="custom-fields">
+            <label for="custom-label">Provider name</label>
+            <input id="custom-label" type="text" maxlength="60" placeholder="Mistral" autocomplete="off" required />
+            <label for="custom-kind">API format</label>
+            <select id="custom-kind">
+              <option value="openai-compatible">OpenAI-compatible (/chat/completions)</option>
+              <option value="anthropic">Anthropic (/v1/messages)</option>
+            </select>
+            <label for="custom-base-url">Base URL (HTTPS or localhost)</label>
+            <input id="custom-base-url" type="url" maxlength="256" placeholder="api.mistral.ai/v1" autocomplete="off" spellcheck="false" required />
+            <label for="custom-model">Default model ID</label>
+            <input id="custom-model" type="text" maxlength="160" placeholder="mistral-large-latest" autocomplete="off" spellcheck="false" required />
+            <label for="custom-api-key">API key</label>
+            <input id="custom-api-key" type="password" maxlength="512" placeholder="Paste API key…" autocomplete="off" spellcheck="false" required />
+          </div>
+          <div class="model-actions">
+            <button id="save-custom" type="submit">Save custom provider</button>
+            <button id="cancel-custom" type="button">Cancel</button>
+          </div>
+        </form>
+        <p id="model-status" role="status" aria-live="polite"></p>
+        <p id="key-privacy">Stored in your system’s secure storage when available; otherwise used only until MARS quits. Saving checks the format only. Removing a key from MARS does not revoke it at the provider.</p>
+        <p id="billing-note">OpenRouter chat uses its free route. Direct providers (OpenAI, Anthropic, Grok, DeepSeek, and custom endpoints) use your account’s billing.</p>
+      </section>
     </main>
     <script type="module" src="./settings.js"></script>
   </body>

@@ -56,6 +56,13 @@ export const AssistantRequestSchema = z.discriminatedUnion("action", [
     .strict(),
 ]);
 export type AssistantRequest = z.infer<typeof AssistantRequestSchema>;
+export type AssistantProviderInfo = {
+  id: string;
+  label: string;
+  model: string;
+  free: boolean;
+};
+
 export type AssistantResult =
   | {
       ok: true;
@@ -63,6 +70,8 @@ export type AssistantResult =
       sessions: AssistantSession[];
       configured: boolean;
       canConfigure: boolean;
+      activeProvider?: AssistantProviderInfo;
+      configuredProviders?: Array<{ id: string; label: string }>;
       health?: ModelHealth;
       setup?: SetupSummary;
     }

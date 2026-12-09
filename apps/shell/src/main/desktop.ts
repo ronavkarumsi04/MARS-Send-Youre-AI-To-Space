@@ -16,7 +16,14 @@ import type {
   MenuItemConstructorOptions,
   safeStorage,
 } from "electron";
-import { DESKTOP_MODEL_CHANNEL } from "../shared/desktop-model";
+import {
+  type CustomProviderMetadata,
+  DESKTOP_MODEL_CHANNEL,
+  DESKTOP_PROVIDERS,
+  findDesktopProvider,
+  type ModelSettingsState,
+  type ProviderKeySummary,
+} from "../shared/desktop-model";
 import { IDE_EDIT_CHANNEL } from "../shared/ide";
 import { isMenuAction, MENU_CHANNEL, type MenuAction } from "../shared/menu";
 import { HELP_REPLAY, HELP_SAMPLE } from "../shared/welcome";
@@ -32,7 +39,20 @@ import {
 } from "./docker-setup";
 import { desktopExtensionsMenu } from "./extensions";
 import { startLocalWorkbench } from "./local-workbench";
-import { hasRemovableKey } from "./model-key";
+import {
+  buildProviderEnvVars,
+  desktopProviderEndpoint,
+  hasRemovableKey,
+  loadActiveChatProvider,
+  loadCustomProviders,
+  loadProviderKeys,
+  parseCustomProviderInput,
+  resolveActiveChatProvider,
+  saveActiveChatProvider,
+  saveCustomProviders,
+  saveProviderKeys,
+  validateProviderKey,
+} from "./model-key";
 import {
   PROJECT_VERIFICATION_IMAGES,
   projectChecksFile,
@@ -101,6 +121,9 @@ export async function createDesktop(
   const projectFile = join(root, "project.txt");
   const projectVerificationRoot = join(root, "project-verification");
   const keyFile = join(root, "openrouter-key.bin");
+  const keysFile = join(root, "provider-keys.bin");
+  const customProvidersFile = join(root, "custom-providers.json");
+  const preferencesFile = join(root, "model-preferences.json");
   if (process.platform !== "win32") {
     await mkdir(root, { recursive: true, mode: 0o700 });
     await chmod(root, 0o700);
@@ -123,14 +146,14 @@ export async function createDesktop(
   });
   const storedProject = await readFile(projectFile, "utf8").catch(() => "");
   let source = isAbsolute(storedProject) ? storedProject : demo;
-  let openRouterKey: string | undefined;
-  if (canStoreKey(safeStorage)) {
-    try {
-      openRouterKey = safeStorage.decryptString(await readFile(keyFile));
-    } catch {
-      // Unavailable credentials are never passed to the workbench.
-    }
-  }
+  const providerKeys = await loadProviderKeys({
+    keysFile,
+    legacyOpenRouterKeyFile: keyFile,
+    cipher: canStoreKey(safeStorage) ? safeStorage : undefined,
+  });
+  let customProviders: CustomProviderMetadata[] =
+    await loadCustomProviders(customProvidersFile);
+  let activeChatProviderId = await loadActiveChatProvider(preferencesFile);
   let modelWindow: BrowserWindow | undefined;
   let workbench: ReturnType<typeof startLocalWorkbench> | undefined;
   let workbenchDocker: typeof docker | undefined;
@@ -414,9 +437,11 @@ export async function createDesktop(
     modelWindow = new BrowserWindow({
       parent: window,
       modal: true,
-      width: 560,
-      height: 590,
-      resizable: false,
+      width: 680,
+      height: 680,
+      minWidth: 560,
+      minHeight: 540,
+      resizable: true,
       title: "MARS Model Settings",
       backgroundColor: "#101216",
       webPreferences: {
@@ -427,68 +452,273 @@ export async function createDesktop(
     void modelWindow.loadURL(settingsPage);
   };
 
-  ipcMain.handle(`${DESKTOP_MODEL_CHANNEL}:key-page`, async (event) => {
+  const isSettingsSender = (event: {
+    sender: unknown;
+    senderFrame?: { url?: string } | null;
+  }) =>
+    !!modelWindow &&
+    !modelWindow.isDestroyed() &&
+    event.sender === modelWindow.webContents &&
+    event.senderFrame?.url === settingsPage;
+
+  const resolveProviderId = (value: unknown): string | undefined => {
+    if (value === undefined || value === null) return "openrouter";
+    if (typeof value !== "string") return undefined;
+    const trimmed = value.trim();
+    if (!trimmed) return undefined;
     if (
-      !modelWindow ||
-      modelWindow.isDestroyed() ||
-      event.sender !== modelWindow.webContents ||
-      event.senderFrame?.url !== settingsPage
+      findDesktopProvider(trimmed) ||
+      customProviders.some((item) => item.id === trimmed)
     )
-      return false;
-    await shell.openExternal("https://openrouter.ai/settings/keys");
-    return true;
-  });
+      return trimmed;
+    return undefined;
+  };
+
+  const buildSettingsState = async (): Promise<ModelSettingsState> => {
+    const hasLegacyOpenRouter = await hasRemovableKey(
+      keyFile,
+      providerKeys.openrouter,
+    );
+    const hasKeysStore = await hasRemovableKey(keysFile);
+    const active = resolveActiveChatProvider(
+      providerKeys,
+      customProviders,
+      activeChatProviderId,
+    );
+    const builtinSummaries: ProviderKeySummary[] = DESKTOP_PROVIDERS.map(
+      (provider) => ({
+        id: provider.id,
+        label: provider.label,
+        kind: provider.kind,
+        envVar: provider.envVar,
+        baseUrl: desktopProviderEndpoint(provider.id)?.baseUrl ?? "",
+        keyPageHost: provider.keyPageHost,
+        placeholder: provider.placeholder,
+        keyHint: provider.keyHint,
+        defaultModel: provider.defaultModel,
+        freeRoute: provider.freeRoute,
+        custom: false,
+        configured: Boolean(providerKeys[provider.id]),
+        removable:
+          Boolean(providerKeys[provider.id]) ||
+          (provider.id === "openrouter" && hasLegacyOpenRouter) ||
+          (hasKeysStore && !canStoreKey(safeStorage)),
+      }),
+    );
+    const customSummaries: ProviderKeySummary[] = customProviders.map(
+      (provider) => ({
+        id: provider.id,
+        label: provider.label,
+        kind: provider.kind,
+        envVar: provider.apiKeyEnv,
+        baseUrl: provider.baseUrl,
+        placeholder: "Paste API key…",
+        keyHint: "Paste a valid API key with no spaces.",
+        defaultModel: provider.defaultModel,
+        freeRoute: false,
+        custom: true,
+        configured: Boolean(providerKeys[provider.id]),
+        removable: Boolean(providerKeys[provider.id]),
+      }),
+    );
+    return {
+      providers: [...builtinSummaries, ...customSummaries],
+      activeChatProvider: active?.id ?? activeChatProviderId ?? "openrouter",
+      secureStorageAvailable: canStoreKey(safeStorage),
+    };
+  };
+
+  ipcMain.handle(
+    `${DESKTOP_MODEL_CHANNEL}:key-page`,
+    async (event, rawProviderId?: unknown) => {
+      if (!isSettingsSender(event)) return false;
+      const providerId =
+        rawProviderId === undefined || rawProviderId === null
+          ? "openrouter"
+          : typeof rawProviderId === "string"
+            ? rawProviderId
+            : "";
+      const endpoint = desktopProviderEndpoint(providerId);
+      if (!endpoint) return false;
+      await shell.openExternal(endpoint.keyPageUrl);
+      return true;
+    },
+  );
 
   ipcMain.handle(
     `${DESKTOP_MODEL_CHANNEL}:has-key`,
-    (event) =>
-      !!modelWindow &&
-      !modelWindow.isDestroyed() &&
-      event.sender === modelWindow.webContents &&
-      event.senderFrame?.url === settingsPage &&
-      hasRemovableKey(keyFile, openRouterKey),
+    async (event, rawProviderId?: unknown) => {
+      if (!isSettingsSender(event)) return false;
+      const providerId = resolveProviderId(rawProviderId);
+      if (!providerId) return false;
+      if (providerKeys[providerId]) return true;
+      if (providerId === "openrouter")
+        return hasRemovableKey(keyFile, providerKeys.openrouter);
+      return false;
+    },
   );
 
-  ipcMain.handle(DESKTOP_MODEL_CHANNEL, async (event, key: unknown) => {
-    if (
-      !modelWindow ||
-      modelWindow.isDestroyed() ||
-      event.sender !== modelWindow.webContents ||
-      event.senderFrame?.url !== settingsPage
-    )
-      return "refused";
-    if (
-      key !== null &&
-      (typeof key !== "string" ||
-        key.length > 512 ||
-        !/^sk-or-v1-[A-Za-z0-9_-]+$/.test(key))
-    )
-      return "invalid";
-    const persist = key !== null && canStoreKey(safeStorage);
-    if (key === null && !openRouterKey) {
-      // An unreadable credential from an earlier login may still exist.
-      try {
-        await rm(keyFile, { force: true });
-        return "cleared";
-      } catch {
-        return "unavailable";
-      }
-    }
-    const saved = await change(async () => {
-      if (key === null) await rm(keyFile, { force: true });
-      else if (persist)
-        await replacePrivate(keyFile, safeStorage.encryptString(key));
-      else await rm(keyFile, { force: true });
-      openRouterKey = key ?? undefined;
-    }, "model");
-    return !saved
-      ? "unavailable"
-      : key === null
-        ? "cleared"
-        : persist
-          ? "saved"
-          : "session";
+  ipcMain.handle(`${DESKTOP_MODEL_CHANNEL}:list`, async (event) => {
+    if (!isSettingsSender(event))
+      return {
+        providers: [],
+        activeChatProvider: "openrouter",
+        secureStorageAvailable: false,
+      } satisfies ModelSettingsState;
+    return buildSettingsState();
   });
+
+  ipcMain.handle(
+    `${DESKTOP_MODEL_CHANNEL}:set-active`,
+    async (event, rawProviderId: unknown) => {
+      if (!isSettingsSender(event)) return false;
+      const providerId = resolveProviderId(rawProviderId);
+      if (!providerId || !providerKeys[providerId]) return false;
+      return change(async () => {
+        activeChatProviderId = providerId;
+        await saveActiveChatProvider(preferencesFile, providerId);
+      }, "model");
+    },
+  );
+
+  ipcMain.handle(
+    `${DESKTOP_MODEL_CHANNEL}:add-custom`,
+    async (event, rawInput: unknown) => {
+      if (!isSettingsSender(event)) return "refused";
+      const existingIds = new Set(customProviders.map((item) => item.id));
+      const parsed = parseCustomProviderInput(rawInput, existingIds);
+      if (!parsed.ok) return "invalid";
+      const persist = canStoreKey(safeStorage);
+      const saved = await change(async () => {
+        const nextCustom = [...customProviders, parsed.metadata];
+        await saveCustomProviders(customProvidersFile, nextCustom);
+        customProviders = nextCustom;
+        providerKeys[parsed.metadata.id] = parsed.apiKey;
+        if (persist) {
+          await saveProviderKeys({
+            keysFile,
+            legacyOpenRouterKeyFile: keyFile,
+            keys: providerKeys,
+            cipher: safeStorage,
+          });
+        }
+        if (Object.keys(providerKeys).length === 1) {
+          activeChatProviderId = parsed.metadata.id;
+          await saveActiveChatProvider(preferencesFile, activeChatProviderId);
+        }
+      }, "model");
+      return !saved ? "unavailable" : persist ? "saved" : "session";
+    },
+  );
+
+  ipcMain.handle(
+    `${DESKTOP_MODEL_CHANNEL}:remove-custom`,
+    async (event, rawProviderId: unknown) => {
+      if (!isSettingsSender(event)) return "refused";
+      if (
+        typeof rawProviderId !== "string" ||
+        !customProviders.some((item) => item.id === rawProviderId)
+      )
+        return "invalid";
+      const persist = canStoreKey(safeStorage);
+      const saved = await change(async () => {
+        const nextCustom = customProviders.filter(
+          (item) => item.id !== rawProviderId,
+        );
+        await saveCustomProviders(customProvidersFile, nextCustom);
+        customProviders = nextCustom;
+        delete providerKeys[rawProviderId];
+        if (persist) {
+          await saveProviderKeys({
+            keysFile,
+            legacyOpenRouterKeyFile: keyFile,
+            keys: providerKeys,
+            cipher: safeStorage,
+          });
+        }
+        if (activeChatProviderId === rawProviderId) {
+          const fallback = resolveActiveChatProvider(
+            providerKeys,
+            customProviders,
+          );
+          activeChatProviderId = fallback?.id;
+          await saveActiveChatProvider(preferencesFile, activeChatProviderId);
+        }
+      }, "model");
+      return saved ? "cleared" : "unavailable";
+    },
+  );
+
+  ipcMain.handle(
+    DESKTOP_MODEL_CHANNEL,
+    async (event, key: unknown, rawProviderId?: unknown) => {
+      if (!isSettingsSender(event)) return "refused";
+      const providerId = resolveProviderId(rawProviderId);
+      if (!providerId) return "invalid";
+      if (key !== null && !validateProviderKey(providerId, key))
+        return "invalid";
+      const persist = key !== null && canStoreKey(safeStorage);
+      if (key === null && !providerKeys[providerId]) {
+        // An unreadable credential from an earlier login may still exist.
+        try {
+          if (providerId === "openrouter") await rm(keyFile, { force: true });
+          if (Object.keys(providerKeys).length === 0)
+            await rm(keysFile, { force: true });
+          return "cleared";
+        } catch {
+          return "unavailable";
+        }
+      }
+      const saved = await change(async () => {
+        if (key === null) {
+          delete providerKeys[providerId];
+          if (canStoreKey(safeStorage)) {
+            await saveProviderKeys({
+              keysFile,
+              legacyOpenRouterKeyFile: keyFile,
+              keys: providerKeys,
+              cipher: safeStorage,
+            });
+          } else {
+            if (providerId === "openrouter") await rm(keyFile, { force: true });
+            if (Object.keys(providerKeys).length === 0)
+              await rm(keysFile, { force: true });
+          }
+          if (activeChatProviderId === providerId) {
+            const fallback = resolveActiveChatProvider(
+              providerKeys,
+              customProviders,
+            );
+            activeChatProviderId = fallback?.id;
+            await saveActiveChatProvider(preferencesFile, activeChatProviderId);
+          }
+        } else {
+          providerKeys[providerId] = key as string;
+          if (persist) {
+            await saveProviderKeys({
+              keysFile,
+              legacyOpenRouterKeyFile: keyFile,
+              keys: providerKeys,
+              cipher: safeStorage,
+            });
+          } else if (providerId === "openrouter") {
+            await rm(keyFile, { force: true });
+          }
+          if (Object.keys(providerKeys).length === 1) {
+            activeChatProviderId = providerId;
+            await saveActiveChatProvider(preferencesFile, activeChatProviderId);
+          }
+        }
+      }, "model");
+      return !saved
+        ? "unavailable"
+        : key === null
+          ? "cleared"
+          : persist
+            ? "saved"
+            : "session";
+    },
+  );
 
   const activeWorkbench = () => {
     if (changing || closing) return undefined;
@@ -526,7 +756,21 @@ export async function createDesktop(
               verifiedExportsOnly: true,
             }
           : { projectVerificationRoot }),
-        ...(openRouterKey ? { openRouterKey } : {}),
+        ...(providerKeys.openrouter
+          ? { openRouterKey: providerKeys.openrouter }
+          : {}),
+        providerKeys: buildProviderEnvVars(providerKeys, customProviders),
+        ...(customProviders.length > 0
+          ? {
+              customProviders: customProviders.map((provider) => ({
+                id: provider.id,
+                kind: provider.kind,
+                baseUrl: provider.baseUrl,
+                apiKeyEnv: provider.apiKeyEnv,
+                defaultModel: provider.defaultModel,
+              })),
+            }
+          : {}),
       });
       workbench = running;
       workbenchDocker = docker;
@@ -681,9 +925,24 @@ export async function createDesktop(
     },
     chatContext() {
       if (changing || closing) throw new Error("Workspace changing");
+      const activeProvider = resolveActiveChatProvider(
+        providerKeys,
+        customProviders,
+        activeChatProviderId,
+      );
+      const configuredProviders: Array<{ id: string; label: string }> = [
+        ...DESKTOP_PROVIDERS.filter((item) =>
+          Boolean(providerKeys[item.id]),
+        ).map((item) => ({ id: item.id, label: item.label })),
+        ...customProviders
+          .filter((item) => Boolean(providerKeys[item.id]))
+          .map((item) => ({ id: item.id, label: item.label })),
+      ];
       return {
         workspace: source,
-        key: openRouterKey,
+        key: activeProvider?.key,
+        provider: activeProvider,
+        configuredProviders,
         signal: chatLifetime.signal,
         settings: showModelSettings,
       };

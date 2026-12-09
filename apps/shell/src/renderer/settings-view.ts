@@ -56,6 +56,14 @@ export function renderSettings(
     );
   const date = (iso: string) => iso.slice(0, 10);
   const issues = PROVIDER_ISSUES.filter((key) => model.setup?.issues[key]);
+  const activeProviderLabel = model.activeProvider?.label ?? "OpenRouter";
+  const configuredNames =
+    model.configuredProviders && model.configuredProviders.length > 0
+      ? model.configuredProviders.map((item) => item.label).join(", ")
+      : undefined;
+  const providerHeading =
+    configuredNames ??
+    (model.configured ? activeProviderLabel : "Model providers");
   const diagnostics = h(
     doc,
     "section",
@@ -73,12 +81,18 @@ export function renderSettings(
       { class: "setup-diagnostics" },
       row(
         "Model key",
-        model.configured ? "Present" : "Missing: add an OpenRouter key",
+        model.configured
+          ? configuredNames
+            ? `Present (${configuredNames})`
+            : "Present"
+          : "Missing: add an OpenRouter, OpenAI, Anthropic, Grok, DeepSeek, or other key",
         model.configured,
         "key",
       ),
       row(
-        "Chat model (OpenRouter free route)",
+        model.activeProvider && !model.activeProvider.free
+          ? `Chat model (${activeProviderLabel} · ${model.activeProvider.model})`
+          : `Chat model (${activeProviderLabel} free route)`,
         health === "unchecked"
           ? "Checked on your next chat message"
           : `${HEALTH_LABEL[health]}${model.health?.at ? ` · ${date(model.health.at)}` : ""}`,
@@ -171,7 +185,7 @@ export function renderSettings(
           doc,
           "div",
           { class: "settings-provider" },
-          h(doc, "strong", {}, "OpenRouter"),
+          h(doc, "strong", {}, providerHeading),
           h(doc, "span", { class: "extension-state" }, status),
         ),
         h(
@@ -180,10 +194,10 @@ export function renderSettings(
           {},
           model.canConfigure === true
             ? model.configured
-              ? "MARS has a key. Saving it checks the format, not whether OpenRouter accepts it. No request is sent just to test it."
-              : "One API key powers chat and agent tasks. Chat uses OpenRouter’s free model route."
+              ? `MARS has API key(s) configured (${configuredNames ?? activeProviderLabel}). Saving checks the format only; no request is sent just to test a key.`
+              : "Add API keys for OpenRouter, OpenAI, Anthropic, Grok (xAI), DeepSeek, or other providers to power chat and agent tasks."
             : model.canConfigure === false
-              ? "This app is attached to a workbench. Set OPENROUTER_API_KEY in the environment that launches MARS, then restart the app."
+              ? "This app is attached to a workbench. Set OPENROUTER_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY, XAI_API_KEY, or DEEPSEEK_API_KEY in the environment that launches MARS, then restart the app."
               : "Connect to your workbench to check model settings. In the installed app, you can also use Project → Model Settings.",
         ),
         model.canConfigure
@@ -214,7 +228,7 @@ export function renderSettings(
           doc,
           "p",
           {},
-          "Sending a chat shares that conversation with OpenRouter, not your project files. Completed conversations are saved on this device, separately for each project.",
+          `Sending a chat shares that conversation with ${activeProviderLabel}, not your project files. Completed conversations are saved on this device, separately for each project.`,
         ),
       ),
       h(

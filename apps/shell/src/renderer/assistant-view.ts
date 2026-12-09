@@ -5,7 +5,10 @@ import {
   type Interaction,
   useGenUIActions,
 } from "../gen-ui/useGenUIActions";
-import type { AssistantSession } from "../shared/assistant";
+import type {
+  AssistantProviderInfo,
+  AssistantSession,
+} from "../shared/assistant";
 import {
   HEALTH_LABEL,
   type ModelHealth,
@@ -20,6 +23,8 @@ export type AssistantViewState = {
   draft: string;
   configured: boolean;
   canConfigure?: boolean;
+  activeProvider?: AssistantProviderInfo | undefined;
+  configuredProviders?: Array<{ id: string; label: string }> | undefined;
   consent: boolean;
   busy: boolean;
   loading: boolean;
@@ -59,13 +64,19 @@ export function renderAssistant(
   state: AssistantViewState,
   homeContent?: ShellElement,
 ): ShellElement {
+  const providerLabel = state.activeProvider?.label ?? "OpenRouter";
+  const providerRoute = state.activeProvider
+    ? state.activeProvider.free
+      ? "Free"
+      : state.activeProvider.model
+    : "Free";
   const validation =
     state.validation === "key" && !state.configured
       ? state.canConfigure === false
-        ? "Set OPENROUTER_API_KEY and restart the attached app to start chatting."
+        ? "Set an API key (for example OPENROUTER_API_KEY, OPENAI_API_KEY, or ANTHROPIC_API_KEY) and restart the attached app to start chatting."
         : "Connect a model to start chatting."
       : state.validation === "consent" && state.configured && !state.consent
-        ? "Allow this conversation to be sent to OpenRouter, then send your message."
+        ? `Allow this conversation to be sent to ${providerLabel}, then send your message.`
         : undefined;
   const error = state.error ?? validation;
   const connect = action(
@@ -94,7 +105,7 @@ export function renderAssistant(
           : !state.configured || !state.onInteraction
             ? "Connect a model to send a response."
             : !state.consent
-              ? "Allow sharing this chat with OpenRouter to send a response."
+              ? `Allow sharing this chat with ${providerLabel} to send a response.`
               : undefined,
         state.cardDrafts ?? new Map(),
         (i) => state.onInteraction?.(i),
@@ -145,7 +156,7 @@ export function renderAssistant(
     state.busy || state.loading || !state.configured || !state.consent;
   const consent = h(doc, "input", {
     type: "checkbox",
-    "aria-label": "Share this chat with OpenRouter",
+    "aria-label": `Share this chat with ${providerLabel}`,
     "data-focus-key": "chat-consent",
   });
   consent.checked = state.consent;
@@ -226,7 +237,7 @@ export function renderAssistant(
         "span",
         { class: "composer-model" },
         state.configured
-          ? `OpenRouter · Free${health === "unchecked" ? "" : ` · ${HEALTH_LABEL[health]}`}`
+          ? `${providerLabel} · ${providerRoute}${health === "unchecked" ? "" : ` · ${HEALTH_LABEL[health]}`}`
           : "No model connected",
         state.configured
           ? h(
@@ -452,7 +463,9 @@ export function renderAssistant(
             "label",
             { class: "chat-cost" },
             consent,
-            "Send this conversation to OpenRouter’s free model route",
+            state.activeProvider && !state.activeProvider.free
+              ? `Send this conversation to ${providerLabel} (${state.activeProvider.model})`
+              : `Send this conversation to ${providerLabel}’s free model route`,
           )
         : null,
       state.configured

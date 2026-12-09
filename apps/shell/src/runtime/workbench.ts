@@ -12,11 +12,25 @@ import {
 } from "./extension-wire";
 import { projectExtensions } from "./extensions";
 
+const CustomProviderStartSchema = z
+  .object({
+    id: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,47}$/),
+    kind: z.enum(["openai-compatible", "anthropic"]),
+    baseUrl: z.string().url().max(256),
+    apiKeyEnv: z.string().regex(/^MARS_PROVIDER_[A-Z0-9_]{1,48}_API_KEY$/),
+    defaultModel: z.string().min(1).max(160),
+  })
+  .strict();
+
 const StartSchema = z
   .object({
     source: z.string().min(1),
     state: z.string().min(1),
     openRouterKey: z.string().max(512).optional(),
+    providerKeys: z
+      .record(z.string().regex(/^[A-Z][A-Z0-9_]{0,63}$/), z.string().max(512))
+      .optional(),
+    customProviders: z.array(CustomProviderStartSchema).max(20).optional(),
     image: z.string().min(1).optional(),
     checksFile: z.string().min(1).optional(),
     dockerPath: z.string().min(1).optional(),
@@ -61,6 +75,8 @@ async function serve(): Promise<void> {
       source,
       state,
       openRouterKey,
+      providerKeys,
+      customProviders,
       image,
       checksFile,
       dockerPath,
@@ -75,6 +91,40 @@ async function serve(): Promise<void> {
         process.stdout.write(`${EXPIRED_PREFIX}${id}\n`);
       },
     });
+    const baseRegistry = await loadModelRegistry({
+      cwd: source,
+      trustProjectConfig: false,
+      env: {
+        MARS_HOME: join(state, "desktop-models"),
+        ...providerKeys,
+        ...(openRouterKey ? { OPENROUTER_API_KEY: openRouterKey } : {}),
+      },
+    });
+    const newCustomProviders = (customProviders ?? []).filter(
+      (provider) => !baseRegistry.getProvider(provider.id),
+    );
+    const registry =
+      newCustomProviders.length > 0
+        ? baseRegistry.extend({
+            providers: newCustomProviders.map((provider) => ({
+              id: provider.id,
+              kind: provider.kind,
+              baseUrl: provider.baseUrl,
+              apiKeyEnv: provider.apiKeyEnv,
+            })),
+            models: newCustomProviders.map((provider) => ({
+              id: `${provider.id}/${provider.defaultModel}`,
+              providerId: provider.id,
+              model: provider.defaultModel,
+              capabilities: {
+                tools: true,
+                vision: false,
+                contextWindow: 128_000,
+              },
+              pricing: { free: false },
+            })),
+          })
+        : baseRegistry;
     const service = await createWorkbenchService({
       sourceRoot: source,
       ...(image ? { image } : {}),
@@ -93,14 +143,7 @@ async function serve(): Promise<void> {
         : {}),
       mcp: extensions.runtime,
       port: 0,
-      registry: await loadModelRegistry({
-        cwd: source,
-        trustProjectConfig: false,
-        env: {
-          MARS_HOME: join(state, "desktop-models"),
-          OPENROUTER_API_KEY: openRouterKey,
-        },
-      }),
+      registry,
     });
     // Operator-only control pipe, never exposed as model tools or loopback RPC.
     let pending: Promise<void> | undefined;

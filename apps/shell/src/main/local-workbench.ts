@@ -26,11 +26,21 @@ import {
   projectChecksFile,
 } from "./project-verification";
 
+type WorkbenchCustomProvider = {
+  id: string;
+  kind: "openai-compatible" | "anthropic";
+  baseUrl: string;
+  apiKeyEnv: string;
+  defaultModel: string;
+};
+
 type WorkbenchOptions = {
   resources: string;
   source: string;
   state: string;
   openRouterKey?: string;
+  providerKeys?: Record<string, string>;
+  customProviders?: WorkbenchCustomProvider[];
   images?: readonly [DockerImageCandidate, ...DockerImageCandidate[]];
   checksFile?: string;
   projectVerificationRoot?: string;
@@ -152,7 +162,7 @@ export function startLocalWorkbench(options: WorkbenchOptions) {
         ? "The private workspace path contains characters that Docker mounts do not support"
         : options.verificationUnavailableReason;
       child.stdin.write(
-        `${JSON.stringify({ source, state, openRouterKey: options.openRouterKey, image, checksFile: projectChecks ?? options.checksFile, dockerPath: options.dockerPath, dockerHost: options.dockerHost, verificationUnavailableReason, verifiedExportsOnly: options.verifiedExportsOnly })}\n`,
+        `${JSON.stringify({ source, state, openRouterKey: options.openRouterKey, ...(options.providerKeys && Object.keys(options.providerKeys).length > 0 ? { providerKeys: options.providerKeys } : {}), ...(options.customProviders && options.customProviders.length > 0 ? { customProviders: options.customProviders } : {}), image, checksFile: projectChecks ?? options.checksFile, dockerPath: options.dockerPath, dockerHost: options.dockerHost, verificationUnavailableReason, verifiedExportsOnly: options.verifiedExportsOnly })}\n`,
       );
       return join(state, "connection.json");
     } catch {

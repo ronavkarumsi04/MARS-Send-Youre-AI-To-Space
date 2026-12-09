@@ -27,6 +27,7 @@ import {
   registerTeamChatBridge,
   registerWelcomeBridge,
 } from "./ipc";
+import { detectEnvProviderKeys, resolveActiveChatProvider } from "./model-key";
 import { createPatchHandoff } from "./patch-handoff";
 import { createQuitGuard } from "./quit-guard";
 import {
@@ -308,9 +309,12 @@ app.on("ready", async () => {
         if (desktop) return desktop.chatContext();
         const connection = await resolveConnection();
         if (!connection.ok) throw new Error("Workbench unavailable");
+        const envKeys = detectEnvProviderKeys(process.env);
+        const activeProvider = resolveActiveChatProvider(envKeys, []);
         return {
           workspace: JSON.stringify(connection.connection.scope),
-          key: process.env.OPENROUTER_API_KEY,
+          key: activeProvider?.key,
+          provider: activeProvider,
         };
       },
     }),

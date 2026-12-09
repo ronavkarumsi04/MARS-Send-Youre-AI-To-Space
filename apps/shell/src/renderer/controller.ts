@@ -618,6 +618,8 @@ export function createController(
           : {}),
         configured: result.configured,
         canConfigure: result.canConfigure,
+        activeProvider: result.activeProvider,
+        configuredProviders: result.configuredProviders,
         health: result.health,
         setup: result.setup ?? assistantState.setup,
         loading: false,

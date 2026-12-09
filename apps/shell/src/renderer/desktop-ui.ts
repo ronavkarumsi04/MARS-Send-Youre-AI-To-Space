@@ -123,6 +123,8 @@ export function createDesktopUI(host: DesktopHost) {
   let search = "";
   let mode: "task" | "chat" = "task";
   let configured = false;
+  let configuredProviders: Array<{ id: string; label: string }> = [];
+  let activeProviderLabel: string | undefined;
   let description: DescribeResult | undefined;
   let tasks: Task[] = [];
   let chats: AssistantSession[] = [];
@@ -489,6 +491,8 @@ export function createDesktopUI(host: DesktopHost) {
           return;
         if (r.ok) {
           configured = r.configured;
+          configuredProviders = r.configuredProviders ?? [];
+          activeProviderLabel = r.activeProvider?.label;
           chats = r.sessions;
           chatWorkspace = r.workspace;
         } else if (initialLoad) notice = r.error;
@@ -779,6 +783,8 @@ export function createDesktopUI(host: DesktopHost) {
       if (!result.ok) throw new Error(result.error);
       chats = result.sessions;
       configured = result.configured;
+      configuredProviders = result.configuredProviders ?? configuredProviders;
+      activeProviderLabel = result.activeProvider?.label ?? activeProviderLabel;
       chatWorkspace = result.workspace;
       chatConsent = false;
     } catch (error) {
@@ -849,6 +855,8 @@ export function createDesktopUI(host: DesktopHost) {
         if (!r.ok) throw new Error(r.error);
         chats = r.sessions;
         configured = r.configured;
+        configuredProviders = r.configuredProviders ?? configuredProviders;
+        activeProviderLabel = r.activeProvider?.label ?? activeProviderLabel;
         chatWorkspace = r.workspace;
         draft = "";
         s.draft = "";
@@ -2605,7 +2613,7 @@ export function createDesktopUI(host: DesktopHost) {
               el(
                 "p",
                 {},
-                "Bring your own OpenRouter key to start agent sessions and chat.",
+                "Add an OpenRouter, OpenAI, Anthropic, Grok, DeepSeek, or other API key to start agent sessions and chat.",
               ),
             ),
             button("Set up", () => navigate("settings"), "button"),
@@ -2832,7 +2840,7 @@ export function createDesktopUI(host: DesktopHost) {
         el(
           "p",
           { class: "muted" },
-          "One OpenRouter key for chat and agent sessions. Your key stays in the native desktop app, never in browser storage.",
+          "Connect OpenRouter, OpenAI, Anthropic, Grok (xAI), DeepSeek, or other providers for chat and agent sessions. Keys stay in the native desktop app, never in browser storage.",
         ),
         el(
           "div",
@@ -2840,17 +2848,25 @@ export function createDesktopUI(host: DesktopHost) {
           el(
             "div",
             {},
-            el("strong", {}, "OpenRouter"),
+            el(
+              "strong",
+              {},
+              configuredProviders.length > 0
+                ? configuredProviders.map((item) => item.label).join(", ")
+                : "Model providers",
+            ),
             el(
               "p",
               {},
               configured
-                ? "Connected to your model provider"
+                ? activeProviderLabel
+                  ? `Connected · Chat active: ${activeProviderLabel}`
+                  : "Connected to your model provider"
                 : "No model connected",
             ),
           ),
           button(
-            configured ? "Manage connection" : "Connect model",
+            configured ? "Manage keys" : "Connect model",
             () => void configure(),
             "button",
           ),
@@ -3283,6 +3299,8 @@ export function createDesktopUI(host: DesktopHost) {
     chatCards.clear();
     chatConsent = false;
     configured = false;
+    configuredProviders = [];
+    activeProviderLabel = undefined;
     chatWorkspace = undefined;
     render();
     void refresh();
