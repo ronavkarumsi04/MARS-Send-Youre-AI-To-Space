@@ -191,7 +191,8 @@ async function detectWorkspaceManifests(
       continue;
     if (trimmed.includes("\\") || trimmed.includes("\0")) continue;
     const parts = trimmed.split("/");
-    if (parts[parts.length - 1] === "*") {
+    const lastPart = parts[parts.length - 1];
+    if (lastPart === "*" || lastPart === "**") {
       const parentSegments = parts.slice(0, -1);
       if (!parentSegments.every(isSafeWorkspaceSegment)) continue;
       let parentDir = source;
@@ -204,15 +205,29 @@ async function detectWorkspaceManifests(
         }
       }
       if (!validParent) continue;
-      const entries = await readdir(parentDir, { withFileTypes: true }).catch(
-        () => [],
-      );
-      entries.sort((a, b) => a.name.localeCompare(b.name));
-      for (const entry of entries) {
-        if (seen.size >= maxWorkspaceManifests) break;
-        if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
-        await addMember([...parentSegments, entry.name]);
-      }
+      const walk = async (
+        dir: string,
+        segments: string[],
+        depth: number,
+      ): Promise<void> => {
+        if (seen.size >= maxWorkspaceManifests) return;
+        const entries = await readdir(dir, { withFileTypes: true }).catch(
+          () => [],
+        );
+        entries.sort((a, b) => a.name.localeCompare(b.name));
+        for (const entry of entries) {
+          if (seen.size >= maxWorkspaceManifests) break;
+          if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
+          if (entry.name === ".git" || !isSafeWorkspaceSegment(entry.name))
+            continue;
+          const nextSegments = [...segments, entry.name];
+          await addMember(nextSegments);
+          if (lastPart === "**" && depth < 4) {
+            await walk(join(dir, entry.name), nextSegments, depth + 1);
+          }
+        }
+      };
+      await walk(parentDir, parentSegments, 1);
     } else {
       await addMember(parts);
     }

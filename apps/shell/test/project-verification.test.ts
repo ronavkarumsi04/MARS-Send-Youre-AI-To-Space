@@ -452,11 +452,12 @@ test("detects, stages, and protects workspace member manifests for monorepos", a
     join(source, "package.json"),
     JSON.stringify({
       name: "mono-root",
-      workspaces: ["packages/*"],
+      workspaces: ["packages/**"],
       scripts: { test: "bun test" },
     }),
   );
   await mkdir(join(source, "packages", "core"), { recursive: true });
+  await mkdir(join(source, "packages", "nested", "util"), { recursive: true });
   await writeFile(
     join(source, "packages", "core", "package.json"),
     JSON.stringify({
@@ -464,12 +465,20 @@ test("detects, stages, and protects workspace member manifests for monorepos", a
       dependencies: { ms: "^2.1.3" },
     }),
   );
+  await writeFile(
+    join(source, "packages", "nested", "util", "package.json"),
+    JSON.stringify({
+      name: "@mono/util",
+      dependencies: { zod: "^3.23.0" },
+    }),
+  );
   const proposal = await suggestProjectChecks(source);
   if (!proposal) throw new Error("Missing monorepo proposal");
   expect(proposal.dependencies.declared).toBe(true);
-  expect(proposal.dependencies.count).toBe(1);
+  expect(proposal.dependencies.count).toBe(2);
   expect(proposal.dependencies.workspaceManifests.map((m) => m.path)).toEqual([
     "packages/core/package.json",
+    "packages/nested/util/package.json",
   ]);
 
   let stagedMember = "";
@@ -500,5 +509,6 @@ test("detects, stages, and protects workspace member manifests for monorepos", a
   expect(loaded[0]?.protected_files.map((file) => file.path)).toEqual([
     "package.json",
     "packages/core/package.json",
+    "packages/nested/util/package.json",
   ]);
 });
