@@ -11,8 +11,13 @@ import {
 } from "../../../../packages/workbench/src/host-checks";
 import { projectRootIdentity } from "../runtime/project-root";
 
-export const PROJECT_VERIFICATION_IMAGE =
-  "oven/bun@sha256:5148f6742ac31fac28e6eab391ab1f11f6dfc0c8512c7a3679b374ec470f5982";
+const bunDigest =
+  "sha256:5148f6742ac31fac28e6eab391ab1f11f6dfc0c8512c7a3679b374ec470f5982";
+export const PROJECT_VERIFICATION_IMAGE = `oven/bun@${bunDigest}`;
+export const PROJECT_VERIFICATION_IMAGES = [
+  { reference: PROJECT_VERIFICATION_IMAGE },
+  { reference: `mirror.gcr.io/oven/bun@${bunDigest}` },
+] as const;
 
 const checksName = "host-checks.json";
 const digest = (bytes: string | Uint8Array) =>

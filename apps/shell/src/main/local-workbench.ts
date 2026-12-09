@@ -17,7 +17,12 @@ import {
   REPLY_PREFIX,
 } from "../runtime/extension-wire";
 import {
-  PROJECT_VERIFICATION_IMAGE,
+  type DockerImageCandidate,
+  dockerImageInspector,
+  findInstalledDockerImage,
+} from "./docker-setup";
+import {
+  PROJECT_VERIFICATION_IMAGES,
   projectChecksFile,
 } from "./project-verification";
 
@@ -26,7 +31,7 @@ type WorkbenchOptions = {
   source: string;
   state: string;
   openRouterKey?: string;
-  image?: string;
+  images?: readonly [DockerImageCandidate, ...DockerImageCandidate[]];
   checksFile?: string;
   projectVerificationRoot?: string;
   dockerPath?: string;
@@ -128,15 +133,21 @@ export function startLocalWorkbench(options: WorkbenchOptions) {
         options.projectVerificationRoot && source === options.source
           ? await projectChecksFile(options.projectVerificationRoot, source)
           : undefined;
-      const requestedImage = projectChecks
-        ? PROJECT_VERIFICATION_IMAGE
-        : options.image;
+      const images = projectChecks
+        ? PROJECT_VERIFICATION_IMAGES
+        : options.images;
       const mountSafe =
-        !requestedImage ||
+        !images ||
         isSafeDockerWorkspacePath(
           await canonicalWorkspacePath(join(state, "workspaces")),
         );
-      const image = mountSafe ? requestedImage : undefined;
+      const image =
+        mountSafe && images
+          ? ((await findInstalledDockerImage(
+              images,
+              dockerImageInspector(options.dockerPath, options.dockerHost),
+            )) ?? images[0].reference)
+          : undefined;
       const verificationUnavailableReason = !mountSafe
         ? "The private workspace path contains characters that Docker mounts do not support"
         : options.verificationUnavailableReason;
