@@ -419,7 +419,7 @@ export async function installProjectDependencies(
 
 async function pruneSnapshots(
   directory: string,
-  keepManifest?: string,
+  keepFiles: ReadonlySet<string> = new Set(),
   keepDepsDir?: string,
 ) {
   const entries = await readdir(directory).catch(
@@ -432,8 +432,9 @@ async function pruneSnapshots(
     entries
       .filter(
         (name) =>
-          (name !== keepManifest &&
-            /^package-[a-f0-9]{64}\.json$/.test(name)) ||
+          (!keepFiles.has(name) &&
+            (/^package-[a-f0-9]{64}\.json$/.test(name) ||
+              /^lockfile-[a-f0-9]{64}\.snapshot$/.test(name))) ||
           (name !== keepDepsDir &&
             (depsDirPattern.test(name) ||
               /^deps-[a-f0-9]{64}$/.test(name) ||
@@ -475,6 +476,7 @@ export async function saveProjectChecks(
       throw new Error("Installed dependencies are missing for this project.");
   }
   const snapshot = `package-${digest(proposal.manifest)}.json`;
+  const keepFiles = new Set<string>([snapshot]);
   const writePrivate = async (name: string, bytes: string | Buffer) => {
     const temp = join(directory, randomUUID());
     try {
@@ -485,6 +487,16 @@ export async function saveProjectChecks(
     }
   };
   await writePrivate(snapshot, proposal.manifest);
+  const protectedFiles: Array<{ path: string; source: string }> = [
+    { path: "package.json", source: snapshot },
+  ];
+  const lockfile = installedDeps ? proposal.dependencies.lockfile : undefined;
+  if (lockfile) {
+    const lockfileSnapshot = `lockfile-${digest(lockfile.bytes)}.snapshot`;
+    keepFiles.add(lockfileSnapshot);
+    await writePrivate(lockfileSnapshot, lockfile.bytes);
+    protectedFiles.push({ path: lockfile.name, source: lockfileSnapshot });
+  }
   await writePrivate(
     "checks.json",
     JSON.stringify({
@@ -496,7 +508,7 @@ export async function saveProjectChecks(
           ? "Uses the approved package.json and installed dependencies; project test code can change with the candidate."
           : "Uses the approved package.json; project test code can change with the candidate.",
         argv: ["bun", "run", "--no-env-file", "--no-install", name],
-        protected_files: [{ path: "package.json", source: snapshot }],
+        protected_files: protectedFiles,
         ...(installedDeps
           ? {
               readonly_mounts: [
@@ -511,7 +523,7 @@ export async function saveProjectChecks(
       })),
     }),
   );
-  await pruneSnapshots(directory, snapshot, keepDepsDir);
+  await pruneSnapshots(directory, keepFiles, keepDepsDir);
 }
 
 export async function removeProjectChecks(root: string, source: string) {

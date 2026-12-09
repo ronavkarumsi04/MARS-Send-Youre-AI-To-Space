@@ -309,6 +309,10 @@ test("detects declared dependencies and lockfiles, installs into an isolated mou
   const checksPath = await projectChecksFile(approvals, source);
   if (!checksPath) throw new Error("Missing saved checks");
   const loaded = await loadHostChecks(checksPath);
+  expect(loaded[0]?.protected_files.map((file) => file.path)).toEqual([
+    "package.json",
+    "bun.lock",
+  ]);
   expect(loaded[0]?.readonly_mounts).toEqual([
     {
       path: "node_modules",
