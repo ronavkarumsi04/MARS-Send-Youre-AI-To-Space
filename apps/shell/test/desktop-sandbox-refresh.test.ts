@@ -15,6 +15,7 @@ import type { BrowserWindow, MenuItemConstructorOptions } from "electron";
 import { createDesktop } from "../src/main/desktop";
 import { resolveDockerHost } from "../src/main/docker-host";
 import { resolveDockerPath } from "../src/main/docker-path";
+import { sandboxStatusBridge } from "../src/main/docker-setup";
 import {
   createManagedWorkbenchBridge,
   createReconnectingBridge,
@@ -26,6 +27,7 @@ import {
 import {
   seedVerificationExample,
   VERIFICATION_IMAGE,
+  VERIFICATION_IMAGES,
 } from "../src/main/verification-example";
 import { createAssistantPreloadApi } from "../src/preload/assistant";
 import { startShell } from "../src/renderer/workbench-test-adapter";
@@ -40,12 +42,13 @@ const newHost = "unix:///tmp/mars-new.sock";
 async function withDesktop(
   run: (fixture: Awaited<ReturnType<typeof desktopFixture>>) => Promise<void>,
   wrapTransport?: (transport: RpcTransport) => RpcTransport,
+  scenario: "present" | "fallback" | "failed" = "present",
 ) {
   const directory = await mkdtemp(
     join(await realpath(tmpdir()), "mars-desktop-"),
   );
   try {
-    const fixture = await desktopFixture(directory, wrapTransport);
+    const fixture = await desktopFixture(directory, wrapTransport, scenario);
     try {
       await run(fixture);
     } finally {
@@ -59,6 +62,7 @@ async function withDesktop(
 async function desktopFixture(
   directory: string,
   wrapTransport = (transport: RpcTransport) => transport,
+  scenario: "present" | "fallback" | "failed" = "present",
 ) {
   const root = join(directory, "local-workbench");
   const { source } = await seedVerificationExample(root);
@@ -71,11 +75,25 @@ async function desktopFixture(
 
   const contextFile = join(directory, "context");
   const probeLog = join(directory, "verification-probes");
+  const pullLog = join(directory, "pulls");
+  const installedImage = join(directory, "installed-image");
+  if (scenario === "present")
+    await writeFile(installedImage, VERIFICATION_IMAGE);
+  await writeFile(pullLog, "");
   await writeFile(contextFile, originalHost);
   await writeFile(
     join(directory, "docker"),
     `#!/bin/sh
 set -eu
+if [ "$1" = "--host" ]; then
+  shift 2
+  [ "$1" = "pull" ]
+  printf '%s\\n' "$2" >> "${pullLog}"
+  [ "${scenario}" = "fallback" ]
+  [ "$2" = "${VERIFICATION_IMAGES[1].reference}" ]
+  printf '%s' "${VERIFICATION_IMAGES[1].localReference}" > "${installedImage}"
+  exit 0
+fi
 case "$1" in
   context) cat "${contextFile}";;
   --version|version|ps) exit 0;;
@@ -85,9 +103,21 @@ case "$1" in
       *) exit 1;;
     esac
     if [ "$3" = "--format" ]; then
+      ref="$5"
+    else
+      ref="$4"
+    fi
+    image=$(cat "${installedImage}" 2>/dev/null || true)
+    if [ "$ref" != "$image" ] &&
+      { [ "$ref" != "${VERIFICATION_IMAGES[1].reference}" ] ||
+        [ "$image" != "${VERIFICATION_IMAGES[1].localReference}" ]; }; then
+      printf 'Error: No such image: %s\\n' "$ref" >&2
+      exit 1
+    fi
+    if [ "$3" = "--format" ]; then
       printf '%s\\n' "$DOCKER_HOST" >> "${probeLog}"
-      printf '["%s"]\\n' "${VERIFICATION_IMAGE}"
-    fi;;
+    fi
+    printf '["%s"]\\n' "$image";;
   *) exit 1;;
 esac
 `,
@@ -108,10 +138,18 @@ esac
     (event: unknown, payload: unknown) => unknown
   >();
   let notice = Promise.withResolvers<string>();
+  const prompts: string[] = [];
   const electron = {
     app: { getPath: () => directory },
     dialog: {
-      async showMessageBox(_window: unknown, box: { detail?: string }) {
+      async showMessageBox(
+        _window: unknown,
+        box: { detail?: string; type?: string },
+      ) {
+        if (box.type === "question" && scenario !== "present") {
+          prompts.push(box.detail ?? "");
+          return { response: 1 };
+        }
         notice.resolve(box.detail ?? "");
         return { response: 0 };
       },
@@ -154,22 +192,19 @@ esac
       },
     },
   });
-  desktop = await createDesktop(
-    window,
-    bridge.reconnect,
-    bridge.hasPendingLaunch,
-    {
+  const startDesktop = () =>
+    createDesktop(window, bridge.reconnect, bridge.hasPendingLaunch, {
       electron,
       resources,
       async locateDocker() {
         const path = resolveDockerPath({ path: directory });
         return { path, host: await resolveDockerHost(path, { env: {} }) };
       },
-    },
-  );
+    });
+  desktop = await startDesktop();
 
-  const menuHandler = ipcHandlers.get(MENU_CHANNEL);
   const menuAction = (action: MenuAction) => {
+    const menuHandler = ipcHandlers.get(MENU_CHANNEL);
     if (!menuHandler) throw new Error("Menu handler not registered");
     menuHandler({ sender: contents, senderFrame: contents.mainFrame }, action);
   };
@@ -180,7 +215,15 @@ esac
   };
   return {
     bridge,
-    desktop,
+    get desktop() {
+      return desktop;
+    },
+    async restart() {
+      await desktop.close();
+      desktop = await startDesktop();
+    },
+    prompts,
+    pulls: async () => (await readFile(pullLog, "utf8")).trim().split("\n"),
     async openProject(label: string) {
       const action = projectItems[label];
       if (!action) throw new Error(`Project menu item not found: ${label}`);
@@ -209,6 +252,71 @@ esac
     windowReloads: () => windowReloads,
   };
 }
+
+test.skipIf(process.platform === "win32")(
+  "a fallback-only sandbox is ready after setup and desktop restart",
+  async () => {
+    await withDesktop(
+      async (fixture) => {
+        const readiness = async () => {
+          const connection = await fixture.desktop.resolve();
+          if (!connection.ok) throw new Error(connection.reason);
+          const description = await sandboxStatusBridge(
+            connection.connection,
+          ).call("workbench.describe", {});
+          expect(description.ok).toBe(true);
+          return description.ok ? description.result : undefined;
+        };
+        expect(await readiness()).toMatchObject({
+          verification_readiness: { status: "unavailable" },
+        });
+        expect(await fixture.checkSandbox()).toContain("Approve Execute");
+        expect(fixture.prompts).toHaveLength(1);
+        expect(await fixture.pulls()).toEqual(
+          VERIFICATION_IMAGES.map(({ reference }) => reference),
+        );
+        expect(await readiness()).toMatchObject({
+          verification_readiness: { status: "ready" },
+        });
+        await fixture.restart();
+        expect(await readiness()).toMatchObject({
+          verification_readiness: { status: "ready" },
+        });
+        expect(await fixture.checkSandbox()).toContain("Approve Execute");
+        expect(fixture.prompts).toHaveLength(1);
+        expect(await fixture.pulls()).toEqual(
+          VERIFICATION_IMAGES.map(({ reference }) => reference),
+        );
+      },
+      undefined,
+      "fallback",
+    );
+  },
+  30_000,
+);
+
+test.skipIf(process.platform === "win32")(
+  "setup shows one failure listing both pinned refs when neither pull works",
+  async () => {
+    await withDesktop(
+      async (fixture) => {
+        const detail = await fixture.checkSandbox();
+        expect(detail).toContain("Docker could not pull any");
+        expect(fixture.prompts).toHaveLength(1);
+        for (const { reference } of VERIFICATION_IMAGES) {
+          expect(detail).toContain(reference);
+          expect(fixture.prompts[0]).toContain(reference);
+        }
+        expect(await fixture.pulls()).toEqual(
+          VERIFICATION_IMAGES.map(({ reference }) => reference),
+        );
+      },
+      undefined,
+      "failed",
+    );
+  },
+  30_000,
+);
 
 test.skipIf(process.platform === "win32")(
   "reopening the current built-in project keeps the renderer and conversation alive",

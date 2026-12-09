@@ -23,8 +23,11 @@ import { HELP_REPLAY, HELP_SAMPLE } from "../shared/welcome";
 import { resolveDockerHost } from "./docker-host";
 import { resolveDockerPath } from "./docker-path";
 import {
+  type DockerImageCandidate,
+  dockerImageInspector,
   dockerPullOptions,
   ensureDockerImage,
+  findInstalledDockerImage,
   sandboxRefreshState,
   sandboxStatusBridge,
 } from "./docker-setup";
@@ -36,6 +39,7 @@ import {
   hasInstalledDependencies,
   installProjectDependencies,
   PROJECT_VERIFICATION_IMAGE,
+  PROJECT_VERIFICATION_IMAGES,
   type ProjectCheckProposal,
   projectChecksFile,
   readSavedProjectCheckNames,
@@ -47,7 +51,7 @@ import { SHELL_WEB_PREFERENCES } from "./security";
 import type { DesktopChange } from "./session";
 import {
   seedVerificationExample,
-  VERIFICATION_IMAGE,
+  VERIFICATION_IMAGES,
 } from "./verification-example";
 import { verificationStateRoot } from "./verification-state";
 
@@ -93,6 +97,7 @@ export async function createDesktop(
     >;
     resources?: string;
     locateDocker?: typeof locateDocker;
+    beginIntro?: () => boolean;
   },
 ) {
   const { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, shell } =
@@ -167,7 +172,7 @@ export async function createDesktop(
 
   const downloadSandbox = async (
     project: string,
-    image: string,
+    images: readonly DockerImageCandidate[],
   ): Promise<boolean> => {
     docker = await locate();
     const { path: executable, host: dockerHost } = docker;
@@ -215,17 +220,23 @@ export async function createDesktop(
       });
       return false;
     }
-    const outcome = await ensureDockerImage(image, run, async () => {
-      const answer = await dialog.showMessageBox(window, {
-        type: "question",
-        message: "Download the verification sandbox?",
-        detail: `Docker will pull this exact pinned image:\n${image}\nChecks run without network access.`,
-        buttons: ["Cancel", "Download"],
-        cancelId: 0,
-        defaultId: 0,
-      });
-      return answer.response === 1;
-    });
+    const references = images.map(({ reference }) => reference).join("\n");
+    const outcome = await ensureDockerImage(
+      images,
+      dockerImageInspector(executable, dockerHost),
+      (reference) => run(["pull", reference]),
+      async () => {
+        const answer = await dialog.showMessageBox(window, {
+          type: "question",
+          message: "Download the verification sandbox?",
+          detail: `Docker will try these pinned image references in order until one downloads:\n${references}\nChecks run without network access.`,
+          buttons: ["Cancel", "Download"],
+          cancelId: 0,
+          defaultId: 0,
+        });
+        return answer.response === 1;
+      },
+    );
     if (
       outcome === "cancelled" ||
       closing ||
@@ -272,7 +283,7 @@ export async function createDesktop(
             ? "Verification sandbox downloaded"
             : "Sandbox download failed",
       detail: !ok
-        ? "Make sure Docker is running and your connection can reach the image registry, then try again."
+        ? `Docker could not pull any of these pinned image references:\n${references}\nMake sure Docker is running and your connection can reach an image registry, then try again.`
         : status === "ready"
           ? "Approve Execute and select your checks when starting a task."
           : status === "busy"
@@ -352,12 +363,17 @@ export async function createDesktop(
           },
         );
       });
+    const installImage =
+      (await findInstalledDockerImage(
+        PROJECT_VERIFICATION_IMAGES,
+        dockerImageInspector(executable, dockerHost),
+      )) ?? PROJECT_VERIFICATION_IMAGE;
     const installed = await installProjectDependencies(
       projectVerificationRoot,
       project,
       proposal,
       runInstall,
-      { image: PROJECT_VERIFICATION_IMAGE },
+      { image: installImage },
     );
     if (source !== project || closing || window.isDestroyed()) return;
     if (!installed.ok) {
@@ -403,7 +419,7 @@ export async function createDesktop(
     settingUpVerification = true;
     try {
       if (project === verification.source || project === demo) {
-        if (!firstOpen) await downloadSandbox(project, VERIFICATION_IMAGE);
+        if (!firstOpen) await downloadSandbox(project, VERIFICATION_IMAGES);
         return;
       }
       const current = await projectChecksFile(projectVerificationRoot, project);
@@ -446,7 +462,7 @@ export async function createDesktop(
         });
         if (source !== project || answer.response === 0) return;
         if (answer.response === 1) {
-          await downloadSandbox(project, PROJECT_VERIFICATION_IMAGE);
+          await downloadSandbox(project, PROJECT_VERIFICATION_IMAGES);
           return;
         }
         if (answer.response === 2) {
@@ -463,7 +479,7 @@ export async function createDesktop(
         if (answer.response === depsIndex && proposal) {
           const sandboxOk = await downloadSandbox(
             project,
-            PROJECT_VERIFICATION_IMAGE,
+            PROJECT_VERIFICATION_IMAGES,
           );
           if (!sandboxOk) return;
           const savedNames =
@@ -526,7 +542,7 @@ export async function createDesktop(
         throw new Error("Could not save checks");
       const sandboxOk = await downloadSandbox(
         project,
-        PROJECT_VERIFICATION_IMAGE,
+        PROJECT_VERIFICATION_IMAGES,
       );
       if (sandboxOk && proposal.dependencies.declared && !existingDeps) {
         await setupProjectDependencies(project, proposal, selected);
@@ -676,7 +692,7 @@ export async function createDesktop(
           ? {
               ...(verificationState.reason
                 ? { verificationUnavailableReason: verificationState.reason }
-                : { image: VERIFICATION_IMAGE }),
+                : { images: VERIFICATION_IMAGES }),
               checksFile: verification.checksFile,
               verifiedExportsOnly: true,
             }
@@ -725,6 +741,10 @@ export async function createDesktop(
     copy: () => window.webContents.copy(),
     paste: () => window.webContents.paste(),
     "select-all": () => window.webContents.selectAll(),
+    "replay-intro": () => {
+      if (runtime.beginIntro?.() !== false)
+        window.webContents.send(HELP_REPLAY);
+    },
   };
   ipcMain.handle(MENU_CHANNEL, (event, payload: unknown) => {
     if (
@@ -813,7 +833,7 @@ export async function createDesktop(
           submenu: [
             {
               label: "Replay intro",
-              click: () => window.webContents.send(HELP_REPLAY),
+              click: menuActions["replay-intro"],
             },
             {
               label: "Explore sample run",
