@@ -33,6 +33,8 @@ Keep a trusted `checks.json` file and its check scripts, fixtures, and configura
 }
 ```
 
+Protected files are copied as non-executable data. Invoke a protected script through its interpreter (for example, `["sh", ".mars-check.sh"]`), not directly as `["./.mars-check.sh"]`.
+
 Choose **Project → Set Up Verification Sandbox…**, open your `checks.json`, and review and approve the checks you want to use. MARS stores the approved definitions and protected files privately, outside the checkout. Earlier approvals for `package.json` scripts no longer provide host checks; import independent checks instead. If Docker is ready, MARS checks for the pinned Bun image and asks before downloading it. Use the same menu to import updated checks, check the sandbox, or remove checks. Unconfigured projects keep Execute disabled in the managed workbench.
 
 If Docker was previously unavailable or you switched Docker contexts, **Check Sandbox** refreshes the composer without clearing drafts. If a task is running, repeat the check after it finishes; MARS does not pause it just to refresh sandbox status.
