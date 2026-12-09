@@ -2938,6 +2938,7 @@ export function createDesktopUI(host: DesktopHost) {
                 ? [el("span", { class: "theme-check" }, "✓")]
                 : []),
             );
+            b.setAttribute("data-focus", `appearance-${theme}`);
             b.setAttribute("aria-pressed", String(data.appearance === theme));
             return b;
           }),
