@@ -34,9 +34,9 @@ import { hasRemovableKey } from "./model-key";
 import {
   PROJECT_VERIFICATION_IMAGE,
   projectChecksFile,
+  readProjectChecks,
   removeProjectChecks,
   saveProjectChecks,
-  suggestProjectChecks,
 } from "./project-verification";
 import { SHELL_WEB_PREFERENCES } from "./security";
 import type { DesktopChange } from "./session";
@@ -274,27 +274,16 @@ export async function createDesktop(
   };
 
   let settingUpVerification = false;
-  const setupVerification = async (project: string, firstOpen = false) => {
+  const setupVerification = async (project: string) => {
     if (settingUpVerification || closing) return;
     settingUpVerification = true;
     try {
       if (project === verification.source || project === demo) {
-        if (!firstOpen) await downloadSandbox(project, VERIFICATION_IMAGE);
+        await downloadSandbox(project, VERIFICATION_IMAGE);
         return;
       }
       const current = await projectChecksFile(projectVerificationRoot, project);
-      if (firstOpen && current) return;
-      const proposal = await suggestProjectChecks(project);
       if (source !== project || closing || window.isDestroyed()) return;
-      if (!proposal && !current) {
-        if (!firstOpen)
-          await dialog.showMessageBox(window, {
-            message: "No supported verification checks found",
-            detail:
-              "Add a test, lint, or typecheck script to the root package.json and try again. Or open the built-in Verification Example.",
-          });
-        return;
-      }
       if (current) {
         const answer = await dialog.showMessageBox(window, {
           type: "question",
@@ -304,7 +293,7 @@ export async function createDesktop(
             "Cancel",
             "Check Sandbox",
             "Remove Checks",
-            ...(proposal ? ["Review Current Scripts"] : []),
+            "Import New Host Checks…",
           ],
           defaultId: 0,
           cancelId: 0,
@@ -326,22 +315,39 @@ export async function createDesktop(
           return;
         }
       }
-      if (!proposal) return;
+      const file = await dialog.showOpenDialog(window, {
+        title: "Import host checks from outside the project",
+        filters: [{ name: "Host checks", extensions: ["json"] }],
+        properties: ["openFile"],
+      });
+      if (
+        source !== project ||
+        closing ||
+        window.isDestroyed() ||
+        file.canceled ||
+        !file.filePaths[0]
+      )
+        return;
+      const proposal = await readProjectChecks(project, file.filePaths[0]);
+      if (source !== project || closing || window.isDestroyed()) return;
       const selected = new Set<string>();
-      for (const { name, steps } of proposal.checks) {
-        const commands = steps
-          .map((step) => `${step.name}: ${JSON.stringify(step.command)}`)
-          .join("\n");
+      for (const { definition } of proposal.checks) {
         const answer = await dialog.showMessageBox(window, {
           type: "question",
-          message: `Use the ${name} script as a verification check?`,
-          detail: `${project}\n\n${commands}\n\nApprove only if you trust this project and the code these scripts invoke. Checks run in Docker, offline, without dependencies installed by MARS. Task changes can still alter the project’s tests.`,
+          message: `Use “${definition.label}” as a host check?`,
+          detail: `${project}\n\nCommand: ${JSON.stringify(definition.argv)}\n\nApprove only if you trust this check and its protected files. Make sure the command doesn’t rely on candidate-controlled tests or configuration. Checks run in Docker, offline, without dependencies installed by MARS.`,
           buttons: ["Cancel Setup", "Skip", "Use Check"],
           defaultId: 0,
           cancelId: 0,
         });
-        if (source !== project || closing || answer.response === 0) return;
-        if (answer.response === 2) selected.add(name);
+        if (
+          source !== project ||
+          closing ||
+          window.isDestroyed() ||
+          answer.response === 0
+        )
+          return;
+        if (answer.response === 2) selected.add(definition.id);
       }
       if (!selected.size) return;
       if (
@@ -362,7 +368,7 @@ export async function createDesktop(
     } catch {
       dialog.showErrorBox(
         "Verification setup failed",
-        "Could not finish verification setup. Use the Project menu to try again.",
+        "Could not set up host checks. Choose a valid checks JSON file with all protected source files outside the project.",
       );
     } finally {
       settingUpVerification = false;
@@ -386,7 +392,6 @@ export async function createDesktop(
       dialog.showErrorBox("Project unchanged", "Could not switch projects.");
       return;
     }
-    await setupVerification(selected, true);
   };
 
   const showModelSettings = () => {

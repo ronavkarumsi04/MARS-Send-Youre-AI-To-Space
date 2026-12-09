@@ -7,6 +7,7 @@ import {
   realpath,
   rm,
   stat,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -25,8 +26,8 @@ import { createLocalWorkspaceProvider } from "@mars/workspaces";
 import {
   PROJECT_VERIFICATION_IMAGE,
   projectChecksFile,
+  readProjectChecks,
   saveProjectChecks,
-  suggestProjectChecks,
 } from "../../../apps/shell/src/main/project-verification";
 import {
   EXAMPLE_BUG,
@@ -1281,36 +1282,109 @@ test.skipIf(process.env.MARS_WORKSPACES_DOCKER_TEST !== "1")(
   30000,
 );
 
+test.each(["definition", "definition symlink", "source", "source symlink"])(
+  "rejects a host check %s inside the checkout",
+  async (kind) => {
+    const f = await fixture();
+    const external = join(f.base, "host");
+    await mkdir(external);
+    const inside = kind.startsWith("definition");
+    const file = join(inside ? f.source : external, "checks.json");
+    const script = join(f.source, "check.sh");
+    const checksFile =
+      kind === "definition symlink" ? join(external, "alias.json") : file;
+    const protectedSource =
+      kind === "source symlink" ? join(external, "alias.sh") : script;
+    await writeFile(script, "exit 0");
+    await writeFile(
+      file,
+      JSON.stringify({
+        schema_version: 1,
+        checks: [
+          {
+            id: "outside-checkout",
+            label: "Outside checkout",
+            argv: ["sh", ".mars-check.sh"],
+            protected_files: inside
+              ? []
+              : [{ path: ".mars-check.sh", source: protectedSource }],
+          },
+        ],
+      }),
+    );
+    if (kind === "definition symlink") await symlink(file, checksFile, "file");
+    if (kind === "source symlink")
+      await symlink(script, protectedSource, "file");
+    await expect(
+      f.start(async () => sse({ content: "Unused" }), undefined, undefined, {
+        checksFile,
+      }),
+    ).rejects.toThrow("must be outside the checkout");
+  },
+);
+
 test.skipIf(process.env.MARS_PROJECT_VERIFICATION_DOCKER_TEST !== "1")(
-  "guided project verification runs approved Bun scripts in real Docker with a spaced workspace path",
+  "guided project verification runs external host checks in real Docker with a spaced workspace path",
   async () => {
     const f = await fixture(32000, false, "Application Support");
     const image =
       process.env.MARS_PROJECT_VERIFICATION_DOCKER_IMAGE ??
       PROJECT_VERIFICATION_IMAGE;
     expect(image.split("@")[1]).toBe(PROJECT_VERIFICATION_IMAGE.split("@")[1]);
-    const manifest = join(f.source, "package.json");
+    const checksInput = join(f.base, "checks.json");
+    await writeFile(join(f.base, "check.sh"), "test -f baseline.txt\n");
     await writeFile(
-      manifest,
+      checksInput,
       JSON.stringify({
-        scripts: {
-          pretest: "test -f baseline.txt",
-          test: "test -f baseline.txt",
-          posttest: "test -f baseline.txt",
-        },
+        schema_version: 1,
+        checks: [
+          {
+            id: "project-test",
+            label: "Project test",
+            argv: ["sh", ".mars-check.sh"],
+            protected_files: [{ path: ".mars-check.sh", source: "check.sh" }],
+          },
+        ],
       }),
     );
     const source = await realpath(f.source);
-    const proposal = await suggestProjectChecks(source);
-    if (!proposal) throw new Error("Missing proposal");
+    const proposal = await readProjectChecks(source, checksInput);
     const approved = join(f.base, "approvals");
-    await saveProjectChecks(approved, source, proposal, new Set(["test"]));
+    await saveProjectChecks(
+      approved,
+      source,
+      proposal,
+      new Set(["project-test"]),
+    );
     const checksFile = await projectChecksFile(approved, source);
     if (!checksFile) throw new Error("Missing saved checks");
     let requests = 0;
     let sawSandboxOutput = false;
+    let changeCheck = false;
     const { client } = await f.start(
       async (_url, init) => {
+        if (changeCheck) {
+          if (++requests !== 1) return sse({ content: "Finished." });
+          return sse(
+            {
+              tool_calls: [
+                {
+                  index: 0,
+                  id: "edit-check-path",
+                  type: "function",
+                  function: {
+                    name: "mars_write",
+                    arguments: JSON.stringify({
+                      path: ".mars-check.sh",
+                      content: "exit 0\n",
+                    }),
+                  },
+                },
+              ],
+            },
+            "tool_calls",
+          );
+        }
         if (++requests === 1)
           return sse(
             {
@@ -1370,6 +1444,30 @@ test.skipIf(process.env.MARS_PROJECT_VERIFICATION_DOCKER_TEST !== "1")(
     expect(verdict).toMatchObject({
       state: "verified",
       record: { checks: [{ status: "passed" }] },
+    });
+    changeCheck = true;
+    requests = 0;
+    const changed = await client.create(task());
+    await client.start(changed.task_id, {
+      expectedRevision: 0,
+      approvals: { read: true, write: true, execute: true },
+      requiredChecks: [{ kind: "host_test", check_id: "project-test" }],
+    });
+    const changedVerdict = await eventually(
+      () => client.verification(changed.task_id),
+      (current) => current.record !== null,
+    );
+    expect(changedVerdict).toMatchObject({
+      state: "failed",
+      record: {
+        checks: [
+          {
+            status: "failed",
+            reason:
+              "Candidate changed paths owned by host check project-test: .mars-check.sh",
+          },
+        ],
+      },
     });
   },
   30_000,

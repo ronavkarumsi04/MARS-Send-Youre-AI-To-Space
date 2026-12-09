@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, resolve } from "node:path";
 import {
   HostCheckIdSchema,
@@ -7,6 +7,7 @@ import {
   REQUIRED_CHECK_DEFAULT_TIMEOUT_MS,
   REQUIRED_CHECK_MAX_TIMEOUT_MS,
 } from "@mars/contracts";
+import { isInsideOrEqual } from "@mars/contracts/path-containment";
 import { z } from "zod";
 
 const relativePath = z
@@ -78,17 +79,38 @@ const sha256 = (data: Uint8Array | string) =>
 /** Reads a host checks file; relative `source` paths resolve against the file's directory. */
 export async function loadHostChecks(
   file: string,
+  sourceRoot?: string,
 ): Promise<HostCheckDefinition[]> {
+  const checkouts = sourceRoot
+    ? [resolve(sourceRoot), await realpath(sourceRoot)]
+    : [];
+  const privatePath = async (path: string) => {
+    if (!checkouts.length) return path;
+    const outsideCheckout = (candidate: string) => {
+      if (checkouts.some((checkout) => isInsideOrEqual(checkout, candidate)))
+        throw new Error(
+          "Host check definitions and sources must be outside the checkout",
+        );
+    };
+    outsideCheckout(resolve(path));
+    const canonical = await realpath(path);
+    outsideCheckout(canonical);
+    return canonical;
+  };
   const parsed = HostChecksFileSchema.parse(
-    JSON.parse(await readFile(file, "utf8")),
+    JSON.parse(await readFile(await privatePath(file), "utf8")),
   );
-  return parsed.checks.map((check) => ({
-    ...check,
-    protected_files: check.protected_files.map((entry) => ({
-      path: entry.path,
-      source: resolve(dirname(file), entry.source),
+  return Promise.all(
+    parsed.checks.map(async (check) => ({
+      ...check,
+      protected_files: await Promise.all(
+        check.protected_files.map(async (entry) => ({
+          path: entry.path,
+          source: await privatePath(resolve(dirname(file), entry.source)),
+        })),
+      ),
     })),
-  }));
+  );
 }
 
 export function summarizeHostChecks(
