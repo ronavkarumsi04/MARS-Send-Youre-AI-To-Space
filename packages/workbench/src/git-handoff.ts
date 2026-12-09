@@ -45,10 +45,32 @@ export function createGitHandoff(source: string) {
         })
       ).stdout.trim();
     const head = () => git(["rev-parse", "--verify", "HEAD"]);
+    let filterOverrides: string[] = [];
     const unsafeWorktree = async () => {
-      const keys = await git(["config", "--null", "--name-only", "--list"]);
-      if (/(?:^|\0)filter\./i.test(keys))
-        return "Git handoff cannot run with configured content filters. Save the verified patch and apply it manually in a trusted checkout.";
+      const config = await git([
+        "config",
+        "--null",
+        "--show-scope",
+        "--name-only",
+        "--list",
+      ]);
+      const fields = config.split("\0");
+      const drivers = new Set<string>();
+      for (let i = 0; i + 1 < fields.length; i += 2) {
+        const key = fields[i + 1] ?? "";
+        const driver = /^filter\.(.+)\.(?:clean|smudge|process|required)$/.exec(
+          key,
+        )?.[1];
+        if (!driver) continue;
+        if (fields[i] !== "system" && fields[i] !== "global")
+          return "Git handoff cannot run with project content filters. Save the verified patch and apply it manually in a trusted checkout.";
+        drivers.add(driver);
+      }
+      filterOverrides = [...drivers].flatMap((driver) =>
+        ["clean=", "smudge=", "process=", "required=false"].flatMap(
+          (setting) => ["-c", `filter.${driver}.${setting}`],
+        ),
+      );
       const entries = await git(["ls-files", "--stage", "-z"]);
       if (/(?:^|\0)160000 /.test(entries))
         return "Git handoff cannot inspect submodule worktrees safely. Save the verified patch and apply it manually.";
@@ -56,6 +78,7 @@ export function createGitHandoff(source: string) {
     };
     const clean = async () =>
       (await git([
+        ...filterOverrides,
         "status",
         "--porcelain=v1",
         "--untracked-files=all",
