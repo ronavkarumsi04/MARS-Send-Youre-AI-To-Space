@@ -11,6 +11,10 @@ import {
   type PatchHandoffApi,
 } from "../shared/patch-handoff";
 import {
+  PILOT_DIAGNOSTICS_CHANNEL,
+  type PilotDiagnosticsApi,
+} from "../shared/pilot-diagnostics";
+import {
   TEAM_CHAT_CHANNEL,
   TEAM_CHAT_GLOBAL,
   TEAM_CHAT_METHODS,
@@ -78,5 +82,12 @@ if (typeof contextBridge?.exposeInMainWorld === "function") {
     } satisfies {
       call: (request: Parameters<IdeApi["call"]>[0]) => Promise<unknown>;
     }),
+  );
+  contextBridge.exposeInMainWorld(
+    "marsPilotDiagnostics",
+    Object.freeze({
+      request: (request) =>
+        ipcRenderer.invoke(PILOT_DIAGNOSTICS_CHANNEL, request),
+    } satisfies PilotDiagnosticsApi),
   );
 }

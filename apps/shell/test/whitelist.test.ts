@@ -17,6 +17,10 @@ import {
   type PatchHandoffApi,
 } from "../src/shared/patch-handoff";
 import {
+  PILOT_DIAGNOSTICS_CHANNEL,
+  type PilotDiagnosticsApi,
+} from "../src/shared/pilot-diagnostics";
+import {
   isTeamChatMethod,
   TEAM_CHAT_CHANNEL,
   TEAM_CHAT_GLOBAL,
@@ -54,7 +58,7 @@ test("isReadMethod and isBridgeMethod accept exactly the whitelisted method name
   expect(isBridgeMethod("tasks.start")).toBe(true);
 });
 
-test("the preload exposes only the frozen workbench, assistant, team chat, patch handoff and IDE bridges", async () => {
+test("the preload exposes only the frozen workbench, assistant, team chat, patch handoff, IDE and pilot diagnostics bridges", async () => {
   const exposed: unknown[][] = [];
   const calls: unknown[][] = [];
   const listeners = new Map<string, () => void>();
@@ -73,12 +77,16 @@ test("the preload exposes only the frozen workbench, assistant, team chat, patch
     },
   }));
   await import("../src/preload/preload");
-  expect(exposed).toHaveLength(5);
+  expect(exposed).toHaveLength(6);
   expect(exposed[0]?.[0]).toBe(BRIDGE_GLOBAL);
   expect(exposed[1]?.[0]).toBe("marsAssistant");
   expect(exposed[2]?.[0]).toBe(TEAM_CHAT_GLOBAL);
   expect(exposed[3]?.[0]).toBe("marsPatchHandoff");
   expect(exposed[4]?.[0]).toBe("marsIde");
+  expect(exposed[5]?.[0]).toBe("marsPilotDiagnostics");
+  const pilot = exposed[5]?.[1] as PilotDiagnosticsApi;
+  expect(Object.isFrozen(pilot)).toBe(true);
+  expect(Object.keys(pilot)).toEqual(["request"]);
   const ide = exposed[4]?.[1] as { call(request: unknown): Promise<unknown> };
   expect(Object.isFrozen(ide)).toBe(true);
   expect(Object.keys(ide)).toEqual(["call"]);
@@ -114,6 +122,7 @@ test("the preload exposes only the frozen workbench, assistant, team chat, patch
     expected_patch_sha256: "0".repeat(64),
   };
   await handoff.save(saveParams);
+  await pilot.request("preview");
   expect(calls).toEqual([
     [BRIDGE_CHANNEL, { method: "tasks.list", params: {} }],
     [
@@ -125,6 +134,7 @@ test("the preload exposes only the frozen workbench, assistant, team chat, patch
     ],
     [TEAM_CHAT_CHANNEL, { method: "team.state", params: {} }],
     [PATCH_HANDOFF_CHANNEL, saveParams],
+    [PILOT_DIAGNOSTICS_CHANNEL, "preview"],
   ]);
   mock.restore();
 });

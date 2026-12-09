@@ -16,7 +16,8 @@ import {
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { serveWorkbench } from "@mars/workbench";
+import { serveWorkbench, WorkbenchError } from "@mars/workbench";
+import shellManifest from "../package.json" with { type: "json" };
 import { buildShell } from "../scripts/build";
 import {
   canonicalPatchBytes,
@@ -657,6 +658,12 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
       const exportDirectory = join(workDir, "exports");
       await mkdir(exportDirectory);
       const api = createFixtureOperations(fixture);
+      const fixtureStart = api.start;
+      api.start = (context, params) => {
+        if (params.task_id === "pilot-version-probe")
+          throw new WorkbenchError("model_unavailable");
+        return fixtureStart(context, params);
+      };
       const fixtureInspect = api.inspect;
       api.inspect = async (context, taskId, includeContextMap) => {
         const task = await fixtureInspect(context, taskId);
@@ -758,6 +765,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
           env: {
             ...process.env,
             HOME: workDir,
+            MARS_PILOT_DIAGNOSTICS_URL: "https://pilot.example.test/report",
           },
         },
       );
@@ -770,6 +778,23 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
         "document.querySelectorAll('[data-session-id]').length >= 5",
         "live workbench sessions",
       );
+      expect(
+        await cdp.evaluate(`(async () => {
+          await window.marsPilotDiagnostics.request("enable");
+          const start = await window.marsWorkbench["tasks.start"]({
+            task_id: "pilot-version-probe",
+            expected_revision: 1,
+            approvals: { read: false, write: false, execute: false },
+          });
+          if (start.ok || start.error.kind !== "model_unavailable")
+            throw new Error("Expected the pilot model setup failure");
+          const { preview } = await window.marsPilotDiagnostics.request("preview");
+          return JSON.parse(preview);
+        })()`),
+      ).toMatchObject({
+        appVersion: shellManifest.version,
+        failures: { task_model_unavailable: 1 },
+      });
       if (PACKAGED_ELECTRON) {
         mainCdp = await CdpClient.connect(
           await waitForPageTarget(mainPort, 15_000, "node"),

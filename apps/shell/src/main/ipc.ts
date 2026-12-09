@@ -10,6 +10,10 @@ import {
   PATCH_HANDOFF_CHANNEL,
   type PatchHandoffResult,
 } from "../shared/patch-handoff";
+import {
+  PILOT_DIAGNOSTICS_CHANNEL,
+  type PilotDiagnosticsApi,
+} from "../shared/pilot-diagnostics";
 import { TEAM_CHAT_CHANNEL } from "../shared/team-chat";
 import { INTRO_CLAIM, INTRO_PRESENT, INTRO_SEEN } from "../shared/welcome";
 import type { createAssistant } from "./assistant";
@@ -139,6 +143,29 @@ function requestPayload(
   )
     return undefined;
   return { method: record.method, params: record.params };
+}
+
+export function registerPilotDiagnosticsBridge(
+  ipc: IpcMainLike,
+  pilot: PilotDiagnosticsApi,
+  options: SenderPolicy,
+): void {
+  ipc.handle(PILOT_DIAGNOSTICS_CHANNEL, (event, payload) => {
+    if (!trustedSender(event, options)) return undefined;
+    if (payload === "preview" || payload === "enable" || payload === "disable")
+      return pilot.request(payload);
+    if (
+      payload &&
+      Object.getPrototypeOf(payload) === Object.prototype &&
+      Object.keys(payload).length === 1 &&
+      Object.hasOwn(payload, "send")
+    ) {
+      const { send } = payload as Record<string, unknown>;
+      if (typeof send === "string" && send.length <= 2048)
+        return pilot.request({ send });
+    }
+    return undefined;
+  });
 }
 
 export function registerBridge(

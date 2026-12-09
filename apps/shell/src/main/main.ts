@@ -12,6 +12,7 @@ import {
   session,
   shell,
 } from "electron";
+import shellManifest from "../../package.json" with { type: "json" };
 import { createAssistant } from "./assistant";
 import { explicitConnection, resolveConnection } from "./connection";
 import { createDesktop } from "./desktop";
@@ -22,6 +23,7 @@ import {
   registerBridge,
   registerIdeBridge,
   registerPatchHandoff,
+  registerPilotDiagnosticsBridge,
   registerTeamChatBridge,
   registerWelcomeBridge,
 } from "./ipc";
@@ -134,6 +136,12 @@ app.on("ready", async () => {
   const filePath = layoutPath(app.getPath("home"));
   const journal = createSetupJournal(
     join(app.getPath("userData"), "setup-journal.json"),
+    undefined,
+    {
+      endpoint: process.env.MARS_PILOT_DIAGNOSTICS_URL,
+      appVersion: shellManifest.version,
+      platform: process.platform,
+    },
   );
   void journal.mark("opened");
   const saved = await loadWindowLayout(filePath);
@@ -205,6 +213,7 @@ app.on("ready", async () => {
   window.on("closed", endIntro);
   const openRenderer = installRendererRecovery(window);
   const senderPolicy = { trustedOrigin, trustedContents: window.webContents };
+  registerPilotDiagnosticsBridge(ipcMain, journal.pilot, senderPolicy);
   if (profile)
     registerWelcomeBridge(
       ipcMain,
