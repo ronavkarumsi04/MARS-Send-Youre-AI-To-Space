@@ -1,9 +1,56 @@
+import { execFile } from "node:child_process";
 import { VERIFICATION_SANDBOX_SETUP } from "@mars/contracts";
 import type { LocalConnection } from "@mars/contracts/connection-file";
 import { type Bridge, createBridge } from "./bridge";
 import { dockerHelperPath } from "./docker-path";
 import { ResultSchema } from "./protocol";
 import { createLoopbackTransport } from "./transport";
+
+export type DockerImageCandidate = {
+  reference: string;
+  localReference?: string;
+};
+
+export function dockerImageInspector(
+  executable: string | undefined,
+  dockerHost: string | undefined,
+) {
+  return (reference: string, localReference: string) =>
+    new Promise<boolean>((resolve) => {
+      if (!executable) return resolve(false);
+      execFile(
+        executable,
+        ["image", "inspect", "--format={{json .RepoDigests}}", reference],
+        {
+          env: {
+            PATH: "/usr/bin:/bin",
+            HOME: "/nonexistent",
+            ...(dockerHost ? { DOCKER_HOST: dockerHost } : {}),
+          },
+          timeout: 5_000,
+        },
+        (error, stdout) => {
+          if (error) return resolve(false);
+          try {
+            const digests: unknown = JSON.parse(stdout);
+            resolve(Array.isArray(digests) && digests.includes(localReference));
+          } catch {
+            resolve(false);
+          }
+        },
+      );
+    });
+}
+
+export async function findInstalledDockerImage(
+  images: readonly DockerImageCandidate[],
+  inspect: ReturnType<typeof dockerImageInspector>,
+) {
+  for (const { reference, localReference = reference } of images) {
+    if (await inspect(reference, localReference)) return localReference;
+  }
+  return undefined;
+}
 
 export function dockerPullOptions(
   executable: string,
@@ -26,13 +73,17 @@ export function dockerPullOptions(
 }
 
 export async function ensureDockerImage(
-  image: string,
-  run: (args: string[]) => Promise<boolean>,
+  images: readonly DockerImageCandidate[],
+  inspect: ReturnType<typeof dockerImageInspector>,
+  pull: (reference: string) => Promise<boolean>,
   confirmPull: () => Promise<boolean>,
 ) {
-  if (await run(["image", "inspect", image])) return "present";
+  if (await findInstalledDockerImage(images, inspect)) return "present";
   if (!(await confirmPull())) return "cancelled";
-  return (await run(["pull", image])) ? "downloaded" : "failed";
+  for (const { reference } of images) {
+    if (await pull(reference)) return "downloaded";
+  }
+  return "failed";
 }
 
 export function sandboxStatusBridge(connection: LocalConnection) {

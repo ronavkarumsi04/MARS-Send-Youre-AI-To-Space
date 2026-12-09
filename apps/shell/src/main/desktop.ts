@@ -23,6 +23,8 @@ import { HELP_REPLAY, HELP_SAMPLE } from "../shared/welcome";
 import { resolveDockerHost } from "./docker-host";
 import { resolveDockerPath } from "./docker-path";
 import {
+  type DockerImageCandidate,
+  dockerImageInspector,
   dockerPullOptions,
   ensureDockerImage,
   sandboxRefreshState,
@@ -32,7 +34,7 @@ import { desktopExtensionsMenu } from "./extensions";
 import { startLocalWorkbench } from "./local-workbench";
 import { hasRemovableKey } from "./model-key";
 import {
-  PROJECT_VERIFICATION_IMAGE,
+  PROJECT_VERIFICATION_IMAGES,
   projectChecksFile,
   removeProjectChecks,
   saveProjectChecks,
@@ -42,7 +44,7 @@ import { SHELL_WEB_PREFERENCES } from "./security";
 import type { DesktopChange } from "./session";
 import {
   seedVerificationExample,
-  VERIFICATION_IMAGE,
+  VERIFICATION_IMAGES,
 } from "./verification-example";
 import { verificationStateRoot } from "./verification-state";
 
@@ -161,7 +163,10 @@ export async function createDesktop(
     return true;
   };
 
-  const downloadSandbox = async (project: string, image: string) => {
+  const downloadSandbox = async (
+    project: string,
+    images: readonly DockerImageCandidate[],
+  ) => {
     docker = await locate();
     const { path: executable, host: dockerHost } = docker;
     const probeEnv = {
@@ -208,17 +213,23 @@ export async function createDesktop(
       });
       return;
     }
-    const outcome = await ensureDockerImage(image, run, async () => {
-      const answer = await dialog.showMessageBox(window, {
-        type: "question",
-        message: "Download the verification sandbox?",
-        detail: `Docker will pull this exact pinned image:\n${image}\nChecks run without network access.`,
-        buttons: ["Cancel", "Download"],
-        cancelId: 0,
-        defaultId: 0,
-      });
-      return answer.response === 1;
-    });
+    const references = images.map(({ reference }) => reference).join("\n");
+    const outcome = await ensureDockerImage(
+      images,
+      dockerImageInspector(executable, dockerHost),
+      (reference) => run(["pull", reference]),
+      async () => {
+        const answer = await dialog.showMessageBox(window, {
+          type: "question",
+          message: "Download the verification sandbox?",
+          detail: `Docker will try these pinned image references in order until one downloads:\n${references}\nChecks run without network access.`,
+          buttons: ["Cancel", "Download"],
+          cancelId: 0,
+          defaultId: 0,
+        });
+        return answer.response === 1;
+      },
+    );
     if (
       outcome === "cancelled" ||
       closing ||
@@ -265,7 +276,7 @@ export async function createDesktop(
             ? "Verification sandbox downloaded"
             : "Sandbox download failed",
       detail: !ok
-        ? "Make sure Docker is running and your connection can reach the image registry, then try again."
+        ? `Docker could not pull any of these pinned image references:\n${references}\nMake sure Docker is running and your connection can reach an image registry, then try again.`
         : status === "ready"
           ? "Approve Execute and select your checks when starting a task."
           : status === "busy"
@@ -280,7 +291,7 @@ export async function createDesktop(
     settingUpVerification = true;
     try {
       if (project === verification.source || project === demo) {
-        if (!firstOpen) await downloadSandbox(project, VERIFICATION_IMAGE);
+        if (!firstOpen) await downloadSandbox(project, VERIFICATION_IMAGES);
         return;
       }
       const current = await projectChecksFile(projectVerificationRoot, project);
@@ -312,7 +323,7 @@ export async function createDesktop(
         });
         if (source !== project || answer.response === 0) return;
         if (answer.response === 1) {
-          await downloadSandbox(project, PROJECT_VERIFICATION_IMAGE);
+          await downloadSandbox(project, PROJECT_VERIFICATION_IMAGES);
           return;
         }
         if (answer.response === 2) {
@@ -359,7 +370,7 @@ export async function createDesktop(
         ))
       )
         throw new Error("Could not save checks");
-      await downloadSandbox(project, PROJECT_VERIFICATION_IMAGE);
+      await downloadSandbox(project, PROJECT_VERIFICATION_IMAGES);
     } catch {
       dialog.showErrorBox(
         "Verification setup failed",
@@ -505,7 +516,7 @@ export async function createDesktop(
           ? {
               ...(verificationState.reason
                 ? { verificationUnavailableReason: verificationState.reason }
-                : { image: VERIFICATION_IMAGE }),
+                : { images: VERIFICATION_IMAGES }),
               checksFile: verification.checksFile,
               verifiedExportsOnly: true,
             }
