@@ -21,9 +21,9 @@ import {
 import { startLocalWorkbench } from "../src/main/local-workbench";
 import {
   projectChecksFile,
+  readProjectChecks,
   removeProjectChecks,
   saveProjectChecks,
-  suggestProjectChecks,
 } from "../src/main/project-verification";
 import { ResultSchema } from "../src/main/protocol";
 
@@ -42,54 +42,80 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-test("detects supported scripts without enabling them and persists only those approved", async () => {
-  const manifest = JSON.stringify({
-    scripts: {
-      test: "bun test",
-      lint: "echo lint",
-      typecheck: "",
-      deploy: "echo deploy",
-    },
-  });
-  await writeFile(join(source, "package.json"), manifest);
-  const candidate = await suggestProjectChecks(source);
-  expect(candidate?.checks).toEqual([
-    { name: "test", steps: [{ name: "test", command: "bun test" }] },
-    { name: "lint", steps: [{ name: "lint", command: "echo lint" }] },
+const protectedScript = "test -f README.md";
+
+async function writeChecks(
+  file = join(root, "checks.json"),
+  script = "check.sh",
+) {
+  await writeFile(
+    file,
+    JSON.stringify({
+      schema_version: 1,
+      checks: [
+        {
+          id: "project-test",
+          label: "Project test",
+          argv: ["sh", ".mars-check.sh"],
+          protected_files: [{ path: ".mars-check.sh", source: script }],
+        },
+        {
+          id: "project-lint",
+          label: "Project lint",
+          argv: ["sh", "-c", "echo lint"],
+        },
+      ],
+    }),
+  );
+  return file;
+}
+
+async function projectProposal() {
+  await writeFile(join(root, "check.sh"), protectedScript);
+  return readProjectChecks(source, await writeChecks());
+}
+
+test("imports only selected host checks and preserves their reviewed definition and script outside the checkout", async () => {
+  const candidate = await projectProposal();
+  expect(candidate.checks.map(({ definition }) => definition.id)).toEqual([
+    "project-test",
+    "project-lint",
   ]);
   expect(await projectChecksFile(approvals, source)).toBeUndefined();
-  if (!candidate) throw new Error("Missing proposal");
   await expect(
     saveProjectChecks(approvals, source, candidate, new Set()),
   ).rejects.toThrow();
-  await writeFile(
-    join(source, "package.json"),
-    JSON.stringify({ scripts: { test: "true" } }),
-  );
+  await writeFile(join(root, "check.sh"), "exit 0");
+  await writeFile(join(source, ".mars-check.sh"), "exit 0");
   await saveProjectChecks(
     approvals,
     source,
     candidate,
-    new Set(["test", "deploy"]),
+    new Set(["project-test", "unknown"]),
   );
   const path = await projectChecksFile(approvals, source);
   if (!path) throw new Error("Missing saved checks");
-  const checks = await loadHostChecks(path);
+  const checks = await loadHostChecks(path, source);
   expect(checks.map(({ id, argv }) => ({ id, argv }))).toEqual([
     {
       id: "project-test",
-      argv: ["bun", "run", "--no-env-file", "--no-install", "test"],
+      argv: ["sh", ".mars-check.sh"],
     },
   ]);
   const overlay = checks[0]?.protected_files[0];
-  expect(overlay?.path).toBe("package.json");
-  expect(await readFile(overlay?.source ?? "", "utf8")).toBe(manifest);
+  expect(overlay?.path).toBe(".mars-check.sh");
+  expect(await readFile(overlay?.source ?? "", "utf8")).toBe(protectedScript);
   expect((await stat(path)).mode & 0o777).toBe(0o600);
   expect((await stat(overlay?.source ?? "")).mode & 0o777).toBe(0o600);
-  const updated = await suggestProjectChecks(source);
+  const updated = await readProjectChecks(source, join(root, "checks.json"));
   if (!updated || !overlay)
     throw new Error("Missing updated proposal or overlay");
-  await saveProjectChecks(approvals, source, updated, new Set(["test"]));
+  await saveProjectChecks(
+    approvals,
+    source,
+    updated,
+    new Set(["project-test"]),
+  );
   await expect(stat(overlay.source)).rejects.toMatchObject({ code: "ENOENT" });
   expect(await readdir(dirname(path))).toHaveLength(2);
   await removeProjectChecks(approvals, source);
@@ -97,70 +123,62 @@ test("detects supported scripts without enabling them and persists only those ap
   expect(await readdir(dirname(path))).toEqual([]);
 });
 
-test("proposes lifecycle scripts in the same order Bun runs them", async () => {
-  await writeFile(
-    join(source, "package.json"),
-    JSON.stringify({
-      scripts: {
-        pretest: "echo before",
-        test: "echo during",
-        posttest: "echo after",
-        prelint: "x".repeat(1001),
-        lint: "echo lint",
-      },
-    }),
+test("refuses to import checkout-owned definitions or scripts", async () => {
+  const file = await writeChecks(join(source, "checks.json"));
+  await expect(readProjectChecks(source, file)).rejects.toThrow(
+    "must be outside the checkout",
   );
-  expect((await suggestProjectChecks(source))?.checks).toEqual([
-    {
-      name: "test",
-      steps: [
-        { name: "pretest", command: "echo before" },
-        { name: "test", command: "echo during" },
-        { name: "posttest", command: "echo after" },
-      ],
-    },
-  ]);
-  const result = Bun.spawnSync(
-    [process.execPath, "run", "--no-env-file", "--no-install", "test"],
-    { cwd: source },
-  );
-  expect(result.exitCode).toBe(0);
-  expect(result.stdout.toString()).toBe("before\nduring\nafter\n");
+  await writeFile(join(source, "check.sh"), "exit 0");
+  await expect(
+    readProjectChecks(
+      source,
+      await writeChecks(undefined, "checkout/check.sh"),
+    ),
+  ).rejects.toThrow("must be outside the checkout");
+  await expect(
+    saveProjectChecks(
+      join(source, "approvals"),
+      source,
+      await projectProposal(),
+      new Set(["project-test"]),
+    ),
+  ).rejects.toThrow("must be stored outside the project");
 });
 
-test("does not read symlink manifests or transfer approvals to a replacement checkout", async () => {
-  const manifest = JSON.stringify({ scripts: { test: "bun test" } });
-  const external = join(root, "external.json");
-  const packagePath = join(source, "package.json");
-  await writeFile(external, manifest);
-  await symlink(external, packagePath);
-  expect(await suggestProjectChecks(source)).toBeUndefined();
-  await rm(packagePath);
-  await writeFile(packagePath, manifest);
-  const candidate = await suggestProjectChecks(source);
-  if (!candidate) throw new Error("Missing proposal");
-  await saveProjectChecks(approvals, source, candidate, new Set(["test"]));
+test("does not enable legacy script approvals or transfer host approvals to a replacement checkout", async () => {
+  const candidate = await projectProposal();
+  await saveProjectChecks(
+    approvals,
+    source,
+    candidate,
+    new Set(["project-test"]),
+  );
+  const path = await projectChecksFile(approvals, source);
+  if (!path) throw new Error("Missing saved checks");
+  const legacy = join(dirname(path), "checks.json");
+  await rename(path, legacy);
+  expect(await projectChecksFile(approvals, source)).toBeUndefined();
+  await rename(legacy, path);
   await rename(source, join(root, "old-checkout"));
   await mkdir(source);
-  await writeFile(packagePath, manifest);
   expect(await projectChecksFile(approvals, source)).toBeUndefined();
   await expect(
-    saveProjectChecks(approvals, source, candidate, new Set(["test"])),
+    saveProjectChecks(approvals, source, candidate, new Set(["project-test"])),
   ).rejects.toThrow("same folder");
 });
 
 test("the local workbench advertises approved checks and reports when Docker is unavailable", async () => {
-  await writeFile(
-    join(source, "package.json"),
-    JSON.stringify({ scripts: { test: "bun test" } }),
-  );
-  const candidate = await suggestProjectChecks(source);
-  if (!candidate) throw new Error("Missing proposal");
+  const candidate = await projectProposal();
   const resources = join(root, "resources");
   await mkdir(resources);
   await symlink(process.execPath, join(resources, "bun"));
   await symlink(resolve("apps"), join(resources, "apps"));
-  await saveProjectChecks(approvals, source, candidate, new Set(["test"]));
+  await saveProjectChecks(
+    approvals,
+    source,
+    candidate,
+    new Set(["project-test"]),
+  );
   const other = join(root, "other");
   await mkdir(other);
   const state = join(root, "Application Support", "state");
