@@ -54,6 +54,20 @@ const patch = (before = "before", eol = "\n") =>
       eol,
   );
 
+test("Git handoff does not fall back to an unsigned commit when signing is required", async () => {
+  await repository(async (source, git) => {
+    git("config", "commit.gpgsign", "true");
+    git("config", "gpg.program", join(source, "missing-signer"));
+    expect(
+      await createGitHandoff(source)("branch", async () => patch()),
+    ).toMatchObject({
+      status: "blocked",
+      reason: expect.stringContaining("sign"),
+    });
+    expect(git("branch", "--list", "mars/*")).toBe("");
+  });
+});
+
 test("Git handoff commits exactly the patch on a new branch without touching HEAD or the index", async () => {
   await repository(async (source, git) => {
     const base = git("rev-parse", "HEAD");

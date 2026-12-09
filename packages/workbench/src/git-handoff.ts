@@ -51,7 +51,7 @@ export function createGitHandoff(source: string) {
       ).stdout.trim();
     const head = () => git(["rev-parse", "--verify", "HEAD"]);
     let filterOverrides: string[] = [];
-    const unsafeWorktree = async () => {
+    const configEntries = async () => {
       const config = await git([
         "config",
         "--null",
@@ -60,14 +60,19 @@ export function createGitHandoff(source: string) {
         "--list",
       ]);
       const fields = config.split("\0");
+      const entries: { scope: string; key: string }[] = [];
+      for (let i = 0; i + 1 < fields.length; i += 2)
+        entries.push({ scope: fields[i] ?? "", key: fields[i + 1] ?? "" });
+      return entries;
+    };
+    const unsafeWorktree = async () => {
       const drivers = new Set<string>();
-      for (let i = 0; i + 1 < fields.length; i += 2) {
-        const key = fields[i + 1] ?? "";
+      for (const { scope, key } of await configEntries()) {
         const driver = /^filter\.(.+)\.(?:clean|smudge|process|required)$/.exec(
           key,
         )?.[1];
         if (!driver) continue;
-        if (fields[i] !== "system" && fields[i] !== "global")
+        if (scope !== "system" && scope !== "global")
           return "Git handoff cannot run with project content filters. Save the verified patch and apply it manually in a trusted checkout.";
         drivers.add(driver);
       }
@@ -174,15 +179,41 @@ export function createGitHandoff(source: string) {
         );
       }
       const tree = await git(["write-tree"], index);
-      commit = await git([
-        "commit-tree",
-        tree,
-        "-p",
-        base,
-        "--no-gpg-sign",
-        "-m",
-        title,
-      ]);
+      const signing =
+        (await git([
+          "config",
+          "--type=bool",
+          "--default=false",
+          "commit.gpgsign",
+        ])) === "true";
+      if (
+        signing &&
+        (await configEntries()).some(
+          ({ scope, key }) =>
+            scope !== "system" &&
+            scope !== "global" &&
+            /^gpg\.(?:(?:.+\.)?program|ssh\.defaultkeycommand)$/.test(key),
+        )
+      )
+        return blocked(
+          "Git handoff cannot run a project-configured signing command. Save the verified patch and commit it in a trusted checkout.",
+        );
+      try {
+        commit = await git([
+          "commit-tree",
+          tree,
+          "-p",
+          base,
+          signing ? "-S" : "--no-gpg-sign",
+          "-m",
+          title,
+        ]);
+      } catch (error) {
+        if (!signing) throw error;
+        return blocked(
+          "Could not sign the Git commit. Check your Git identity and signing setup, or save the verified patch and commit it manually.",
+        );
+      }
       const unsafe = await unsafeWorktree();
       if (unsafe) return blocked(unsafe);
       if (!(await clean()) || (await head()) !== base)
