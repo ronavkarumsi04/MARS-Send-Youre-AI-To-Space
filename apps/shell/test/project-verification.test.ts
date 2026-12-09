@@ -478,3 +478,74 @@ test("detects and stages workspace member manifests for monorepos including recu
   expect(installed.ok).toBe(true);
   expect(JSON.parse(stagedMember).name).toBe("@mono/core");
 });
+
+test("skips attaching node_modules mount when a check already protects a path under node_modules", async () => {
+  await writeFile(
+    join(source, "package.json"),
+    JSON.stringify({
+      name: "overlap-test",
+      dependencies: { ms: "^2.1.3" },
+    }),
+  );
+  const depProposal = await detectProjectDependencies(source);
+  if (!depProposal) throw new Error("Missing dep proposal");
+  const installed = await installProjectDependencies(
+    approvals,
+    source,
+    depProposal,
+    async (args) => {
+      const mountArg = args[args.indexOf("--mount") + 1] ?? "";
+      const stagingDir = mountArg.slice(
+        "type=bind,src=".length,
+        mountArg.indexOf(",dst="),
+      );
+      await mkdir(join(stagingDir, "node_modules"), { recursive: true });
+      return { ok: true, output: "installed" };
+    },
+  );
+  if (!installed.ok) throw new Error(installed.reason);
+
+  await writeFile(join(root, "check.sh"), protectedScript);
+  await writeFile(join(root, "fixture.txt"), "pinned");
+  const checksFile = join(root, "overlap-checks.json");
+  await writeFile(
+    checksFile,
+    JSON.stringify({
+      schema_version: 1,
+      checks: [
+        {
+          id: "protects-nm",
+          label: "Protects under node_modules",
+          argv: ["sh", ".mars-check.sh"],
+          protected_files: [
+            { path: ".mars-check.sh", source: "check.sh" },
+            { path: "node_modules/pinned/fixture.txt", source: "fixture.txt" },
+          ],
+        },
+        {
+          id: "normal-check",
+          label: "Normal check",
+          argv: ["sh", ".mars-check.sh"],
+          protected_files: [{ path: ".mars-check.sh", source: "check.sh" }],
+        },
+      ],
+    }),
+  );
+  const proposal = await readProjectChecks(source, checksFile);
+  await saveProjectChecks(
+    approvals,
+    source,
+    proposal,
+    new Set(["protects-nm", "normal-check"]),
+    {
+      dependencies: { digest: installed.digest, mountDir: installed.mountDir },
+    },
+  );
+  const savedPath = await projectChecksFile(approvals, source);
+  const loaded = await loadHostChecks(savedPath!, source);
+  const resolved = await Promise.all(loaded.map(resolveHostCheck));
+  expect(resolved[0]?.readonlyMounts).toEqual([]);
+  expect(resolved[1]?.readonlyMounts.map((m) => m.target)).toEqual([
+    "node_modules",
+  ]);
+});

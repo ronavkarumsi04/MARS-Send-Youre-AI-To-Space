@@ -620,16 +620,30 @@ async function pruneSnapshots(
   );
 }
 
+const maxReadonlyMounts = 16;
+
+function overlapsNodeModules(path: string): boolean {
+  return path === "node_modules" || path.startsWith("node_modules/");
+}
+
 function mergeReadonlyMounts(
   existing: ReadonlyArray<{
     path: string;
     source: string;
     sha256?: string | undefined;
   }>,
+  protectedFiles: ReadonlyArray<{ path: string }>,
   dependencies?: InstalledProjectDependencies,
 ) {
   const preserved = existing.filter((entry) => entry.path !== "node_modules");
   if (!dependencies) return preserved;
+  if (
+    preserved.length >= maxReadonlyMounts ||
+    preserved.some((entry) => overlapsNodeModules(entry.path)) ||
+    protectedFiles.some((file) => overlapsNodeModules(file.path))
+  ) {
+    return existing;
+  }
   return [
     ...preserved,
     {
@@ -680,6 +694,7 @@ export async function saveProjectChecks(
   const definitions = checks.map(({ definition, overlay }) => {
     const readonlyMounts = mergeReadonlyMounts(
       definition.readonly_mounts,
+      overlay,
       installedDeps,
     );
     return {
@@ -749,6 +764,7 @@ export async function attachProjectDependencies(
     }
     const readonlyMounts = mergeReadonlyMounts(
       check.readonly_mounts ?? [],
+      check.protected_files ?? [],
       installedDeps,
     );
     return {
