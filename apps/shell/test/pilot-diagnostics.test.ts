@@ -201,6 +201,37 @@ test("opt-out aborts an in-flight request and clears the pending counts across r
   }
 });
 
+test("an already-open journal cannot restore pilot sharing after another instance opts out", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "mars-pilot-"));
+  const path = join(directory, "setup-journal.json");
+  const transport = mockFetch();
+  const open = () =>
+    createSetupJournal(path, undefined, { ...config, fetch: transport.fetch });
+  try {
+    const first = open();
+    await first.pilot.request("enable");
+    await first.count("auth_failed");
+
+    const second = open();
+    const { preview } = await second.pilot.request("preview");
+    if (!preview) throw new Error("Expected a preview");
+    await first.pilot.request("disable");
+    await second.count("network");
+
+    expect(JSON.parse(await readFile(path, "utf8"))).toEqual({
+      milestones: {},
+      issues: { auth_failed: 1, network: 1 },
+    });
+    expect(await second.pilot.request({ send: preview })).toEqual({
+      available: true,
+      enabled: false,
+    });
+    expect(transport.requests).toHaveLength(0);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("pilot IPC requires the trusted main frame and accepts only fixed actions", async () => {
   const frame = { url: "mars-shell://app/index.html" };
   const sender = { mainFrame: frame };

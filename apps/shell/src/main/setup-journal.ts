@@ -83,17 +83,14 @@ export function createSetupJournal(
   const endpoint = pilotEndpoint(options?.endpoint);
   let activeSend: AbortController | undefined;
   let revocations = 0;
-  let state: Promise<JournalState> | undefined;
   let queue: Promise<unknown> = Promise.resolve();
-  const read = () => {
-    state ??= readFile(path, "utf8")
+  const read = () =>
+    readFile(path, "utf8")
       .then((text) => parse(JSON.parse(text)))
       .catch(() => parse(undefined));
-    return state;
-  };
   const update = (change: (summary: JournalState) => boolean) => {
     const next = queue.then(async () => {
-      const summary = structuredClone(await read());
+      const summary = await read();
       if (!change(summary)) return;
       await mkdir(dirname(path), { recursive: true, mode: 0o700 });
       const temp = `${path}.${randomUUID()}.tmp`;
@@ -103,7 +100,6 @@ export function createSetupJournal(
           flag: "wx",
         });
         await rename(temp, path);
-        state = Promise.resolve(summary);
       } finally {
         await rm(temp, { force: true });
       }
