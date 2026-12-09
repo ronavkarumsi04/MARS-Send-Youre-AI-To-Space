@@ -28,7 +28,7 @@ const StartSchema = z
     state: z.string().min(1),
     openRouterKey: z.string().max(512).optional(),
     providerKeys: z
-      .record(z.string().regex(/^[A-Z][A-Z0-9_]{0,63}$/), z.string().max(512))
+      .record(z.string().regex(/^[A-Z][A-Z0-9_]{0,79}$/), z.string().max(512))
       .optional(),
     customProviders: z.array(CustomProviderStartSchema).max(20).optional(),
     image: z.string().min(1).optional(),
