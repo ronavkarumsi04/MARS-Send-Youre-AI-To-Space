@@ -35,17 +35,18 @@ import { desktopExtensionsMenu } from "./extensions";
 import { startLocalWorkbench } from "./local-workbench";
 import { hasRemovableKey } from "./model-key";
 import {
+  attachProjectDependencies,
+  detectProjectDependencies,
   findInstalledDependencies,
   hasInstalledDependencies,
   installProjectDependencies,
   PROJECT_VERIFICATION_IMAGE,
   PROJECT_VERIFICATION_IMAGES,
-  type ProjectCheckProposal,
+  type ProjectDependenciesProposal,
   projectChecksFile,
-  readSavedProjectCheckNames,
+  readProjectChecks,
   removeProjectChecks,
   saveProjectChecks,
-  suggestProjectChecks,
 } from "./project-verification";
 import { SHELL_WEB_PREFERENCES } from "./security";
 import type { DesktopChange } from "./session";
@@ -295,19 +296,18 @@ export async function createDesktop(
 
   const setupProjectDependencies = async (
     project: string,
-    proposal: ProjectCheckProposal,
-    selected: ReadonlySet<string>,
+    depProposal: ProjectDependenciesProposal,
     options: { force?: boolean } = {},
   ) => {
-    if (!proposal.dependencies.declared) return;
+    if (!depProposal.dependencies.declared) return;
     const alreadyInstalled = await hasInstalledDependencies(
       projectVerificationRoot,
       project,
-      proposal.dependencies.digest,
+      depProposal.dependencies.digest,
     );
     if (alreadyInstalled && !options.force) return;
     if (source !== project || closing || window.isDestroyed()) return;
-    const { count, lockfile } = proposal.dependencies;
+    const { count, lockfile } = depProposal.dependencies;
     const lockNote = lockfile
       ? `using ${lockfile.name}${lockfile.frozenLockfile ? " (--frozen-lockfile)" : ""}`
       : "without a lockfile";
@@ -316,7 +316,7 @@ export async function createDesktop(
       message: alreadyInstalled
         ? "Reinstall project dependencies for verification?"
         : "Install project dependencies for verification?",
-      detail: `${project}\n\n${count} declared package${count === 1 ? "" : "s"} (${lockNote}).\n\nMARS will run bun install --ignore-scripts inside the pinned Docker sandbox using only the approved package.json${lockfile ? ` and ${lockfile.name}` : ""}. Network access is used only during this install step; verification checks still run offline with dependencies mounted read-only.`,
+      detail: `${project}\n\n${count} declared package${count === 1 ? "" : "s"} (${lockNote}).\n\nMARS will run bun install --ignore-scripts inside the pinned Docker sandbox using only package.json${lockfile ? ` and ${lockfile.name}` : ""}. Network access is used only during this install step; verification checks still run offline with dependencies mounted read-only.`,
       buttons: [
         "Skip",
         alreadyInstalled ? "Reinstall Dependencies" : "Install Dependencies",
@@ -371,7 +371,7 @@ export async function createDesktop(
     const installed = await installProjectDependencies(
       projectVerificationRoot,
       project,
-      proposal,
+      depProposal,
       runInstall,
       { image: installImage },
     );
@@ -387,18 +387,10 @@ export async function createDesktop(
     if (
       !(await change(
         () =>
-          saveProjectChecks(
-            projectVerificationRoot,
-            project,
-            proposal,
-            selected,
-            {
-              dependencies: {
-                digest: installed.digest,
-                mountDir: installed.mountDir,
-              },
-            },
-          ),
+          attachProjectDependencies(projectVerificationRoot, project, {
+            digest: installed.digest,
+            mountDir: installed.mountDir,
+          }),
         "project",
         { stopFirst: true },
       ))
@@ -414,40 +406,32 @@ export async function createDesktop(
   };
 
   let settingUpVerification = false;
-  const setupVerification = async (project: string, firstOpen = false) => {
+  const setupVerification = async (project: string) => {
     if (settingUpVerification || closing) return;
     settingUpVerification = true;
     try {
       if (project === verification.source || project === demo) {
-        if (!firstOpen) await downloadSandbox(project, VERIFICATION_IMAGES);
+        await downloadSandbox(project, VERIFICATION_IMAGES);
         return;
       }
       const current = await projectChecksFile(projectVerificationRoot, project);
-      if (firstOpen && current) return;
-      const proposal = await suggestProjectChecks(project);
+      const depProposal = await detectProjectDependencies(project);
       if (source !== project || closing || window.isDestroyed()) return;
-      if (!proposal && !current) {
-        if (!firstOpen)
-          await dialog.showMessageBox(window, {
-            message: "No supported verification checks found",
-            detail:
-              "Add a test, lint, or typecheck script to the root package.json and try again. Or open the built-in Verification Example.",
-          });
-        return;
-      }
       if (current) {
         const hasDeps =
-          proposal?.dependencies.declared === true &&
+          depProposal?.dependencies.declared === true &&
           (await hasInstalledDependencies(
             projectVerificationRoot,
             project,
-            proposal.dependencies.digest,
+            depProposal.dependencies.digest,
           ));
-        const buttons = ["Cancel", "Check Sandbox", "Remove Checks"];
-        const reviewIndex = proposal
-          ? buttons.push("Review Current Scripts") - 1
-          : -1;
-        const depsIndex = proposal?.dependencies.declared
+        const buttons = [
+          "Cancel",
+          "Check Sandbox",
+          "Remove Checks",
+          "Import New Host Checks…",
+        ];
+        const depsIndex = depProposal?.dependencies.declared
           ? buttons.push(
               hasDeps ? "Reinstall Dependencies" : "Install Dependencies",
             ) - 1
@@ -476,53 +460,60 @@ export async function createDesktop(
             throw new Error("Could not remove checks");
           return;
         }
-        if (answer.response === depsIndex && proposal) {
+        if (answer.response === depsIndex && depProposal) {
           const sandboxOk = await downloadSandbox(
             project,
             PROJECT_VERIFICATION_IMAGES,
           );
           if (!sandboxOk) return;
-          const savedNames =
-            (await readSavedProjectCheckNames(
-              projectVerificationRoot,
-              project,
-            )) ?? proposal.checks.map(({ name }) => name);
-          await setupProjectDependencies(
-            project,
-            proposal,
-            new Set(savedNames),
-            { force: true },
-          );
+          await setupProjectDependencies(project, depProposal, { force: true });
           return;
         }
-        if (answer.response !== reviewIndex) return;
+        if (answer.response !== 3) return;
       }
-      if (!proposal) return;
+      const file = await dialog.showOpenDialog(window, {
+        title: "Import host checks from outside the project",
+        filters: [{ name: "Host checks", extensions: ["json"] }],
+        properties: ["openFile"],
+      });
+      if (
+        source !== project ||
+        closing ||
+        window.isDestroyed() ||
+        file.canceled ||
+        !file.filePaths[0]
+      )
+        return;
+      const proposal = await readProjectChecks(project, file.filePaths[0]);
+      if (source !== project || closing || window.isDestroyed()) return;
       const selected = new Set<string>();
-      for (const { name, steps } of proposal.checks) {
-        const commands = steps
-          .map((step) => `${step.name}: ${JSON.stringify(step.command)}`)
-          .join("\n");
-        const dependencyNote = proposal.dependencies.declared
-          ? `Checks run in Docker, offline. MARS can install ${proposal.dependencies.count} declared package${proposal.dependencies.count === 1 ? "" : "s"} into an isolated read-only mount after sandbox setup.`
-          : "Checks run in Docker, offline, without dependencies installed by MARS.";
+      const dependencyNote = depProposal?.dependencies.declared
+        ? `Checks run in Docker, offline. MARS can install ${depProposal.dependencies.count} declared package${depProposal.dependencies.count === 1 ? "" : "s"} into an isolated read-only mount after sandbox setup.`
+        : "Checks run in Docker, offline, without dependencies installed by MARS.";
+      for (const { definition } of proposal.checks) {
         const answer = await dialog.showMessageBox(window, {
           type: "question",
-          message: `Use the ${name} script as a verification check?`,
-          detail: `${project}\n\n${commands}\n\nApprove only if you trust this project and the code these scripts invoke. ${dependencyNote} Task changes can still alter the project’s tests.`,
+          message: `Use “${definition.label}” as a host check?`,
+          detail: `${project}\n\nCommand: ${JSON.stringify(definition.argv)}\n\nApprove only if you trust this check and its protected files. Make sure the command doesn’t rely on candidate-controlled tests or configuration. ${dependencyNote}`,
           buttons: ["Cancel Setup", "Skip", "Use Check"],
           defaultId: 0,
           cancelId: 0,
         });
-        if (source !== project || closing || answer.response === 0) return;
-        if (answer.response === 2) selected.add(name);
+        if (
+          source !== project ||
+          closing ||
+          window.isDestroyed() ||
+          answer.response === 0
+        )
+          return;
+        if (answer.response === 2) selected.add(definition.id);
       }
       if (!selected.size) return;
-      const existingDeps = proposal.dependencies.declared
+      const existingDeps = depProposal?.dependencies.declared
         ? await findInstalledDependencies(
             projectVerificationRoot,
             project,
-            proposal.dependencies.digest,
+            depProposal.dependencies.digest,
           )
         : undefined;
       if (
@@ -544,13 +535,13 @@ export async function createDesktop(
         project,
         PROJECT_VERIFICATION_IMAGES,
       );
-      if (sandboxOk && proposal.dependencies.declared && !existingDeps) {
-        await setupProjectDependencies(project, proposal, selected);
+      if (sandboxOk && depProposal?.dependencies.declared && !existingDeps) {
+        await setupProjectDependencies(project, depProposal);
       }
     } catch {
       dialog.showErrorBox(
         "Verification setup failed",
-        "Could not finish verification setup. Use the Project menu to try again.",
+        "Could not set up host checks. Choose a valid checks JSON file with all protected source files outside the project.",
       );
     } finally {
       settingUpVerification = false;
@@ -574,7 +565,6 @@ export async function createDesktop(
       dialog.showErrorBox("Project unchanged", "Could not switch projects.");
       return;
     }
-    await setupVerification(selected, true);
   };
 
   const showModelSettings = () => {

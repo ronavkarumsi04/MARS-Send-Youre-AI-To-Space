@@ -13,8 +13,14 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { isInsideOrEqual } from "@mars/contracts/path-containment";
-import { isSafeDockerWorkspacePath } from "../../../../packages/workspaces/src/docker-host";
+import {
+  isInsideOrEqual,
+  resolveForSafety,
+} from "@mars/contracts/path-containment";
+import {
+  loadHostChecks,
+  resolveHostCheck,
+} from "../../../../packages/workbench/src/host-checks";
 import { projectRootIdentity } from "../runtime/project-root";
 
 const bunDigest =
@@ -25,7 +31,7 @@ export const PROJECT_VERIFICATION_IMAGES = [
   { reference: `mirror.gcr.io/oven/bun@${bunDigest}` },
 ] as const;
 
-const scriptNames = ["test", "lint", "typecheck"] as const;
+const checksName = "host-checks.json";
 const dependencyFields = [
   "dependencies",
   "devDependencies",
@@ -40,11 +46,11 @@ const lockfileCandidates = [
 ] as const;
 const manifestLimit = 64 * 1024;
 const lockfileLimit = 16 * 1024 * 1024;
-// Host checks allow at most 64 protected_files: root package.json + optional lockfile + up to 62 workspace manifests.
 const maxWorkspaceManifests = 62;
 const pinnedImagePattern = /^[a-z0-9][a-z0-9._/:-]*@sha256:[a-f0-9]{64}$/;
 const digestPattern = /^[a-f0-9]{64}$/;
-const digest = (bytes: string | Buffer) =>
+const depsDirPattern = /^deps-[a-f0-9]{64}(?:-[a-f0-9]{16})?$/;
+const digest = (bytes: string | Uint8Array) =>
   createHash("sha256").update(bytes).digest("hex");
 
 export interface ProjectDependencyLockfile {
@@ -66,13 +72,16 @@ export interface ProjectDependenciesInfo {
   digest: string;
 }
 
-export type ProjectCheckProposal = NonNullable<
-  Awaited<ReturnType<typeof suggestProjectChecks>>
->;
+export interface ProjectDependenciesProposal {
+  identity: string;
+  packageJson: Buffer;
+  dependencies: ProjectDependenciesInfo;
+}
 
-export type DependencyInstallRunner = (
-  args: string[],
-) => Promise<{ ok: boolean; output: string }>;
+export interface InstalledProjectDependencies {
+  digest: string;
+  mountDir: string;
+}
 
 export interface DependencyInstallDockerOptions {
   stagingDir: string;
@@ -87,9 +96,18 @@ export interface DependencyInstallDockerOptions {
 }
 
 function approvalDirectory(root: string, source: string, identity: string) {
-  if (isInsideOrEqual(source, root) || isInsideOrEqual(root, source))
+  const canonicalRoot = resolveForSafety(root);
+  const directory = join(
+    canonicalRoot,
+    digest(JSON.stringify([source, identity])),
+  );
+  if (
+    resolveForSafety(directory) !== directory ||
+    isInsideOrEqual(source, canonicalRoot) ||
+    isInsideOrEqual(canonicalRoot, source)
+  )
     throw new Error("Project verification must be stored outside the project.");
-  return join(root, digest(JSON.stringify([source, identity])));
+  return directory;
 }
 
 async function readRegularFile(path: string, limit: number): Promise<Buffer> {
@@ -107,26 +125,39 @@ async function readRegularFile(path: string, limit: number): Promise<Buffer> {
         length,
         bytes.length - length,
       );
-      if (!bytesRead) return bytes.subarray(0, length);
+      if (bytesRead === 0) break;
       length += bytesRead;
     }
-    throw new Error("File exceeds the size limit");
+    if (length > limit) throw new Error("File is too large");
+    return bytes.subarray(0, length);
   } finally {
     await file.close();
   }
 }
 
-function collectDeclaredDependencies(
-  parsed: Record<string, unknown>,
-  names: Set<string>,
-) {
-  for (const field of dependencyFields) {
-    const group = Object.getOwnPropertyDescriptor(parsed, field)?.value;
-    if (!group || typeof group !== "object" || Array.isArray(group)) continue;
-    for (const name of Object.keys(group as Record<string, unknown>)) {
-      if (name) names.add(name);
+async function readPackage(source: string): Promise<Buffer> {
+  return readRegularFile(join(source, "package.json"), manifestLimit);
+}
+
+async function detectLockfile(
+  source: string,
+): Promise<ProjectDependencyLockfile | undefined> {
+  for (const candidate of lockfileCandidates) {
+    try {
+      const bytes = await readRegularFile(
+        join(source, candidate.name),
+        lockfileLimit,
+      );
+      return {
+        name: candidate.name,
+        bytes,
+        frozenLockfile: candidate.frozenLockfile,
+      };
+    } catch {
+      // Missing, symlinked, or oversized lockfiles are skipped.
     }
   }
+  return undefined;
 }
 
 function readWorkspacePatterns(parsed: Record<string, unknown>): string[] {
@@ -152,6 +183,7 @@ function isSafeWorkspaceSegment(segment: string): boolean {
     segment !== ".." &&
     segment !== "node_modules" &&
     !segment.includes("*") &&
+    !segment.includes("?") &&
     !segment.includes("\0") &&
     !segment.includes("\\")
   );
@@ -162,31 +194,39 @@ async function detectWorkspaceManifests(
   parsed: Record<string, unknown>,
 ): Promise<ProjectWorkspaceManifest[]> {
   const patterns = readWorkspacePatterns(parsed);
-  if (!patterns.length) return [];
+  if (patterns.length === 0) return [];
   const seen = new Map<string, Buffer>();
   const addMember = async (segments: string[]) => {
     if (seen.size >= maxWorkspaceManifests) return;
     if (!segments.length || !segments.every(isSafeWorkspaceSegment)) return;
-    let cursor = source;
+    let current = source;
     for (const segment of segments) {
-      cursor = join(cursor, segment);
-      if (!(await isRealDirectory(cursor))) return;
+      current = join(current, segment);
+      if (!(await isRealDirectory(current))) return;
     }
     const relPath = `${segments.join("/")}/package.json`;
     if (seen.has(relPath)) return;
     try {
       const bytes = await readRegularFile(
-        join(cursor, "package.json"),
+        join(current, "package.json"),
         manifestLimit,
       );
+      const memberParsed: unknown = JSON.parse(bytes.toString("utf8"));
+      if (
+        !memberParsed ||
+        typeof memberParsed !== "object" ||
+        Array.isArray(memberParsed)
+      )
+        return;
       seen.set(relPath, bytes);
     } catch {
-      /* Missing, symlinked, or oversized workspace manifests are skipped. */
+      // Skip missing, symlinked, oversized, or invalid workspace manifests.
     }
   };
-  for (const rawPattern of patterns) {
+
+  for (const pattern of patterns) {
     if (seen.size >= maxWorkspaceManifests) break;
-    const trimmed = rawPattern.trim().replace(/\/+$/, "");
+    const trimmed = pattern.trim().replace(/^\.\//, "").replace(/\/+$/, "");
     if (!trimmed || trimmed.startsWith("!") || trimmed.startsWith("/"))
       continue;
     if (trimmed.includes("\\") || trimmed.includes("\0")) continue;
@@ -237,156 +277,45 @@ async function detectWorkspaceManifests(
     .map(([path, bytes]) => ({ path, bytes }));
 }
 
-async function detectLockfile(
-  source: string,
-): Promise<ProjectDependencyLockfile | undefined> {
-  for (const candidate of lockfileCandidates) {
-    try {
-      const bytes = await readRegularFile(
-        join(source, candidate.name),
-        lockfileLimit,
-      );
-      return {
-        name: candidate.name,
-        bytes,
-        frozenLockfile: candidate.frozenLockfile,
-      };
-    } catch {
-      /* Missing, symlinked, or oversized lockfiles are skipped. */
+function countDeclaredDependencies(parsed: Record<string, unknown>): number {
+  const names = new Set<string>();
+  for (const field of dependencyFields) {
+    const value = Object.getOwnPropertyDescriptor(parsed, field)?.value;
+    if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+    for (const [name, spec] of Object.entries(value)) {
+      if (typeof spec === "string" && spec.trim()) names.add(name);
     }
   }
-  return undefined;
+  return names.size;
 }
 
-export async function suggestProjectChecks(source: string) {
-  const identity = projectRootIdentity(source);
-  if (!identity) return undefined;
-  try {
-    const manifest = await readRegularFile(
-      join(source, "package.json"),
-      manifestLimit,
-    );
-    const parsed: unknown = JSON.parse(manifest.toString("utf8"));
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
-      return undefined;
-    const scripts: unknown = Object.getOwnPropertyDescriptor(
-      parsed,
-      "scripts",
-    )?.value;
-    if (!scripts || typeof scripts !== "object" || Array.isArray(scripts))
-      return undefined;
-    const getScript = (name: string): unknown =>
-      Object.getOwnPropertyDescriptor(scripts, name)?.value;
-    const checks = scriptNames.flatMap((name) => {
-      const command = getScript(name);
-      if (typeof command !== "string" || !command.trim()) return [];
-      const steps = [`pre${name}`, name, `post${name}`].flatMap((step) => {
-        const value = getScript(step);
-        return typeof value === "string" && value
-          ? [{ name: step, command: value }]
-          : [];
-      });
-      return steps.every(
-        ({ command }) => command.length <= 1000 && !command.includes("\0"),
-      )
-        ? [{ name, steps }]
-        : [];
-    });
-    if (!checks.length) return undefined;
-    const workspaceManifests = await detectWorkspaceManifests(
-      source,
-      parsed as Record<string, unknown>,
-    );
-    const depNames = new Set<string>();
-    collectDeclaredDependencies(parsed as Record<string, unknown>, depNames);
-    for (const member of workspaceManifests) {
-      try {
-        const memberParsed: unknown = JSON.parse(member.bytes.toString("utf8"));
-        if (
-          memberParsed &&
-          typeof memberParsed === "object" &&
-          !Array.isArray(memberParsed)
-        ) {
-          collectDeclaredDependencies(
-            memberParsed as Record<string, unknown>,
-            depNames,
-          );
-        }
-      } catch {
-        /* Invalid member manifest JSON does not abort root script discovery. */
-      }
-    }
-    const count = depNames.size;
-    const lockfile =
-      count > 0 || workspaceManifests.length > 0
-        ? await detectLockfile(source)
-        : undefined;
-    const dependencies: ProjectDependenciesInfo = {
-      declared: count > 0 || workspaceManifests.length > 0,
-      count,
-      ...(lockfile ? { lockfile } : {}),
-      workspaceManifests,
-      digest: digest(
-        JSON.stringify({
-          manifest: digest(manifest),
-          ...(lockfile
-            ? {
-                lockfile: lockfile.name,
-                lockfileSha256: digest(lockfile.bytes),
-              }
-            : {}),
-          ...(workspaceManifests.length > 0
-            ? {
-                workspaceManifests: workspaceManifests.map((member) => ({
-                  path: member.path,
-                  sha256: digest(member.bytes),
-                })),
-              }
-            : {}),
-        }),
-      ),
-    };
-    if (projectRootIdentity(source) === identity)
-      return { identity, manifest, checks, dependencies };
-  } catch {
-    return undefined;
-  }
+function dependencyDigest(
+  packageJson: Buffer,
+  lockfile?: ProjectDependencyLockfile,
+  workspaceManifests: readonly ProjectWorkspaceManifest[] = [],
+): string {
+  return digest(
+    JSON.stringify({
+      package_json: digest(packageJson),
+      lockfile: lockfile
+        ? { name: lockfile.name, sha256: digest(lockfile.bytes) }
+        : null,
+      workspaces: workspaceManifests.map((member) => ({
+        path: member.path,
+        sha256: digest(member.bytes),
+      })),
+    }),
+  );
 }
 
-export async function projectChecksFile(root: string, source: string) {
-  const identity = projectRootIdentity(source);
-  if (!identity) return undefined;
-  try {
-    const path = join(approvalDirectory(root, source, identity), "checks.json");
-    if ((await stat(path)).isFile()) return path;
-  } catch {
-    return undefined;
-  }
-}
-
-export async function readSavedProjectCheckNames(
-  root: string,
-  source: string,
-): Promise<string[] | undefined> {
-  const path = await projectChecksFile(root, source);
-  if (!path) return undefined;
-  try {
-    const parsed: unknown = JSON.parse(await readFile(path, "utf8"));
-    const checks = (parsed as { checks?: unknown })?.checks;
-    if (!Array.isArray(checks)) return undefined;
-    const names = checks
-      .map((entry) =>
-        typeof (entry as { id?: unknown })?.id === "string"
-          ? ((entry as { id: string }).id.match(
-              /^project-(test|lint|typecheck)$/,
-            )?.[1] ?? "")
-          : "",
-      )
-      .filter(Boolean);
-    return names.length ? names : undefined;
-  } catch {
-    return undefined;
-  }
+function isSafeDockerMountPath(path: string): boolean {
+  return (
+    path.length > 0 &&
+    !path.includes(",") &&
+    !path.includes("\0") &&
+    !path.includes("\n") &&
+    !path.includes("\r")
+  );
 }
 
 async function isRealDirectory(path: string): Promise<boolean> {
@@ -398,12 +327,72 @@ async function isRealDirectory(path: string): Promise<boolean> {
   }
 }
 
-export interface InstalledProjectDependencies {
-  digest: string;
-  mountDir: string;
+export async function detectProjectDependencies(
+  source: string,
+): Promise<ProjectDependenciesProposal | undefined> {
+  const identity = projectRootIdentity(source);
+  if (!identity) return undefined;
+  let packageJson: Buffer;
+  try {
+    packageJson = await readPackage(source);
+  } catch {
+    return undefined;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(packageJson.toString("utf8"));
+  } catch {
+    return undefined;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+    return undefined;
+  const manifest = parsed as Record<string, unknown>;
+  const workspaceManifests = await detectWorkspaceManifests(source, manifest);
+  let depCount = countDeclaredDependencies(manifest);
+  for (const member of workspaceManifests) {
+    try {
+      const memberParsed = JSON.parse(member.bytes.toString("utf8")) as Record<
+        string,
+        unknown
+      >;
+      depCount += countDeclaredDependencies(memberParsed);
+    } catch {
+      // Already validated above.
+    }
+  }
+  const lockfile = await detectLockfile(source);
+  const dependencies: ProjectDependenciesInfo = {
+    declared: depCount > 0 || workspaceManifests.length > 0,
+    count: depCount,
+    ...(lockfile ? { lockfile } : {}),
+    workspaceManifests,
+    digest: dependencyDigest(packageJson, lockfile, workspaceManifests),
+  };
+  return { identity, packageJson, dependencies };
 }
 
-const depsDirPattern = /^deps-[a-f0-9]{64}-[a-f0-9]{16}$/;
+export async function readProjectChecks(source: string, file: string) {
+  const identity = projectRootIdentity(source);
+  if (!identity)
+    throw new Error("The selected project is no longer available.");
+  const definitions = await loadHostChecks(file, source);
+  const checks = await Promise.all(definitions.map(resolveHostCheck));
+  if (!checks.length || projectRootIdentity(source) !== identity)
+    throw new Error("Project verification requires checks in the same folder.");
+  return { identity, checks };
+}
+
+export async function projectChecksFile(root: string, source: string) {
+  const identity = projectRootIdentity(source);
+  if (!identity) return undefined;
+  try {
+    const path = join(approvalDirectory(root, source, identity), checksName);
+    if (resolveForSafety(path) === path && (await stat(path)).isFile())
+      return path;
+  } catch {
+    return undefined;
+  }
+}
 
 export async function findInstalledDependencies(
   root: string,
@@ -445,59 +434,54 @@ export async function hasInstalledDependencies(
   source: string,
   depDigest: string,
 ): Promise<boolean> {
-  return Boolean(await findInstalledDependencies(root, source, depDigest));
+  return (
+    (await findInstalledDependencies(root, source, depDigest)) !== undefined
+  );
 }
 
 export function buildDependencyInstallDockerArgs(
   options: DependencyInstallDockerOptions,
 ): string[] {
   const image = options.image ?? PROJECT_VERIFICATION_IMAGE;
-  if (!pinnedImagePattern.test(image)) {
-    throw new TypeError("Docker image must be pinned to a sha256 digest");
-  }
-  if (!isSafeDockerWorkspacePath(options.stagingDir)) {
-    throw new TypeError("Unsafe Docker dependency staging path");
-  }
-  const uid = options.uid ?? process.getuid?.() ?? 1000;
-  const gid = options.gid ?? process.getgid?.() ?? 1000;
-  if (
-    !Number.isSafeInteger(uid) ||
-    uid <= 0 ||
-    !Number.isSafeInteger(gid) ||
-    gid <= 0
-  ) {
-    throw new TypeError(
-      "Docker uid and gid must be positive non-root integers",
+  if (!pinnedImagePattern.test(image))
+    throw new Error("Dependency install image must be pinned by sha256 digest");
+  if (!isSafeDockerMountPath(options.stagingDir))
+    throw new Error(
+      "Dependency staging directory contains characters Docker mounts do not support",
     );
-  }
+  const uid =
+    options.uid ??
+    (typeof process.getuid === "function" ? process.getuid() : 1000);
+  const gid =
+    options.gid ??
+    (typeof process.getgid === "function" ? process.getgid() : 1000);
   const memoryBytes = options.memoryBytes ?? 1024 * 1024 * 1024;
-  const pids = options.pids ?? 256;
+  const pids = options.pids ?? 128;
   const cpus = options.cpus ?? 2;
-  const tmpfsBytes = options.tmpfsBytes ?? 256 * 1024 * 1024;
+  const tmpfsBytes = options.tmpfsBytes ?? 512 * 1024 * 1024;
+  const bunArgs = ["bun", "install", "--ignore-scripts"];
+  if (options.frozenLockfile) bunArgs.push("--frozen-lockfile");
   return [
     "run",
     "--rm",
-    "--pull=never",
+    "--init",
     "--read-only",
-    "--user",
-    `${uid}:${gid}`,
     "--cap-drop",
     "ALL",
     "--security-opt",
     "no-new-privileges",
-    "--pids-limit",
-    String(pids),
+    "--user",
+    `${uid}:${gid}`,
     "--memory",
     String(memoryBytes),
     "--memory-swap",
     String(memoryBytes),
+    "--pids-limit",
+    String(pids),
     "--cpus",
     String(cpus),
-    "--ipc",
-    "none",
-    "--init",
     "--tmpfs",
-    `/tmp:rw,noexec,nosuid,nodev,size=${tmpfsBytes}`,
+    `/tmp:rw,noexec,nosuid,size=${tmpfsBytes}`,
     "--mount",
     `type=bind,src=${options.stagingDir},dst=/workspace`,
     "--workdir",
@@ -505,80 +489,91 @@ export function buildDependencyInstallDockerArgs(
     "--env",
     "HOME=/tmp",
     "--env",
+    "TMPDIR=/tmp",
+    "--env",
     "BUN_INSTALL_CACHE_DIR=/tmp/bun-cache",
     image,
-    "bun",
-    "install",
-    ...(options.frozenLockfile ? ["--frozen-lockfile"] : []),
-    "--ignore-scripts",
-    "--no-progress",
+    ...bunArgs,
   ];
 }
 
+export type DependencyInstallRunner = (
+  args: string[],
+) => Promise<{ ok: boolean; output: string }>;
+
+export type DependencyInstallResult =
+  | { ok: true; digest: string; mountDir: string }
+  | { ok: false; reason: string };
+
+/**
+ * Installs project dependencies inside the pinned Bun container with
+ * `--ignore-scripts`, staging only the approved `package.json`, workspace
+ * member manifests, and detected lockfile outside the project checkout. The
+ * resulting `node_modules` directory is stored under the private approval root
+ * and mounted read-only during offline verification runs.
+ */
 export async function installProjectDependencies(
   root: string,
   source: string,
-  proposal: ProjectCheckProposal,
-  run: DependencyInstallRunner,
+  proposal: ProjectDependenciesProposal,
+  runDocker: DependencyInstallRunner,
   options: { image?: string } = {},
-): Promise<
-  ({ ok: true } & InstalledProjectDependencies) | { ok: false; reason: string }
-> {
+): Promise<DependencyInstallResult> {
   if (projectRootIdentity(source) !== proposal.identity) {
     return {
       ok: false,
-      reason: "Project folder changed before dependency installation started.",
+      reason: "The selected project changed before dependency setup completed.",
     };
   }
   const directory = approvalDirectory(root, source, proposal.identity);
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const canonicalDir = await realpath(directory);
-  if (!isSafeDockerWorkspacePath(canonicalDir)) {
+  if (!isSafeDockerMountPath(canonicalDir)) {
     return {
       ok: false,
       reason:
-        "The verification storage path contains characters that Docker mounts do not support.",
+        "The private verification directory contains characters Docker mounts do not support.",
     };
   }
-  const staging = join(canonicalDir, `deps-staging-${randomUUID()}`);
+  const staging = join(canonicalDir, `deps-stage-${randomUUID()}`);
   await mkdir(staging, { mode: 0o700 });
   try {
-    await writeFile(join(staging, "package.json"), proposal.manifest, {
+    await writeFile(join(staging, "package.json"), proposal.packageJson, {
       flag: "wx",
       mode: 0o600,
     });
-    const lockfile = proposal.dependencies.lockfile;
-    if (lockfile) {
-      await writeFile(join(staging, lockfile.name), lockfile.bytes, {
-        flag: "wx",
-        mode: 0o600,
-      });
+    if (proposal.dependencies.lockfile) {
+      await writeFile(
+        join(staging, proposal.dependencies.lockfile.name),
+        proposal.dependencies.lockfile.bytes,
+        { flag: "wx", mode: 0o600 },
+      );
     }
     for (const member of proposal.dependencies.workspaceManifests) {
       const dest = join(staging, member.path);
       await mkdir(dirname(dest), { recursive: true, mode: 0o700 });
       await writeFile(dest, member.bytes, { flag: "wx", mode: 0o600 });
     }
-    const dockerOptions: DependencyInstallDockerOptions = {
+    const dockerArgs = buildDependencyInstallDockerArgs({
       stagingDir: staging,
-      ...(options.image ? { image: options.image } : {}),
-      ...(lockfile?.frozenLockfile ? { frozenLockfile: true } : {}),
-    };
-    const args = buildDependencyInstallDockerArgs(dockerOptions);
-    const result = await run(args);
-    if (!result.ok) {
-      const detail = result.output.trim().slice(-600);
+      ...(options.image !== undefined ? { image: options.image } : {}),
+      ...(proposal.dependencies.lockfile?.frozenLockfile !== undefined
+        ? { frozenLockfile: proposal.dependencies.lockfile.frozenLockfile }
+        : {}),
+    });
+    const outcome = await runDocker(dockerArgs);
+    if (!outcome.ok) {
+      const tail = outcome.output.trim().split("\n").slice(-6).join("\n");
       return {
         ok: false,
-        reason: detail || "bun install failed inside the verification sandbox.",
+        reason: tail
+          ? `bun install failed:\n${tail}`
+          : "bun install failed inside the verification sandbox.",
       };
     }
-    if (!(await isRealDirectory(join(staging, "node_modules")))) {
-      return {
-        ok: false,
-        reason:
-          "Dependency installation did not produce a node_modules directory.",
-      };
+    const stagedNodeModules = join(staging, "node_modules");
+    if (!(await isRealDirectory(stagedNodeModules))) {
+      await mkdir(stagedNodeModules, { mode: 0o700 });
     }
     const installDigest = digest(
       `${proposal.dependencies.digest}:${randomUUID()}`,
@@ -590,7 +585,7 @@ export async function installProjectDependencies(
       flag: "wx",
       mode: 0o600,
     });
-    await rename(join(staging, "node_modules"), join(target, "node_modules"));
+    await rename(stagedNodeModules, join(target, "node_modules"));
     return { ok: true, digest: installDigest, mountDir };
   } finally {
     await rm(staging, { recursive: true, force: true });
@@ -599,8 +594,8 @@ export async function installProjectDependencies(
 
 async function pruneSnapshots(
   directory: string,
-  keepFiles: ReadonlySet<string> = new Set(),
-  keepDepsDir?: string,
+  keepFiles = new Set<string>(),
+  keepDirs = new Set<string>(),
 ) {
   const entries = await readdir(directory).catch(
     (error: NodeJS.ErrnoException) => {
@@ -613,12 +608,11 @@ async function pruneSnapshots(
       .filter(
         (name) =>
           (!keepFiles.has(name) &&
-            (/^package-[a-f0-9]{64}\.json$/.test(name) ||
-              /^lockfile-[a-f0-9]{64}\.snapshot$/.test(name))) ||
-          (name !== keepDepsDir &&
-            (depsDirPattern.test(name) ||
-              /^deps-[a-f0-9]{64}$/.test(name) ||
-              name.startsWith("deps-staging-"))),
+            (name === "checks.json" ||
+              /^(?:package-[a-f0-9]{64}\.json|lockfile-[a-f0-9]{64}\.snapshot|asset-[a-f0-9]{64})$/.test(
+                name,
+              ))) ||
+          (!keepDirs.has(name) && depsDirPattern.test(name)),
       )
       .map((name) =>
         rm(join(directory, name), { recursive: true, force: true }),
@@ -626,38 +620,43 @@ async function pruneSnapshots(
   );
 }
 
+function mergeReadonlyMounts(
+  existing: ReadonlyArray<{
+    path: string;
+    source: string;
+    sha256?: string | undefined;
+  }>,
+  dependencies?: InstalledProjectDependencies,
+) {
+  const preserved = existing.filter((entry) => entry.path !== "node_modules");
+  if (!dependencies) return preserved;
+  return [
+    ...preserved,
+    {
+      path: "node_modules",
+      source: `${dependencies.mountDir}/node_modules`,
+      sha256: dependencies.digest,
+    },
+  ];
+}
+
 export async function saveProjectChecks(
   root: string,
   source: string,
-  proposal: ProjectCheckProposal,
+  proposal: Awaited<ReturnType<typeof readProjectChecks>>,
   selected: ReadonlySet<string>,
   options: { dependencies?: InstalledProjectDependencies } = {},
 ) {
-  const checks = proposal.checks.filter(({ name }) => selected.has(name));
+  const checks = proposal.checks.filter(({ definition }) =>
+    selected.has(definition.id),
+  );
   if (!checks.length || projectRootIdentity(source) !== proposal.identity)
     throw new Error(
       "Project verification requires approved checks in the same folder.",
     );
   const directory = approvalDirectory(root, source, proposal.identity);
   await mkdir(directory, { recursive: true, mode: 0o700 });
-  const installedDeps = options.dependencies;
-  const keepDepsDir = installedDeps?.mountDir;
-  if (installedDeps) {
-    if (
-      !digestPattern.test(installedDeps.digest) ||
-      !depsDirPattern.test(installedDeps.mountDir)
-    )
-      throw new Error("Invalid dependency snapshot.");
-    if (
-      !(await isRealDirectory(
-        join(directory, installedDeps.mountDir, "node_modules"),
-      ))
-    )
-      throw new Error("Installed dependencies are missing for this project.");
-  }
-  const snapshot = `package-${digest(proposal.manifest)}.json`;
-  const keepFiles = new Set<string>([snapshot]);
-  const writePrivate = async (name: string, bytes: string | Buffer) => {
+  const writePrivate = async (name: string, bytes: string | Uint8Array) => {
     const temp = join(directory, randomUUID());
     try {
       await writeFile(temp, bytes, { flag: "wx", mode: 0o600 });
@@ -666,60 +665,115 @@ export async function saveProjectChecks(
       await rm(temp, { force: true });
     }
   };
-  await writePrivate(snapshot, proposal.manifest);
-  const protectedFiles: Array<{ path: string; source: string }> = [
-    { path: "package.json", source: snapshot },
-  ];
-  const lockfile = installedDeps ? proposal.dependencies.lockfile : undefined;
-  if (lockfile) {
-    const lockfileSnapshot = `lockfile-${digest(lockfile.bytes)}.snapshot`;
-    keepFiles.add(lockfileSnapshot);
-    await writePrivate(lockfileSnapshot, lockfile.bytes);
-    protectedFiles.push({ path: lockfile.name, source: lockfileSnapshot });
+  const installedDeps = options.dependencies;
+  if (
+    installedDeps &&
+    (!digestPattern.test(installedDeps.digest) ||
+      !depsDirPattern.test(installedDeps.mountDir) ||
+      !(await isRealDirectory(
+        join(directory, installedDeps.mountDir, "node_modules"),
+      )))
+  ) {
+    throw new Error("Installed project dependencies were not found.");
   }
-  if (installedDeps) {
-    for (const member of proposal.dependencies.workspaceManifests) {
-      const memberSnapshot = `package-${digest(member.bytes)}.json`;
-      if (!keepFiles.has(memberSnapshot)) {
-        keepFiles.add(memberSnapshot);
-        await writePrivate(memberSnapshot, member.bytes);
-      }
-      protectedFiles.push({ path: member.path, source: memberSnapshot });
-    }
-  }
-  await writePrivate(
-    "checks.json",
-    JSON.stringify({
-      schema_version: 1,
-      checks: checks.map(({ name }) => ({
-        id: `project-${name}`,
-        label: `Project script: ${name}`,
-        description: installedDeps
-          ? "Uses the approved package.json and installed dependencies; project test code can change with the candidate."
-          : "Uses the approved package.json; project test code can change with the candidate.",
-        argv: ["bun", "run", "--no-env-file", "--no-install", name],
-        protected_files: protectedFiles,
-        ...(installedDeps
-          ? {
-              readonly_mounts: [
-                {
-                  path: "node_modules",
-                  source: `${installedDeps.mountDir}/node_modules`,
-                  sha256: installedDeps.digest,
-                },
-              ],
-            }
-          : {}),
-      })),
-    }),
+  const snapshots = new Map<string, Uint8Array>();
+  const definitions = checks.map(({ definition, overlay }) => {
+    const readonlyMounts = mergeReadonlyMounts(
+      definition.readonly_mounts,
+      installedDeps,
+    );
+    return {
+      ...definition,
+      protected_files: overlay.map(({ path, data }) => {
+        const name = `asset-${digest(data)}`;
+        snapshots.set(name, data);
+        return { path, source: name };
+      }),
+      ...(readonlyMounts.length > 0 ? { readonly_mounts: readonlyMounts } : {}),
+    };
+  });
+  await Promise.all(
+    Array.from(snapshots, ([name, data]) => writePrivate(name, data)),
   );
-  await pruneSnapshots(directory, keepFiles, keepDepsDir);
+  await writePrivate(
+    checksName,
+    JSON.stringify({ schema_version: 1, checks: definitions }),
+  );
+  await pruneSnapshots(
+    directory,
+    new Set(snapshots.keys()),
+    installedDeps ? new Set([installedDeps.mountDir]) : new Set(),
+  );
+}
+
+/**
+ * Attaches an installed dependency mount to the already-saved host checks for
+ * `source`, preserving all approved check definitions and protected file
+ * snapshots outside the checkout.
+ */
+export async function attachProjectDependencies(
+  root: string,
+  source: string,
+  installedDeps: InstalledProjectDependencies,
+) {
+  const identity = projectRootIdentity(source);
+  if (!identity)
+    throw new Error("The selected project is no longer available.");
+  const directory = approvalDirectory(root, source, identity);
+  const checksPath = join(directory, checksName);
+  if (
+    !digestPattern.test(installedDeps.digest) ||
+    !depsDirPattern.test(installedDeps.mountDir) ||
+    !(await isRealDirectory(
+      join(directory, installedDeps.mountDir, "node_modules"),
+    ))
+  ) {
+    throw new Error("Installed project dependencies were not found.");
+  }
+  const existing = JSON.parse(await readFile(checksPath, "utf8")) as {
+    schema_version: 1;
+    checks: Array<{
+      protected_files?: Array<{ path: string; source: string }>;
+      readonly_mounts?: Array<{
+        path: string;
+        source: string;
+        sha256?: string;
+      }>;
+      [key: string]: unknown;
+    }>;
+  };
+  const keepFiles = new Set<string>();
+  const updatedChecks = existing.checks.map((check) => {
+    for (const file of check.protected_files ?? []) {
+      keepFiles.add(file.source);
+    }
+    const readonlyMounts = mergeReadonlyMounts(
+      check.readonly_mounts ?? [],
+      installedDeps,
+    );
+    return {
+      ...check,
+      readonly_mounts: readonlyMounts,
+    };
+  });
+  const temp = join(directory, randomUUID());
+  try {
+    await writeFile(
+      temp,
+      JSON.stringify({ schema_version: 1, checks: updatedChecks }),
+      { flag: "wx", mode: 0o600 },
+    );
+    await rename(temp, checksPath);
+  } finally {
+    await rm(temp, { force: true });
+  }
+  await pruneSnapshots(directory, keepFiles, new Set([installedDeps.mountDir]));
 }
 
 export async function removeProjectChecks(root: string, source: string) {
   const identity = projectRootIdentity(source);
   if (!identity) return;
   const directory = approvalDirectory(root, source, identity);
-  await rm(join(directory, "checks.json"), { force: true });
+  await rm(join(directory, checksName), { force: true });
   await pruneSnapshots(directory);
 }

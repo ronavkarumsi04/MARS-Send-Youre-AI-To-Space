@@ -17,11 +17,29 @@ For a verified patch, choose **Project → Open Verification Example**. Its READ
 
 ## Set up verification for your project
 
-When you open a project folder with a `test`, `lint`, or `typecheck` script in its root `package.json`, MARS offers to set up those checks. Review each command and approve only scripts from a project you trust; you can skip individual checks or cancel the setup. Nothing from the project runs during setup. If Docker is ready, MARS checks for the pinned Bun image and asks before downloading it. When `package.json` declares dependencies, MARS can then install them with explicit confirmation by running `bun install --ignore-scripts` (with `--frozen-lockfile` when `bun.lock` or `bun.lockb` is present) inside the pinned Bun container on an isolated copy containing only `package.json` and the detected lockfile. You can come back to **Project → Set Up Verification Sandbox…** to review updated scripts, check the sandbox, install or reinstall dependencies, or remove the project's checks. Unconfigured projects keep Execute disabled in the managed workbench.
+Keep a trusted `checks.json` file and its check scripts, fixtures, and configuration outside your project checkout. For example, place this file next to an independent `check.sh` that tests your candidate and returns a nonzero exit code on failure:
+
+```json
+{
+  "schema_version": 1,
+  "checks": [
+    {
+      "id": "project-test",
+      "label": "Project test",
+      "argv": ["sh", ".mars-check.sh"],
+      "protected_files": [{ "path": ".mars-check.sh", "source": "check.sh" }]
+    }
+  ]
+}
+```
+
+Protected files are copied as non-executable data. Invoke a protected script through its interpreter (for example, `["sh", ".mars-check.sh"]`), not directly as `["./.mars-check.sh"]`.
+
+Choose **Project → Set Up Verification Sandbox…**, open your `checks.json`, and review and approve the checks you want to use. MARS stores the approved definitions and protected files privately, outside the checkout. Earlier approvals for `package.json` scripts no longer provide host checks; import independent checks instead. If Docker is ready, MARS checks for the pinned Bun image and asks before downloading it. When the project's `package.json` declares dependencies, MARS can then install them with explicit confirmation by running `bun install --ignore-scripts` (with `--frozen-lockfile` when `bun.lock` or `bun.lockb` is present) inside the pinned Bun container on an isolated copy containing only `package.json`, detected workspace member manifests, and the root lockfile. Use the same menu to import updated checks, check the sandbox, install or reinstall dependencies, or remove checks. Unconfigured projects keep Execute disabled in the managed workbench.
 
 If Docker was previously unavailable or you switched Docker contexts, **Check Sandbox** refreshes the composer without clearing drafts. If a task is running, repeat the check after it finishes; MARS does not pause it just to refresh sandbox status.
 
-After setup, approve Execute and select the saved checks when starting a task. MARS saves the approved manifest (and any installed `node_modules` directory) outside the project and uses them when checking the candidate; a candidate change to `package.json` fails that check, and installed dependencies are bind-mounted read-only at `/workspace/node_modules`. Unlike the example's independent tests, project test code can still be changed by a candidate. Verification checks themselves always run offline (`--network none`, `--no-install`) without copying `node_modules` into the workspace snapshot or patch.
+After setup, approve Execute and select the saved checks when starting a task. MARS overlays protected files on a disposable copy of the candidate and fails a check if the candidate changes a path it protects. Include all check logic and configuration in the protected files; do not rely on candidate-owned tests or package scripts for the verdict. If you opted in to dependency installation, MARS stores the installed `node_modules` directory outside the checkout and bind-mounts it read-only at `/workspace/node_modules` via `readonly_mounts`. Verification checks themselves always run offline (`--network none`) without copying `node_modules` into workspace snapshots or patches.
 
 ## Add a verified extension
 
