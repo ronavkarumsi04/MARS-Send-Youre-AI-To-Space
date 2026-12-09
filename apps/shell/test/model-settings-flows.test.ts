@@ -12,6 +12,15 @@ import { bridgeFailure, type ShellBridge } from "../src/shared/methods";
 import { findAll, MiniDocument } from "./mini-dom";
 import { fakeBridge, loadFixtureData } from "./test-utils";
 
+test("native model settings disclose that Chat billing is separate", async () => {
+  const html = await Bun.file(
+    new URL("../src/renderer/settings.html", import.meta.url),
+  ).text();
+  expect(html).toContain(
+    "OpenRouter bills paid Chat to your key separately from task budgets.",
+  );
+});
+
 test("Remove is available for a session key or unreadable encrypted file, but not on first launch", async () => {
   const dir = await mkdtemp(join(tmpdir(), "mars-key-presence-"));
   const file = join(dir, "key.bin");

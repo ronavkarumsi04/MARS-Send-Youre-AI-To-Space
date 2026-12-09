@@ -159,7 +159,7 @@ test("chat exposes a disconnected workbench with Retry and recovers its configur
   expect(attempts).toBe(2);
   expect(doc.root.textContent).not.toContain("Demo host offline.");
   expect(doc.root.textContent).not.toContain("Connect to a workbench.");
-  expect(doc.root.textContent).toContain("OpenRouter’s free model route");
+  expect(doc.root.textContent).toContain("approve paid Chat usage");
 });
 
 test("a failed chat load retries even when the workbench itself is available", async () => {
@@ -187,7 +187,7 @@ test("a failed chat load retries even when the workbench itself is available", a
   button(doc, "Retry chat").click();
   await ctl.settled();
   expect(attempts).toBe(2);
-  expect(doc.root.textContent).toContain("OpenRouter’s free model route");
+  expect(doc.root.textContent).toContain("approve paid Chat usage");
 });
 
 test("model refresh preserves drafts while a workspace switch resets chat and consent", async () => {

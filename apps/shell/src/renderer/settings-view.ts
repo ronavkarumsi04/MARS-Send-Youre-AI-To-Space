@@ -78,7 +78,7 @@ export function renderSettings(
         "key",
       ),
       row(
-        "Chat model (OpenRouter free route)",
+        "Chat model (OpenRouter paid model)",
         health === "unchecked"
           ? "Checked on your next chat message"
           : `${HEALTH_LABEL[health]}${model.health?.at ? ` · ${date(model.health.at)}` : ""}`,
@@ -181,7 +181,7 @@ export function renderSettings(
           model.canConfigure === true
             ? model.configured
               ? "MARS has a key. Saving it checks the format, not whether OpenRouter accepts it. No request is sent just to test it."
-              : "One API key powers chat and agent tasks. Chat uses OpenRouter’s free model route."
+              : "One API key powers paid Chat and agent tasks."
             : model.canConfigure === false
               ? "This app is attached to a workbench. Set OPENROUTER_API_KEY in the environment that launches MARS, then restart the app."
               : "Connect to your workbench to check model settings. In the installed app, you can also use Project → Model Settings.",

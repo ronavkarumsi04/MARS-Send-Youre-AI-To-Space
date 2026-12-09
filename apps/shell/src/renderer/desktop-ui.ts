@@ -9,6 +9,7 @@ import {
 } from "../gen-ui/useGenUIActions";
 import { CATALOG } from "../runtime/extension-catalog";
 import type { AssistantApi, AssistantSession } from "../shared/assistant";
+import { CHAT_CONSENT_LABEL, CHAT_MODEL_ID } from "../shared/chat-model";
 import type { IdeApi } from "../shared/ide";
 import type { MenuAction, MenuApi } from "../shared/menu";
 import type {
@@ -818,7 +819,7 @@ export function createDesktopUI(host: DesktopHost) {
     }
     if (mode === "chat" && !chatConsent) {
       notice =
-        "Allow this message and chat history to be sent to your model before sending.";
+        "Approve sharing this conversation and paid Chat usage before sending.";
       render();
       return;
     }
@@ -1879,7 +1880,7 @@ export function createDesktopUI(host: DesktopHost) {
       mode === "task"
         ? el("div", {}, permissions(), modelControls())
         : checkbox(
-            "Send this message and chat history to my model",
+            CHAT_CONSENT_LABEL,
             chatConsent,
             (v) => {
               chatConsent = v;
@@ -1893,7 +1894,7 @@ export function createDesktopUI(host: DesktopHost) {
         { class: "composer-hint" },
         mode === "task"
           ? "Runs locally with your permissions · $5 budget · 10 minute limit"
-          : "Chat uses your connected model. No file or tool access.",
+          : `Chat uses ${CHAT_MODEL_ID}. OpenRouter bills your key separately from task budgets. No file or tool access.`,
         el("span", {}, "Ctrl / ⌘ + Enter"),
       ),
     );
@@ -1945,7 +1946,7 @@ export function createDesktopUI(host: DesktopHost) {
                         : !configured
                           ? "Connect a model to send a response."
                           : !chatConsent
-                            ? "Allow sharing this chat with your model to send a response."
+                            ? "Approve sharing this conversation and paid Chat usage to respond."
                             : undefined,
                       chatCards,
                       (action) => void interact(action),
@@ -2832,7 +2833,7 @@ export function createDesktopUI(host: DesktopHost) {
         el(
           "p",
           { class: "muted" },
-          "One OpenRouter key for chat and agent sessions. Your key stays in the native desktop app, never in browser storage.",
+          "One OpenRouter key for paid Chat and agent sessions. OpenRouter bills Chat usage separately from task budgets. Your key stays in the native desktop app, never in browser storage.",
         ),
         el(
           "div",
