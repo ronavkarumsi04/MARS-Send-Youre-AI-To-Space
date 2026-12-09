@@ -881,6 +881,27 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
           "document.body.textContent.includes('Save verified patch')",
         ),
       ).toBe(true);
+      const saveButton =
+        "Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='Save verified patch')";
+      const { x, y } = await cdp.evaluate<{ x: number; y: number }>(`(() => {
+        document.documentElement.dataset.theme = 'light';
+        const button = ${saveButton};
+        button.scrollIntoView({ block: 'center' });
+        const rect = button.getBoundingClientRect();
+        return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+      })()`);
+      const saveBackground = () =>
+        cdp?.evaluate<string>(
+          `getComputedStyle(${saveButton}).backgroundColor`,
+        );
+      const normalBackground = await saveBackground();
+      await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+      await waitForCondition(
+        cdp,
+        `${saveButton}.matches(':hover')`,
+        "hovered Save verified patch",
+      );
+      expect(await saveBackground()).toBe(normalBackground);
       await click("Save verified patch");
       await waitForCondition(
         cdp,
