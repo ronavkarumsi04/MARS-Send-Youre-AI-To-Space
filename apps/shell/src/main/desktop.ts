@@ -820,11 +820,11 @@ export async function createDesktop(
         return "invalid";
       const persist = key !== null && canStoreKey(safeStorage);
       if (key === null && !providerKeys[providerId]) {
-        // An unreadable credential from an earlier login may still exist.
+        // An unreadable legacy OpenRouter credential from an earlier login may still exist.
+        // Never delete the multi-provider keysFile when secure storage is unavailable, as it
+        // may hold encrypted keys for other providers.
         try {
           if (providerId === "openrouter") await rm(keyFile, { force: true });
-          if (Object.keys(providerKeys).length === 0)
-            await rm(keysFile, { force: true });
           return "cleared";
         } catch {
           return "unavailable";
@@ -840,10 +840,8 @@ export async function createDesktop(
               keys: providerKeys,
               cipher: safeStorage,
             });
-          } else {
-            if (providerId === "openrouter") await rm(keyFile, { force: true });
-            if (Object.keys(providerKeys).length === 0)
-              await rm(keysFile, { force: true });
+          } else if (providerId === "openrouter") {
+            await rm(keyFile, { force: true });
           }
           if (activeChatProviderId === providerId) {
             const fallback = resolveActiveChatProvider(
