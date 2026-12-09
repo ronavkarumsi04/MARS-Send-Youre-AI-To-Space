@@ -78,6 +78,33 @@
   --purpleSoft: #3b2f4e;
   --shadow: 0 8px 30px #00000030;
 }
+:root[data-theme="mars"] {
+  color-scheme: dark;
+  --pageBg: #1c1715;
+  --cardBg: #241d1a;
+  --infoBg: #2b211d;
+  --selectedBg: #362721;
+  --customMessageBg: #30231e;
+  --fg: #f5e9e2;
+  --muted: #bdaaa0;
+  --accent: #f3a580;
+  --success: #a8ceaa;
+  --error: #f4a49a;
+  --warning: #e8c383;
+  --untrustedLabel: #d6b3db;
+  --border: #3b2e28;
+  --borderStrong: #554036;
+  --rail: #171310;
+  --sidebar: #201a17;
+  --primary: #f3a580;
+  --primaryText: #21150f;
+  --blueSoft: #442b21;
+  --blue: #f3a580;
+  --greenSoft: #29372b;
+  --orangeSoft: #443321;
+  --purpleSoft: #3a2c3e;
+  --shadow: 0 8px 30px #00000040;
+}
 * {
   box-sizing: border-box;
 }
@@ -195,7 +222,7 @@ pre {
   background-repeat: no-repeat;
   vertical-align: middle;
 }
-[data-theme="dark"] .icon {
+:is([data-theme="dark"], [data-theme="mars"]) .icon {
   filter: invert(1) brightness(0.8);
 }
 .icon-home {
@@ -950,7 +977,7 @@ pre {
 .send-button .icon {
   filter: invert(1);
 }
-[data-theme="dark"] .send-button .icon {
+:is([data-theme="dark"], [data-theme="mars"]) .send-button .icon {
   filter: none;
 }
 .send-button:disabled {
@@ -1302,7 +1329,7 @@ pre {
 .button.primary .icon {
   filter: invert(1);
 }
-[data-theme="dark"] .button.primary .icon {
+:is([data-theme="dark"], [data-theme="mars"]) .button.primary .icon {
   filter: none;
 }
 .bot-grid {
@@ -1632,7 +1659,7 @@ pre {
 }
 .theme-options {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 14px;
   margin-top: 22px;
 }
@@ -1647,6 +1674,10 @@ pre {
 .theme-card.chosen {
   border-color: var(--fg);
   box-shadow: 0 0 0 1px var(--fg);
+}
+[data-theme="mars"] .theme-card.chosen {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
 }
 .theme-card > strong {
   font-size: 11px;
@@ -1686,6 +1717,19 @@ pre {
 .theme-dark > span,
 .theme-dark i {
   background: #484951;
+}
+.theme-mars {
+  background: #1c1715;
+  border-color: #3b2e28;
+}
+.theme-mars > span {
+  background: #362721;
+}
+.theme-mars i {
+  background: #554036;
+}
+.theme-mars i:first-child {
+  background: #f3a580;
 }
 .theme-system {
   background: #eeeeef;
@@ -2180,6 +2224,7 @@ pre {
     grid-template-columns: 1fr;
   }
   .theme-options {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 7px;
   }
   .theme-preview {

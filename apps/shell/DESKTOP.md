@@ -56,6 +56,9 @@ operations require the installed desktop app and its native bridge.
   permission dialog; it is not an arbitrary-code marketplace.
 - **Settings:** connect/manage the OpenRouter key through the native key window.
   Keys are never written to renderer local storage.
+- **Customizations → Appearance:** choose Light, Dark, Mars, or System. Mars pairs
+  warm charcoal and rust surfaces with copper accents and ivory text. Your
+  choice is saved on this device; the default remains Light.
 
 Bots, profile, appearance, installed workspace-mod IDs, and local drafts use
 `mars.desktop.v1` in local storage. Workbench task state and assistant chat history

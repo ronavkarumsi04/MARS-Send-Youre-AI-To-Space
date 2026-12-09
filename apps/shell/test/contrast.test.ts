@@ -34,9 +34,13 @@ function palettes(css: string) {
   const dark = tokens(
     css.match(/^:root\[data-theme="dark"\]\s*\{([\s\S]*?)^\}/m)?.[1] ?? "",
   );
+  const mars = tokens(
+    css.match(/^:root\[data-theme="mars"\]\s*\{([\s\S]*?)^\}/m)?.[1] ?? "",
+  );
   return [
     ["light", light],
     ["dark", new Map([...light, ...dark])],
+    ["mars", new Map([...light, ...mars])],
   ] as const;
 }
 
@@ -73,6 +77,28 @@ test("the MARS desktop palette maintains WCAG 1.4.3 contrast", async () => {
       }
   }
   expect(failures).toEqual([]);
+});
+
+test("Mars sidebar, bot badges, and primary actions keep readable contrast", async () => {
+  const css = await readFile(CSS_PATH, "utf8");
+  const palette = palettes(css)[2][1];
+  for (const [foreground, background] of [
+    ["fg", "rail"],
+    ["muted", "sidebar"],
+    ["primaryText", "primary"],
+    ["blue", "blueSoft"],
+    ["success", "greenSoft"],
+    ["warning", "orangeSoft"],
+    ["untrustedLabel", "purpleSoft"],
+  ]) {
+    expect(
+      contrast(
+        palette.get(foreground ?? "") ?? "",
+        palette.get(background ?? "") ?? "",
+      ),
+      `Mars: --${foreground} on --${background}`,
+    ).toBeGreaterThanOrEqual(4.5);
+  }
 });
 
 test("selected session and action hover text remain readable after the MARS reskin", async () => {
