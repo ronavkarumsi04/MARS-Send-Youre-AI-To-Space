@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdir, open, realpath, rename, stat, unlink } from "node:fs/promises";
+import { mkdir, open, realpath, rename, unlink } from "node:fs/promises";
 import {
   basename,
   dirname,
@@ -31,6 +31,7 @@ import {
   ScopeSchema,
   VERIFICATION_SANDBOX_SETUP,
 } from "@mars/contracts";
+import { ensurePrivateStateDirectory } from "@mars/contracts/private-state";
 import { createKnowledgeGraphService } from "@mars/knowledge-graph";
 import { createMemoryStore, type DurableMemoryStore } from "@mars/memory";
 import { vaultStatus } from "@mars/memory-vault";
@@ -323,9 +324,7 @@ async function privateSubdirectory(
 ): Promise<string> {
   const path = await canonicalPath(join(root, name));
   if (path !== join(root, name)) throw new WorkbenchError("forbidden");
-  await mkdir(path, { recursive: true, mode: 0o700 });
-  const info = await stat(path);
-  if (!info.isDirectory() || (info.mode & 0o077) !== 0)
+  if (!(await ensurePrivateStateDirectory(path)))
     throw new WorkbenchError("forbidden");
   return path;
 }
@@ -357,9 +356,7 @@ export async function createWorkbenchService(
   const root = await canonicalPath(resolve(options.stateRoot));
   if (contains(source, root) || contains(root, source))
     throw new WorkbenchError("forbidden");
-  await mkdir(root, { recursive: true, mode: 0o700 });
-  const info = await stat(root);
-  if (!info.isDirectory() || (info.mode & 0o077) !== 0)
+  if (!(await ensurePrivateStateDirectory(root)))
     throw new WorkbenchError("forbidden");
   const memoryRoot = await privateSubdirectory(root, "memory");
   const researchRoot = options.research

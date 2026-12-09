@@ -8,7 +8,8 @@
     "./bounded-read": "./src/bounded-read.ts",
     "./canonical": "./src/canonical.ts",
     "./connection-file": "./src/connection-file.ts",
-    "./path-containment": "./src/path-containment.ts"
+    "./path-containment": "./src/path-containment.ts",
+    "./private-state": "./src/private-state.ts"
   },
   "dependencies": {
     "zod": "3.25.76"

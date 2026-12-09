@@ -1,9 +1,35 @@
 import { expect, test } from "bun:test";
-import { isLocalDockerHost } from "../src/docker-host";
+import {
+  isDockerDaemonUnavailable,
+  isLocalDockerHost,
+  isSafeDockerWorkspacePath,
+} from "../src/docker-host";
 import { resolveDockerConfig, sandboxEnvironment } from "../src/sandbox";
 
 const image = `mirror.gcr.io/library/busybox@sha256:${"a".repeat(64)}`;
 const user = { uid: 1000, gid: 1000 };
+
+test("Windows mount paths allow local drive roots and spaces, not aliases or mount option syntax", () => {
+  for (const path of ["C:\\Users\\User Name\\work", "D:/work", "C:\\"]) {
+    expect(isSafeDockerWorkspacePath(path, "win32")).toBe(true);
+    expect(isSafeDockerWorkspacePath(path, "linux")).toBe(false);
+  }
+  for (const path of [
+    "C:relative",
+    "\\\\server\\share\\work",
+    "\\\\?\\C:\\work",
+    "C:\\work\\..\\elsewhere",
+    "C:/work/.. /elsewhere",
+    "C:/work,readonly",
+    'C:/work"',
+    "C:/work:stream",
+    "C:/NUL.txt",
+  ]) {
+    expect(isSafeDockerWorkspacePath(path, "win32")).toBe(false);
+  }
+  expect(isSafeDockerWorkspacePath("/safe workspace", "linux")).toBe(true);
+  expect(isSafeDockerWorkspacePath("/workspace,readonly", "linux")).toBe(false);
+});
 
 test.each([
   "unix:///var/run/docker.sock",
@@ -41,6 +67,36 @@ test("named pipes are accepted only on Windows", () => {
   expect(isLocalDockerHost("npipe://remote/pipe/docker_engine", "win32")).toBe(
     false,
   );
+});
+
+test("a stopped or inaccessible Docker Desktop pipe is a daemon prerequisite failure", () => {
+  for (const error of [
+    "The system cannot find the file specified.",
+    "ENOENT",
+    "Access is denied.",
+  ]) {
+    const detail = `error during connect: open //./pipe/docker_engine: ${error}`;
+    expect(isDockerDaemonUnavailable(detail, "win32")).toBe(true);
+    expect(isDockerDaemonUnavailable(detail, "linux")).toBe(false);
+  }
+  expect(
+    isDockerDaemonUnavailable(
+      "dial unix /var/run/docker.sock: connect: no such file or directory",
+      "linux",
+    ),
+  ).toBe(true);
+  expect(
+    isDockerDaemonUnavailable(
+      "open C:/config.json: The system cannot find the file specified.",
+      "win32",
+    ),
+  ).toBe(false);
+  expect(
+    isDockerDaemonUnavailable(
+      "open //./pipe/docker_engine: invalid response",
+      "win32",
+    ),
+  ).toBe(false);
 });
 
 test("sandbox Docker environment does not implicitly inherit the user's endpoint or home", () => {

@@ -10,6 +10,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { basename, isAbsolute, join } from "node:path";
+import { ensurePrivateStateDirectory } from "@mars/contracts/private-state";
 import type {
   BrowserWindow,
   MenuItemConstructorOptions,
@@ -17,6 +18,7 @@ import type {
 } from "electron";
 import { DESKTOP_MODEL_CHANNEL } from "../shared/desktop-model";
 import { IDE_EDIT_CHANNEL } from "../shared/ide";
+import { isMenuAction, MENU_CHANNEL, type MenuAction } from "../shared/menu";
 import { HELP_REPLAY, HELP_SAMPLE } from "../shared/welcome";
 import { resolveDockerHost } from "./docker-host";
 import { resolveDockerPath } from "./docker-path";
@@ -97,8 +99,13 @@ export async function createDesktop(
   const projectFile = join(root, "project.txt");
   const projectVerificationRoot = join(root, "project-verification");
   const keyFile = join(root, "openrouter-key.bin");
+  if (process.platform !== "win32") {
+    await mkdir(root, { recursive: true, mode: 0o700 });
+    await chmod(root, 0o700);
+  }
+  if (!(await ensurePrivateStateDirectory(root)))
+    throw new Error("Local workbench state must be private.");
   await mkdir(demo, { recursive: true, mode: 0o700 });
-  await chmod(root, 0o700);
   const verification = await seedVerificationExample(root);
   const verificationState = await verificationStateRoot(
     join(root, "projects"),
@@ -516,43 +523,69 @@ export async function createDesktop(
     }
     return workbench;
   };
+  const menuActions: Record<MenuAction, () => void> = {
+    "open-project": () =>
+      void chooseProject().catch(() =>
+        dialog.showErrorBox(
+          "Project unchanged",
+          "Could not open the folder picker.",
+        ),
+      ),
+    "open-demo": () => {
+      if (source === demo) return;
+      void change(async () => {
+        await rm(projectFile, { force: true });
+        source = demo;
+      });
+    },
+    "open-verification-example": () => {
+      if (source === verification.source) return;
+      void change(async () => {
+        await replacePrivate(projectFile, verification.source);
+        source = verification.source;
+      });
+    },
+    "setup-verification": () => void setupVerification(source),
+    "model-settings": showModelSettings,
+    "close-window": () => window.close(),
+    undo: () => window.webContents.send(IDE_EDIT_CHANNEL, "undo"),
+    redo: () => window.webContents.send(IDE_EDIT_CHANNEL, "redo"),
+    cut: () => window.webContents.cut(),
+    copy: () => window.webContents.copy(),
+    paste: () => window.webContents.paste(),
+    "select-all": () => window.webContents.selectAll(),
+    "replay-intro": () => {
+      if (runtime.beginIntro?.() !== false)
+        window.webContents.send(HELP_REPLAY);
+    },
+  };
+  ipcMain.handle(MENU_CHANNEL, (event, payload: unknown) => {
+    if (
+      window.isDestroyed() ||
+      event.sender !== window.webContents ||
+      event.senderFrame !== window.webContents.mainFrame ||
+      event.senderFrame?.url !== "mars-shell://app/index.html"
+    )
+      throw new Error("Menu actions are unavailable.");
+    if (!isMenuAction(payload)) throw new Error("Unknown menu action.");
+    menuActions[payload]();
+  });
   const projectMenu: MenuItemConstructorOptions = {
     label: "Project",
     submenu: [
       {
         label: "Open Project Folder…",
         accelerator: "CmdOrCtrl+O",
-        click: () =>
-          void chooseProject().catch(() =>
-            dialog.showErrorBox(
-              "Project unchanged",
-              "Could not open the folder picker.",
-            ),
-          ),
+        click: menuActions["open-project"],
       },
-      {
-        label: "Open Demo Project",
-        click: () => {
-          if (source === demo) return;
-          void change(async () => {
-            await rm(projectFile, { force: true });
-            source = demo;
-          });
-        },
-      },
+      { label: "Open Demo Project", click: menuActions["open-demo"] },
       {
         label: "Open Verification Example",
-        click: () => {
-          if (source === verification.source) return;
-          void change(async () => {
-            await replacePrivate(projectFile, verification.source);
-            source = verification.source;
-          });
-        },
+        click: menuActions["open-verification-example"],
       },
       {
         label: "Set Up Verification Sandbox…",
-        click: () => void setupVerification(source),
+        click: menuActions["setup-verification"],
       },
       { type: "separator" },
       { label: "Model Settings…", click: showModelSettings },
@@ -570,59 +603,59 @@ export async function createDesktop(
       { role: "close" },
     ],
   };
-  Menu.setApplicationMenu(
-    Menu.buildFromTemplate([
-      ...(process.platform === "darwin" ? [{ role: "appMenu" } as const] : []),
-      projectMenu,
-      {
-        label: "Edit",
-        submenu: [
-          {
-            label: "Undo",
-            accelerator: "CmdOrCtrl+Z",
-            click: (_item, focused) => {
-              if (focused === window)
-                window.webContents.send(IDE_EDIT_CHANNEL, "undo");
-              else if (focused)
-                BrowserWindow.fromId(focused.id)?.webContents.undo();
+  // Linux and Windows draw the menu inside the window, where the native
+  // styling clashes with the app; those platforms use the in-app menu bar
+  // instead. macOS keeps the system menu bar, which every app shares.
+  if (process.platform === "darwin")
+    Menu.setApplicationMenu(
+      Menu.buildFromTemplate([
+        { role: "appMenu" },
+        projectMenu,
+        {
+          label: "Edit",
+          submenu: [
+            {
+              label: "Undo",
+              accelerator: "CmdOrCtrl+Z",
+              click: (_item, focused) => {
+                if (focused === window)
+                  window.webContents.send(IDE_EDIT_CHANNEL, "undo");
+                else if (focused)
+                  BrowserWindow.fromId(focused.id)?.webContents.undo();
+              },
             },
-          },
-          {
-            label: "Redo",
-            accelerator:
-              process.platform === "darwin" ? "Shift+Cmd+Z" : "Ctrl+Y",
-            click: (_item, focused) => {
-              if (focused === window)
-                window.webContents.send(IDE_EDIT_CHANNEL, "redo");
-              else if (focused)
-                BrowserWindow.fromId(focused.id)?.webContents.redo();
+            {
+              label: "Redo",
+              accelerator: "Shift+Cmd+Z",
+              click: (_item, focused) => {
+                if (focused === window)
+                  window.webContents.send(IDE_EDIT_CHANNEL, "redo");
+                else if (focused)
+                  BrowserWindow.fromId(focused.id)?.webContents.redo();
+              },
             },
-          },
-          { type: "separator" },
-          { role: "cut" },
-          { role: "copy" },
-          { role: "paste" },
-          { role: "selectAll" },
-        ],
-      },
-      {
-        role: "help",
-        submenu: [
-          {
-            label: "Replay intro",
-            click: () => {
-              if (runtime.beginIntro?.() !== false)
-                window.webContents.send(HELP_REPLAY);
+            { type: "separator" },
+            { role: "cut" },
+            { role: "copy" },
+            { role: "paste" },
+            { role: "selectAll" },
+          ],
+        },
+        {
+          role: "help",
+          submenu: [
+            {
+              label: "Replay intro",
+              click: menuActions["replay-intro"],
             },
-          },
-          {
-            label: "Explore sample run",
-            click: () => window.webContents.send(HELP_SAMPLE),
-          },
-        ],
-      },
-    ]),
-  );
+            {
+              label: "Explore sample run",
+              click: () => window.webContents.send(HELP_SAMPLE),
+            },
+          ],
+        },
+      ]),
+    );
 
   return {
     isChanging: () => changing || closing,

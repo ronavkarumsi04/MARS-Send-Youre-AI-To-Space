@@ -166,11 +166,13 @@ describe("readConnectionFile", () => {
     expect(result.ok && parseConnectionFile(result.bytes).ok).toBe(true);
   });
 
-  test("rejects group/other-accessible files on POSIX only", async () => {
-    const path = file("open.json", JSON.stringify(valid), 0o644);
-    expect((await readConnectionFile(path)).ok).toBe(false);
-    expect((await readConnectionFile(path, "win32")).ok).toBe(true);
-  });
+  test.skipIf(process.platform === "win32")(
+    "rejects group/other-accessible files on POSIX",
+    async () => {
+      const path = file("open.json", JSON.stringify(valid), 0o644);
+      expect((await readConnectionFile(path)).ok).toBe(false);
+    },
+  );
 
   test("rejects oversized files, directories, symlinks and missing paths", async () => {
     const big = file("big.json", new Uint8Array(MAX_CONNECTION_FILE_BYTES + 1));

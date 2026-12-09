@@ -35,6 +35,7 @@ type WorkbenchOptions = {
   verifiedExportsOnly?: boolean;
   onExpired?: (name: string) => void;
   extensionTimeoutMs?: number;
+  packagingSmoke?: boolean;
 };
 
 const unavailable: ConnectionResult = {
@@ -42,6 +43,8 @@ const unavailable: ConnectionResult = {
   reason:
     "The local workbench couldn’t start. Retry or choose another project folder from the Project menu.",
 };
+
+export const bundledBunName = process.platform === "win32" ? "bun.exe" : "bun";
 
 async function canonicalWorkspacePath(path: string): Promise<string> {
   try {
@@ -56,7 +59,7 @@ async function canonicalWorkspacePath(path: string): Promise<string> {
 
 export function startLocalWorkbench(options: WorkbenchOptions) {
   const child = spawn(
-    join(options.resources, "bun"),
+    join(options.resources, bundledBunName),
     [
       "--no-env-file",
       join(
@@ -70,11 +73,15 @@ export function startLocalWorkbench(options: WorkbenchOptions) {
     ],
     {
       cwd: options.resources,
+      ...(options.packagingSmoke
+        ? { env: { ...process.env, MARS_PACKAGING_SMOKE: "1" } }
+        : {}),
       stdio: ["pipe", "pipe", "pipe"],
     },
   );
   child.stdin.on("error", () => {});
-  child.stderr.resume();
+  if (options.packagingSmoke) child.stderr.pipe(process.stderr, { end: false });
+  else child.stderr.resume();
   const messages = createInterface({ input: child.stdout, terminal: false });
   const ready = Promise.withResolvers<boolean>();
   const exited = Promise.withResolvers<void>();

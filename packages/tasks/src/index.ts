@@ -578,6 +578,7 @@ function ensureDirectory(rootDir: string, directory: string): void {
 }
 
 function fsyncDirectory(directory: string): void {
+  if (process.platform === "win32") return;
   const fd = openSync(directory, constants.O_RDONLY);
   try {
     fsyncSync(fd);

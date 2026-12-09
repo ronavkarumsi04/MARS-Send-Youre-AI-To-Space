@@ -191,7 +191,7 @@ pre {
   overflow: hidden;
   font-size: 0;
   background-image: url("./desktop-icons.svg");
-  background-size: 18px 288px;
+  background-size: 18px 324px;
   background-repeat: no-repeat;
   vertical-align: middle;
 }
@@ -243,10 +243,96 @@ pre {
 .icon-back {
   background-position-y: -252px;
 }
+.icon-knowledge {
+  background-position-y: -270px;
+}
+.icon-editor {
+  background-position-y: -288px;
+}
+.icon-team {
+  background-position-y: -306px;
+}
 #app {
   display: grid;
   grid-template-columns: 52px 260px minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
+}
+#app.with-menubar {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.menubar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 34px;
+  padding: 0 8px;
+  background: var(--rail);
+  border-bottom: 1px solid var(--border);
+  z-index: 6;
+}
+.menu-trigger {
+  padding: 4px 10px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-weight: 500;
+}
+.menu-trigger:hover,
+.menu-trigger.open {
+  background: var(--selectedBg);
+  color: var(--fg);
+}
+.menu-anchor {
+  position: relative;
+}
+.menu-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 240px;
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  padding: 5px;
+  background: var(--cardBg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  z-index: 30;
+}
+.submenu-dropdown {
+  top: -5px;
+  left: calc(100% - 2px);
+  /* The parent dropdown scrolls in short windows, which would clip a
+     horizontally floating flyout; desktop-ui.ts repositions it with
+     position: fixed measured against the trigger. */
+  max-height: calc(100vh - 64px);
+  overflow-y: auto;
+}
+.menu-option {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 18px;
+  padding: 6px 10px;
+  border-radius: 5px;
+  text-align: left;
+  color: var(--fg);
+  white-space: nowrap;
+}
+.menu-option:hover,
+.menu-option.open {
+  background: var(--selectedBg);
+}
+.menu-shortcut {
+  color: var(--muted);
+  font-size: 11px;
+}
+.menu-separator {
+  height: 1px;
+  margin: 5px 4px;
+  background: var(--border);
 }
 #app.sidebar-hidden {
   grid-template-columns: 52px minmax(0, 1fr);

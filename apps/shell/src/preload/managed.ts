@@ -5,6 +5,7 @@ import {
   EXTENSION_CHANNEL,
   EXTENSIONS_CHANGED,
 } from "../runtime/extension-catalog";
+import { isMenuAction, MENU_CHANNEL, type MenuApi } from "../shared/menu";
 import {
   HELP_REPLAY,
   HELP_SAMPLE,
@@ -32,6 +33,19 @@ contextBridge.exposeInMainWorld(
     onSample: (open) => subscribe(HELP_SAMPLE, open),
   } satisfies WelcomeApi),
 );
+
+// macOS keeps the native system menu bar; elsewhere the renderer draws the
+// themed in-app menu bar and sends actions here.
+if (process.platform !== "darwin")
+  contextBridge.exposeInMainWorld(
+    "marsMenu",
+    Object.freeze({
+      act: (action: string) =>
+        isMenuAction(action)
+          ? ipcRenderer.invoke(MENU_CHANNEL, action)
+          : Promise.resolve(),
+    } satisfies MenuApi),
+  );
 
 contextBridge.exposeInMainWorld(
   "marsExtensions",

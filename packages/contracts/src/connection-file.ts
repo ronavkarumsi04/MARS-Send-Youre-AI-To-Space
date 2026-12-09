@@ -2,6 +2,7 @@ import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { z } from "zod";
 import { ScopeSchema } from "./index";
+import { hasPrivateStateAccess } from "./private-state";
 
 /**
  * Strict reader for the private `connection.json` that `mars serve` writes,
@@ -106,13 +107,10 @@ export function parseConnectionFile(bytes: Uint8Array): ConnectionResult {
 
 /**
  * Reads at most `MAX_CONNECTION_FILE_BYTES` from a regular file without
- * following symlinks. On POSIX the file must not be readable or writable by
- * group/others, matching the mode 0600 `mars serve` uses.
+ * following symlinks. On POSIX the file must have no group/other access;
+ * on Windows its ACL must restrict access to the current user and OS administrators.
  */
-export async function readConnectionFile(
-  path: string,
-  platform: NodeJS.Platform = process.platform,
-): Promise<FileRead> {
+export async function readConnectionFile(path: string): Promise<FileRead> {
   let handle: Awaited<ReturnType<typeof open>>;
   try {
     handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
@@ -123,11 +121,13 @@ export async function readConnectionFile(
     const info = await handle.stat();
     if (!info.isFile())
       return { ok: false, reason: "Connection file is not a regular file." };
-    if (platform !== "win32" && (info.mode & 0o077) !== 0)
+    if (!(await hasPrivateStateAccess(path, info)))
       return {
         ok: false,
         reason:
-          "Connection file is accessible to other users. Restrict it with chmod 600 and try again.",
+          process.platform === "win32"
+            ? "Connection file does not have a private Windows ACL."
+            : "Connection file is accessible to other users. Restrict it with chmod 600 and try again.",
       };
     if (info.size > MAX_CONNECTION_FILE_BYTES)
       return { ok: false, reason: "Connection file is larger than 16 KiB." };
@@ -156,8 +156,7 @@ export async function readConnectionFile(
 /** Opens and parses a connection file in one step. */
 export async function loadConnectionFile(
   path: string,
-  platform: NodeJS.Platform = process.platform,
 ): Promise<ConnectionResult> {
-  const file = await readConnectionFile(path, platform);
+  const file = await readConnectionFile(path);
   return file.ok ? parseConnectionFile(file.bytes) : file;
 }
