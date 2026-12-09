@@ -214,6 +214,10 @@ export function createGitHandoff(source: string) {
         );
       }
       const tree = await git(["write-tree"], index);
+      if (tree === (await git(["rev-parse", `${base}^{tree}`])))
+        return blocked(
+          "The verified patch produces no Git changes after normalization. No branch was created.",
+        );
       const signing =
         (await git([
           "config",

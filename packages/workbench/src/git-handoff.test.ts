@@ -45,13 +45,19 @@ async function repository(
   }
 }
 
-const patch = (before = "before", eol = "\n") =>
+const patch = (
+  before = "before",
+  eol = "\n",
+  after = "after",
+  finalEol = eol,
+) =>
   new TextEncoder().encode(
     "diff --git a/sum.txt b/sum.txt\n--- a/sum.txt\n+++ b/sum.txt\n@@ -1 +1 @@\n-" +
       before +
       eol +
-      "+after" +
-      eol,
+      "+" +
+      after +
+      finalEol,
   );
 
 test("Git handoff does not fall back to an unsigned commit when signing is required", async () => {
@@ -196,6 +202,23 @@ test("Git handoff does not normalize an untouched tracked file during CRLF repla
     expect(
       git("diff-tree", "--no-commit-id", "--name-only", "-r", result.commit),
     ).toBe(".gitattributes\nsum.txt");
+  });
+});
+
+test("Git handoff refuses an edit that normalizes back to the parent tree", async () => {
+  await repository(async (source, git) => {
+    git("config", "core.autocrlf", "true");
+    await writeFile(join(source, "sum.txt"), "before\r\n");
+    git("add", "--renormalize", "sum.txt");
+    expect(
+      await createGitHandoff(source)("branch", async () =>
+        patch("before", "\r\n", "before", "\n"),
+      ),
+    ).toMatchObject({
+      status: "blocked",
+      reason: expect.stringContaining("no Git changes"),
+    });
+    expect(git("branch", "--list", "mars/*")).toBe("");
   });
 });
 
