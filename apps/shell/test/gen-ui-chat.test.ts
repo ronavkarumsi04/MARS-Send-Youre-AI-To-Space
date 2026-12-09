@@ -26,6 +26,7 @@ test("the real provider path requests SSE, includes schemas and relays bounded d
   const directory = await mkdtemp(join(tmpdir(), "mars-gen-stream-"));
   const chunks = ["**Hello**\n", card];
   let body: {
+    model?: string;
     stream?: boolean;
     messages?: { role: string; content: string }[];
   } = {};
@@ -71,6 +72,7 @@ test("the real provider path requests SSE, includes schemas and relays bounded d
       (d) => deltas.push(d),
     );
     expect(result.ok).toBe(true);
+    expect(body.model).toBe("openai/gpt-4.1-mini");
     expect(body.stream).toBe(true);
     expect(body.messages?.[0]?.content).toContain("DiffViewer:");
     expect(body.messages?.[0]?.content).toContain("cannot read files");

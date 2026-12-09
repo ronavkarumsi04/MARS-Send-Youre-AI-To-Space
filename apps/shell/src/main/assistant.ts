@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import {
-  BUILTIN_MODELS,
   BUILTIN_PROVIDERS,
   createOpenAICompatibleAdapter,
 } from "@mars/providers";
@@ -15,6 +14,7 @@ import {
   type AssistantResult,
   type AssistantSession,
 } from "../shared/assistant";
+import { CHAT_MODEL_ID } from "../shared/chat-model";
 import type { ModelHealth, ProviderIssue, SetupSummary } from "../shared/setup";
 import { readHistory, saveTurn } from "./assistant-history";
 import type { SetupJournal } from "./setup-journal";
@@ -72,7 +72,7 @@ export function classifyProviderFailure(error: unknown): {
 
 const FAILURE_MESSAGE: Record<ChatIssue, string> = {
   rate_limited:
-    "OpenRouter’s free route is rate-limited right now. Free models have per-minute and daily request caps shared with your key. Your draft is kept; retry shortly.",
+    "This OpenRouter model is rate-limited right now. Your draft is kept; retry shortly.",
   auth_failed:
     "OpenRouter rejected this API key. Your draft is kept. Replace the key under Settings → Model connection.",
   credits:
@@ -80,7 +80,7 @@ const FAILURE_MESSAGE: Record<ChatIssue, string> = {
   network:
     "Could not reach OpenRouter. Your draft is kept. Check your connection, then retry.",
   unavailable:
-    "The free model did not return a reply. Your draft is kept. Retry, or check Settings → Setup diagnostics if this keeps happening.",
+    "The Chat model did not return a reply. Your draft is kept. Retry, or check Settings → Setup diagnostics if this keeps happening.",
 };
 
 const ATTACHED_KEY_SETUP =
@@ -94,10 +94,7 @@ async function complete(
   onText?: (chunk: string) => void,
 ) {
   const provider = BUILTIN_PROVIDERS.find((item) => item.id === "openrouter");
-  const model = BUILTIN_MODELS.find(
-    (item) => item.id === "openrouter/free" && item.pricing.free,
-  );
-  if (!provider || !model) throw new Error("Free chat route unavailable");
+  if (!provider) throw new Error("Chat provider unavailable");
   const adapter = createOpenAICompatibleAdapter(provider, {
     env: { OPENROUTER_API_KEY: key },
     timeoutMs: 60_000,
@@ -127,7 +124,13 @@ async function complete(
       ],
       maxTokens: 4096,
     },
-    model,
+    {
+      id: CHAT_MODEL_ID,
+      providerId: provider.id,
+      model: CHAT_MODEL_ID,
+      capabilities: { tools: false, vision: false, contextWindow: 1_047_576 },
+      pricing: { free: false },
+    },
   )) {
     if (event.type !== "text-delta") continue;
     const text = event.text.slice(0, 32000 - content.length);

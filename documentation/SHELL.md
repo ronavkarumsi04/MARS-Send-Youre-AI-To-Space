@@ -9,7 +9,7 @@ Status: **Desktop preview.** `apps/shell` is an Electron window (`electron@44.10
    - **Ubuntu/Debian (x64):** `MARS-Ubuntu-Debian-x64`. Open the `.deb` in your package installer and launch MARS from the applications menu. If your distribution has no graphical package installer, use `sudo apt install ./MARS-0.0.1-linux-amd64.deb`.
    - There is no Windows installer.
 2. MARS opens a local demo project. Use **Project → Open Project Folder…** for a checkout of your own, or **Project → Open Demo Project** to return. Task state is separate per folder; tasks run on isolated copies, not the selected source files.
-3. Open **Settings → Model connection → Add API key** in the sidebar, or click **Connect model** on Chat. Create a key on the [OpenRouter API Keys page](https://openrouter.ai/settings/keys), paste it in **2. Paste your OpenRouter API key**, and click **Save & connect**. Do not paste it in a chat or task. In attach mode there is no settings dialog: set `OPENROUTER_API_KEY` in the environment that launches the desktop app, then restart it. The desktop uses the default free route; provider availability and rate limits apply. The key is saved encrypted when OS-backed storage is available and otherwise kept only for that app session. Switching projects or changing the key restarts the local workbench.
+3. Open **Settings → Model connection → Add API key** in the sidebar, or click **Connect model** on Chat. Create a key with credits on the [OpenRouter API Keys page](https://openrouter.ai/settings/keys), paste it in **2. Paste your OpenRouter API key**, and click **Save & connect**. Do not paste it in a chat or task. In attach mode there is no settings dialog: set `OPENROUTER_API_KEY` in the environment that launches the desktop app, then restart it. The key is saved encrypted when OS-backed storage is available and otherwise kept only for that app session. Switching projects or changing the key restarts the local workbench.
 
 You can browse the workbench and use the **Team chat** demo without a provider key. Team chat contains local sample conversations, not a live team connection; demo messages are not durable.
 
@@ -77,7 +77,7 @@ Main-process hardening: `app.enableSandbox()`, every permission request/check de
 
 - **Chat**: choose or start a conversation. Sending shares that conversation with OpenRouter, not your project files. Completed turns are saved in a project-scoped SQLite database under Electron user data, separate from key storage.
 - **Chat vs task**: the empty Chat screen explains that Chat only talks and plans while a task edits the project, runs checks and returns a patch. **Start a coding task** (toolbar and welcome screen) opens the task composer, carrying over any Chat draft; nothing runs until the task is started. If the carried text replaces a different unsaved task request, the composer offers **Restore earlier request**.
-- **Model health and cost**: the Chat composer shows the free route's last result (`Responding`, `Rate-limited`, `Key rejected`, `Needs credits`, `Unreachable`, `Unavailable`). Failed sends say what to do next, including OpenRouter's `Retry-After` wait when given. Chat is free but rate-limited; paid models are only used by tasks with explicit consent, within the task budget.
+- **Model health and cost**: Chat uses OpenRouter’s paid `openai/gpt-4.1-mini` model. The Chat consent checkbox covers sharing the conversation and approving paid usage; OpenRouter bills the user’s key separately from task budgets. Provider availability and rate limits still apply. Failed sends keep the draft and provide recovery guidance, including OpenRouter's `Retry-After` wait when given. Agent task defaults and paid-model approvals are unchanged.
 - **Setup diagnostics** (Settings): model key, chat model health, verification-check readiness, and local pilot progress (first open, key connected, first chat reply, first task created/started, first verified export) plus counts of provider failures. The record is `setup-journal.json` under Electron user data, holds only timestamps and counts, and is never sent anywhere.
 - **Extensions**: view verified MCP servers, skills and plugins and their permissions when a catalog is available. Installed extensions apply to new agent tasks, not Assistant chat.
 - **Sidebar**: session switcher from `tasks.list` grouped by status (glyph + word), runtime column (`oh-my-pi`), and an interactive **Team chat** toggle showing the service badge and channel count.
@@ -129,4 +129,14 @@ The development connection file is chosen by `--connection=PATH`, then `MARS_SHE
 
 ## Not in this build
 
-`tasks.checkpoint` / `tasks.restore`, evidence images, notification mailbox, Apple notarization or auto-updates, and an axe accessibility test. Automated desktop verification does not use a live model.
+`tasks.checkpoint` / `tasks.restore`, evidence images, notification mailbox, Apple notarization or auto-updates, and an axe accessibility test. Default desktop verification does not use a live model.
+
+### Paid Chat live smoke test
+
+On Linux or macOS, supply a credited `OPENROUTER_API_KEY` in the environment and run:
+
+```sh
+MARS_LIVE_PAID_CHAT=1 bun test apps/shell/test/desktop-sandbox-refresh.test.ts -t 'live paid Chat'
+```
+
+This incurs real OpenRouter charges. It uses a disposable demo project, session-only key settings, and a paid task budget of $0.10. It sends Chat messages, runs a task until its output cap pauses it, removes the key and verifies resume is refused, reconnects the key, then checks Chat and resumes the saved task. The test uses the native settings IPC handler and a real workbench, not the Electron window UI.

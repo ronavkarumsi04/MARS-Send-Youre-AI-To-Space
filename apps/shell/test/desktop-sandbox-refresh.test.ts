@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { createHash, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import {
   mkdir,
@@ -12,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BrowserWindow, MenuItemConstructorOptions } from "electron";
+import { createAssistant } from "../src/main/assistant";
 import { createDesktop } from "../src/main/desktop";
 import { resolveDockerHost } from "../src/main/docker-host";
 import { resolveDockerPath } from "../src/main/docker-path";
@@ -29,9 +31,15 @@ import {
 } from "../src/main/verification-example";
 import { createAssistantPreloadApi } from "../src/preload/assistant";
 import { startShell } from "../src/renderer/workbench-test-adapter";
+import { CHAT_MODEL_ID } from "../src/shared/chat-model";
+import { DESKTOP_MODEL_CHANNEL } from "../src/shared/desktop-model";
 import type { MenuAction } from "../src/shared/menu";
 import { MENU_CHANNEL } from "../src/shared/menu";
-import { BRIDGE_METHODS, type ShellBridge } from "../src/shared/methods";
+import {
+  BRIDGE_METHODS,
+  type ResultFor,
+  type ShellBridge,
+} from "../src/shared/methods";
 import { findAll, MiniDocument } from "./mini-dom";
 
 const originalHost = "unix:///tmp/mars-original.sock";
@@ -108,8 +116,17 @@ esac
     (event: unknown, payload: unknown) => unknown
   >();
   let notice = Promise.withResolvers<string>();
+  let settingsSender: { url: string } | undefined;
   const electron = {
-    app: { getPath: () => directory },
+    app: { getPath: () => directory, getAppPath: () => directory },
+    BrowserWindow: class {
+      webContents = {};
+      isDestroyed = () => false;
+      focus() {}
+      async loadURL(url: string) {
+        settingsSender = Object.assign(this.webContents, { url });
+      }
+    },
     dialog: {
       async showMessageBox(_window: unknown, box: { detail?: string }) {
         notice.resolve(box.detail ?? "");
@@ -181,6 +198,17 @@ esac
   return {
     bridge,
     desktop,
+    directory,
+    async setKey(key: string | null) {
+      menuAction("model-settings");
+      const handler = ipcHandlers.get(DESKTOP_MODEL_CHANNEL);
+      if (!handler || !settingsSender)
+        throw new Error("Model settings IPC is unavailable");
+      return handler(
+        { sender: settingsSender, senderFrame: settingsSender },
+        key,
+      );
+    },
     async openProject(label: string) {
       const action = projectItems[label];
       if (!action) throw new Error(`Project menu item not found: ${label}`);
@@ -209,6 +237,182 @@ esac
     windowReloads: () => windowReloads,
   };
 }
+
+const liveKey = process.env.OPENROUTER_API_KEY?.trim();
+const liveEnabled = process.env.MARS_LIVE_PAID_CHAT === "1";
+
+test.skipIf(!liveEnabled || process.platform === "win32")(
+  "live paid Chat, OpenRouter key reconnect, and paused task resume",
+  async () => {
+    if (!liveKey) throw new Error("OPENROUTER_API_KEY is required");
+    await withDesktop(
+      async ({ bridge, desktop, directory, openProject, setKey }) => {
+        await openProject("Open Demo Project");
+        const source = await realpath(
+          join(directory, "local-workbench", "demo-project"),
+        );
+        const projectId = createHash("sha256")
+          .update(source)
+          .digest("hex")
+          .slice(0, 24);
+        const modelsHome = join(
+          directory,
+          "local-workbench",
+          "projects",
+          `desktop-${projectId}`,
+          "desktop-models",
+        );
+        await mkdir(modelsHome, { recursive: true, mode: 0o700 });
+        await writeFile(
+          join(modelsHome, "models.json"),
+          JSON.stringify({
+            version: 1,
+            providers: [],
+            models: [
+              {
+                id: CHAT_MODEL_ID,
+                providerId: "openrouter",
+                model: CHAT_MODEL_ID,
+                capabilities: {
+                  tools: false,
+                  vision: false,
+                  contextWindow: 1_047_576,
+                },
+                pricing: {
+                  free: false,
+                  inputPerMTokUsd: 0.4,
+                  outputPerMTokUsd: 1.6,
+                },
+                maxOutputTokens: 256,
+              },
+            ],
+            policy: { allowPaid: true },
+          }),
+          { mode: 0o600 },
+        );
+
+        expect(await setKey(liveKey)).toBe("session");
+        const assistant = createAssistant({
+          directory: join(directory, "assistant"),
+          context: desktop.chatContext,
+        });
+        const loaded = await assistant.call({ action: "load" });
+        if (!loaded.ok || !loaded.configured)
+          throw new Error("Chat did not connect");
+        const chatId = randomUUID();
+        const message = (seenMessages: number) => ({
+          action: "send",
+          workspace: loaded.workspace,
+          id: chatId,
+          text: "Reply with the short phrase MARS LIVE OK.",
+          consent: true,
+          seenMessages,
+        });
+        const first = await assistant.call(message(0));
+        if (!first.ok) throw new Error(first.error);
+        expect(first.sessions[0]?.messages[1]?.content.trim()).toBeTruthy();
+
+        const call = async <M extends keyof ShellBridge>(
+          method: M,
+          params: Parameters<ShellBridge[M]>[0],
+        ): Promise<ResultFor<M>> => {
+          const result = await bridge.call(method, params);
+          if (!result.ok) throw new Error(`${method}: ${result.error.kind}`);
+          return result.result as ResultFor<M>;
+        };
+        const { scope } = await call("workbench.describe", {});
+        const taskId = randomUUID();
+        const created = await call("tasks.create", {
+          task: {
+            schema_version: 1,
+            task_id: taskId,
+            session_id: randomUUID(),
+            scope,
+            request:
+              "Write a 300-line numbered fictional story. Give each line a full sentence and do not summarize.",
+            acceptance_criteria: [
+              "Write 300 complete lines without using tools.",
+            ],
+            budget: {
+              max_tokens: 32_000,
+              max_usd: 0.1,
+              max_duration_ms: 180_000,
+              max_depth: 0,
+              max_concurrency: 1,
+            },
+            status: "pending",
+            revision: 0,
+            specialist_revision: null,
+            artifacts: [],
+          },
+        });
+        const waitFor = async (status: "paused" | "completed") => {
+          const until = Date.now() + 45_000;
+          while (Date.now() < until) {
+            const task = await call("tasks.inspect", { task_id: taskId });
+            if (task.status === status) return task;
+            if (task.status !== "running")
+              throw new Error(`Expected ${status}; task was ${task.status}`);
+            await Bun.sleep(200);
+          }
+          throw new Error(`Task did not reach ${status}`);
+        };
+        await call("tasks.start", {
+          task_id: taskId,
+          expected_revision: created.revision,
+          approvals: { read: false, write: false, execute: false },
+          model_id: CHAT_MODEL_ID,
+          approved_model_pricing: {
+            model_id: CHAT_MODEL_ID,
+            provider_id: "openrouter",
+            input_per_million_usd: 0.4,
+            output_per_million_usd: 1.6,
+          },
+        });
+        const paused = await waitFor("paused");
+
+        expect(await setKey(null)).toBe("cleared");
+        expect(await assistant.call(message(2))).toMatchObject({
+          ok: false,
+          error: "Connect your OpenRouter API key to start chatting.",
+        });
+        expect(
+          await bridge.call("tasks.resume", {
+            task_id: taskId,
+            expected_revision: paused.revision,
+          }),
+        ).toMatchObject({ ok: false, error: { kind: "model_unavailable" } });
+        expect(
+          (await call("tasks.inspect", { task_id: taskId })).revision,
+        ).toBe(paused.revision);
+
+        expect(await setKey(liveKey)).toBe("session");
+        const reconnected = await assistant.call(message(2));
+        if (!reconnected.ok) throw new Error(reconnected.error);
+        expect(
+          reconnected.sessions[0]?.messages[3]?.content.trim(),
+        ).toBeTruthy();
+        await call("tasks.steer", {
+          task_id: taskId,
+          instruction:
+            "The previous story request is superseded. Reply only with: MARS RESUMED OK.",
+        });
+        const steered = await call("tasks.inspect", { task_id: taskId });
+        await call("tasks.resume", {
+          task_id: taskId,
+          expected_revision: steered.revision,
+        });
+        const completed = await waitFor("completed");
+        if (!completed.usage_totals || !paused.usage_totals)
+          throw new Error("Task usage is unavailable");
+        expect(completed.usage_totals.output_tokens).toBeGreaterThan(
+          paused.usage_totals.output_tokens,
+        );
+      },
+    );
+  },
+  180_000,
+);
 
 test.skipIf(process.platform === "win32")(
   "reopening the current built-in project keeps the renderer and conversation alive",

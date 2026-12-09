@@ -6,6 +6,7 @@ import {
   useGenUIActions,
 } from "../gen-ui/useGenUIActions";
 import type { AssistantSession } from "../shared/assistant";
+import { CHAT_CONSENT_LABEL, CHAT_MODEL_ID } from "../shared/chat-model";
 import {
   HEALTH_LABEL,
   type ModelHealth,
@@ -65,7 +66,7 @@ export function renderAssistant(
         ? "Set OPENROUTER_API_KEY and restart the attached app to start chatting."
         : "Connect a model to start chatting."
       : state.validation === "consent" && state.configured && !state.consent
-        ? "Allow this conversation to be sent to OpenRouter, then send your message."
+        ? "Allow this conversation to be sent to OpenRouter and approve paid Chat usage before sending."
         : undefined;
   const error = state.error ?? validation;
   const connect = action(
@@ -94,7 +95,7 @@ export function renderAssistant(
           : !state.configured || !state.onInteraction
             ? "Connect a model to send a response."
             : !state.consent
-              ? "Allow sharing this chat with OpenRouter to send a response."
+              ? "Approve sharing this conversation and paid Chat usage to respond."
               : undefined,
         state.cardDrafts ?? new Map(),
         (i) => state.onInteraction?.(i),
@@ -145,7 +146,7 @@ export function renderAssistant(
     state.busy || state.loading || !state.configured || !state.consent;
   const consent = h(doc, "input", {
     type: "checkbox",
-    "aria-label": "Share this chat with OpenRouter",
+    "aria-label": CHAT_CONSENT_LABEL,
     "data-focus-key": "chat-consent",
   });
   consent.checked = state.consent;
@@ -226,7 +227,7 @@ export function renderAssistant(
         "span",
         { class: "composer-model" },
         state.configured
-          ? `OpenRouter · Free${health === "unchecked" ? "" : ` · ${HEALTH_LABEL[health]}`}`
+          ? `OpenRouter · Paid${health === "unchecked" ? "" : ` · ${HEALTH_LABEL[health]}`}`
           : "No model connected",
         state.configured
           ? h(
@@ -448,20 +449,14 @@ export function renderAssistant(
         : null,
       form,
       state.configured
-        ? h(
-            doc,
-            "label",
-            { class: "chat-cost" },
-            consent,
-            "Send this conversation to OpenRouter’s free model route",
-          )
+        ? h(doc, "label", { class: "chat-cost" }, consent, CHAT_CONSENT_LABEL)
         : null,
       state.configured
         ? h(
             doc,
             "p",
             { class: "composer-footnote", "data-cost-note": "chat" },
-            "Chat costs nothing: the free route has shared rate limits and daily caps. Paid models are only used by tasks you approve, within each task’s budget.",
+            `Chat uses ${CHAT_MODEL_ID}. OpenRouter bills your key separately from task budgets.`,
           )
         : null,
       h(

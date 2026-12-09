@@ -156,8 +156,10 @@ test("chat entry explains tasks, offers Start a coding task, and shows cost and 
   });
   const text = view.textContent ?? "";
   expect(text).toContain("can’t read your files");
-  expect(text).toContain("OpenRouter · Free · Rate-limited");
-  expect(text).toContain("Paid models are only used by tasks you approve");
+  expect(text).toContain("OpenRouter · Paid · Rate-limited");
+  expect(text).toContain(
+    "OpenRouter bills your key separately from task budgets.",
+  );
   const starts = findAll(
     view as MiniElement,
     (element) => element.textContent === "Start a coding task  ↗",
