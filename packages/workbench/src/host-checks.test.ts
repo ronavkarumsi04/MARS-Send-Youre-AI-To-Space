@@ -87,4 +87,16 @@ test("loadHostChecks and resolveHostCheck resolve readonly_mounts, bind their di
       ],
     }),
   ).rejects.toThrow();
+  await expect(
+    resolveHostCheck({
+      ...def,
+      protected_files: [
+        ...def.protected_files,
+        { path: "vendor/protected.ts", source: pkgPath },
+      ],
+      readonly_mounts: [
+        { path: "vendor", source: depsDir, sha256: digestA },
+      ],
+    }),
+  ).rejects.toThrow("overlaps a protected file");
 });

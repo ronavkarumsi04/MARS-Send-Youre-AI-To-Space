@@ -2888,6 +2888,19 @@ test("Docker args and runCheck validate and mount readonly directories", async (
         }),
       ).rejects.toBeInstanceOf(WorkspacePolicyError);
     }
+    await expect(
+      fixture.provider.runCheck(context, fixture.workspace, {
+        argv: ["bun", "test"],
+        overlay: [
+          {
+            path: "vendor/protected.ts",
+            data: new TextEncoder().encode("export const x = 1;\n"),
+          },
+        ],
+        readonlyMounts: [{ source: depsDir, target: "vendor" }],
+        timeoutMs: 5000,
+      }),
+    ).rejects.toBeInstanceOf(WorkspacePolicyError);
   } finally {
     await rm(depsRoot, { recursive: true, force: true });
     await fixture.close();

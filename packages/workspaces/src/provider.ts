@@ -1030,6 +1030,23 @@ export async function createLocalWorkspaceProvider(
             throw new WorkspacePolicyError(
               "Readonly mount source must be a directory",
             );
+          if (
+            request.overlay.some((file) => {
+              const overlayPath = validateRelativePath(
+                file.path,
+                limits,
+                extraIgnores,
+              );
+              return (
+                overlayPath === mount.target ||
+                overlayPath.startsWith(`${mount.target}/`) ||
+                mount.target.startsWith(`${overlayPath}/`)
+              );
+            })
+          )
+            throw new WorkspacePolicyError(
+              "Readonly mount target overlaps a protected overlay file",
+            );
           seenMountTargets.push(mount.target);
         }
         if (!options.sandbox)

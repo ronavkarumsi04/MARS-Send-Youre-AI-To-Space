@@ -144,6 +144,18 @@ export async function resolveHostCheck(
   );
   const readonlyMounts = await Promise.all(
     definition.readonly_mounts.map(async (entry) => {
+      if (
+        definition.protected_files.some(
+          (file) =>
+            file.path === entry.path ||
+            file.path.startsWith(`${entry.path}/`) ||
+            entry.path.startsWith(`${file.path}/`),
+        )
+      ) {
+        throw new Error(
+          `Readonly mount overlaps a protected file: ${entry.path}`,
+        );
+      }
       const info = await lstat(entry.source);
       if (info.isSymbolicLink() || !info.isDirectory()) {
         throw new Error(
