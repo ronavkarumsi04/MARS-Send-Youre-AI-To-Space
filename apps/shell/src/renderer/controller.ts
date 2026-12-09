@@ -618,6 +618,9 @@ export function createController(
           : {}),
         configured: result.configured,
         canConfigure: result.canConfigure,
+        ...(assistantState.activeProvider?.id !== result.activeProvider?.id
+          ? { consent: false }
+          : {}),
         activeProvider: result.activeProvider,
         configuredProviders: result.configuredProviders,
         health: result.health,
@@ -795,6 +798,9 @@ export function createController(
         workspace: assistantWorkspace,
         seenMessages,
         id: activeId,
+        ...(assistantState.activeProvider
+          ? { providerId: assistantState.activeProvider.id }
+          : {}),
         consent: true,
       });
       if (scopeGeneration !== generation) return;

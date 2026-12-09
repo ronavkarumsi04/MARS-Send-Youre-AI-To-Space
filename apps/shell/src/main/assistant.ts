@@ -295,6 +295,13 @@ export function createAssistant(options: Options) {
             ok: false,
             error: "Connect a provider API key to start chatting.",
           };
+        if (request.providerId && request.providerId !== target.id)
+          return {
+            ok: false,
+            reloadHistory: true,
+            error:
+              "Active chat provider changed. Review consent before sending.",
+          };
         const existing = sessions.find((session) => session.id === request.id);
         if ((existing?.messages.length ?? 0) !== request.seenMessages)
           return {

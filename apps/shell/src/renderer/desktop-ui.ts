@@ -8,7 +8,11 @@ import {
   useGenUIActions,
 } from "../gen-ui/useGenUIActions";
 import { CATALOG } from "../runtime/extension-catalog";
-import type { AssistantApi, AssistantSession } from "../shared/assistant";
+import type {
+  AssistantApi,
+  AssistantProviderInfo,
+  AssistantSession,
+} from "../shared/assistant";
 import { CHAT_CONSENT_LABEL, CHAT_MODEL_ID } from "../shared/chat-model";
 import type { IdeApi } from "../shared/ide";
 import type { MenuAction, MenuApi } from "../shared/menu";
@@ -126,7 +130,7 @@ export function createDesktopUI(host: DesktopHost) {
   let mode: "task" | "chat" = "task";
   let configured = false;
   let configuredProviders: Array<{ id: string; label: string }> = [];
-  let activeProviderLabel: string | undefined;
+  let activeProvider: AssistantProviderInfo | undefined;
   let description: DescribeResult | undefined;
   let tasks: Task[] = [];
   let chats: AssistantSession[] = [];
@@ -501,7 +505,8 @@ export function createDesktopUI(host: DesktopHost) {
         if (r.ok) {
           configured = r.configured;
           configuredProviders = r.configuredProviders ?? [];
-          activeProviderLabel = r.activeProvider?.label;
+          if (activeProvider?.id !== r.activeProvider?.id) chatConsent = false;
+          activeProvider = r.activeProvider;
           chats = r.sessions;
           chatWorkspace = r.workspace;
         } else if (initialLoad) notice = r.error;
@@ -786,6 +791,7 @@ export function createDesktopUI(host: DesktopHost) {
         seenMessages: session.messages.length,
         interaction,
         turnId,
+        ...(activeProvider ? { providerId: activeProvider.id } : {}),
         consent: true,
       });
       if (disposed || generation !== workspaceGeneration) return;
@@ -793,7 +799,7 @@ export function createDesktopUI(host: DesktopHost) {
       chats = result.sessions;
       configured = result.configured;
       configuredProviders = result.configuredProviders ?? configuredProviders;
-      activeProviderLabel = result.activeProvider?.label ?? activeProviderLabel;
+      activeProvider = result.activeProvider ?? activeProvider;
       chatWorkspace = result.workspace;
       chatConsent = false;
     } catch (error) {
@@ -858,6 +864,7 @@ export function createDesktopUI(host: DesktopHost) {
           text: prompt,
           seenMessages: chat()?.messages.length ?? 0,
           turnId,
+          ...(activeProvider ? { providerId: activeProvider.id } : {}),
           consent: true,
         });
         if (disposed || generation !== workspaceGeneration) return;
@@ -865,7 +872,7 @@ export function createDesktopUI(host: DesktopHost) {
         chats = r.sessions;
         configured = r.configured;
         configuredProviders = r.configuredProviders ?? configuredProviders;
-        activeProviderLabel = r.activeProvider?.label ?? activeProviderLabel;
+        activeProvider = r.activeProvider ?? activeProvider;
         chatWorkspace = r.workspace;
         draft = "";
         s.draft = "";
@@ -1896,7 +1903,9 @@ export function createDesktopUI(host: DesktopHost) {
       mode === "task"
         ? el("div", {}, permissions(), modelControls())
         : checkbox(
-            CHAT_CONSENT_LABEL,
+            !activeProvider || activeProvider.id === "openrouter"
+              ? CHAT_CONSENT_LABEL
+              : `Send this conversation to ${activeProvider.label} and approve paid Chat usage`,
             chatConsent,
             (v) => {
               chatConsent = v;
@@ -1910,7 +1919,7 @@ export function createDesktopUI(host: DesktopHost) {
         { class: "composer-hint" },
         mode === "task"
           ? "Runs locally with your permissions · $5 budget · 10 minute limit"
-          : `Chat uses ${CHAT_MODEL_ID}. OpenRouter bills your key separately from task budgets. No file or tool access.`,
+          : `Chat uses ${activeProvider?.model ?? CHAT_MODEL_ID}. ${activeProvider?.label ?? "OpenRouter"} bills your key separately from task budgets. No file or tool access.`,
         el("span", {}, "Ctrl / ⌘ + Enter"),
       ),
     );
@@ -2950,8 +2959,8 @@ export function createDesktopUI(host: DesktopHost) {
               "p",
               {},
               configured
-                ? activeProviderLabel
-                  ? `Connected · Chat active: ${activeProviderLabel}`
+                ? activeProvider?.label
+                  ? `Connected · Chat active: ${activeProvider.label}`
                   : "Connected to your model provider"
                 : "No model connected",
             ),
@@ -3391,7 +3400,7 @@ export function createDesktopUI(host: DesktopHost) {
     chatConsent = false;
     configured = false;
     configuredProviders = [];
-    activeProviderLabel = undefined;
+    activeProvider = undefined;
     chatWorkspace = undefined;
     render();
     void refresh();
