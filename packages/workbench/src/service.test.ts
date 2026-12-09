@@ -1323,6 +1323,45 @@ test.each(["definition", "definition symlink", "source", "source symlink"])(
   },
 );
 
+test("a missing protected host fixture does not block tasks that don't select the check", async () => {
+  const f = await fixture();
+  const checksFile = join(f.base, "checks.json");
+  await writeFile(
+    checksFile,
+    JSON.stringify({
+      schema_version: 1,
+      checks: [
+        {
+          id: "missing-fixture",
+          label: "Missing fixture",
+          argv: ["sh", ".mars-check.sh"],
+          protected_files: [
+            { path: ".mars-check.sh", source: "not-present.sh" },
+          ],
+        },
+      ],
+    }),
+  );
+  const { client } = await f.start(
+    async () => sse({ content: "Finished." }),
+    undefined,
+    undefined,
+    { checksFile },
+  );
+  expect((await client.describe()).checks).toEqual([
+    { id: "missing-fixture", label: "Missing fixture" },
+  ]);
+  const created = await client.create(task());
+  await client.start(created.task_id, {
+    expectedRevision: 0,
+    approvals: { read: true, write: false, execute: false },
+  });
+  await eventually(
+    () => client.inspect(created.task_id),
+    (current) => current.status === "completed",
+  );
+});
+
 test.skipIf(process.env.MARS_PROJECT_VERIFICATION_DOCKER_TEST !== "1")(
   "guided project verification runs external host checks in real Docker with a spaced workspace path",
   async () => {

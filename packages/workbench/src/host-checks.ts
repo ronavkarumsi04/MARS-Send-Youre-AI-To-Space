@@ -7,7 +7,10 @@ import {
   REQUIRED_CHECK_DEFAULT_TIMEOUT_MS,
   REQUIRED_CHECK_MAX_TIMEOUT_MS,
 } from "@mars/contracts";
-import { isInsideOrEqual } from "@mars/contracts/path-containment";
+import {
+  isInsideOrEqual,
+  resolveForSafety,
+} from "@mars/contracts/path-containment";
 import { z } from "zod";
 
 const relativePath = z
@@ -84,7 +87,7 @@ export async function loadHostChecks(
   const checkouts = sourceRoot
     ? [resolve(sourceRoot), await realpath(sourceRoot)]
     : [];
-  const privatePath = async (path: string) => {
+  const privatePath = async (path: string, allowMissing = false) => {
     if (!checkouts.length) return path;
     const outsideCheckout = (candidate: string) => {
       if (checkouts.some((checkout) => isInsideOrEqual(checkout, candidate)))
@@ -93,7 +96,13 @@ export async function loadHostChecks(
         );
     };
     outsideCheckout(resolve(path));
-    const canonical = await realpath(path);
+    const canonical = await realpath(path).catch(
+      (error: NodeJS.ErrnoException) => {
+        if (allowMissing && error.code === "ENOENT")
+          return resolveForSafety(path);
+        throw error;
+      },
+    );
     outsideCheckout(canonical);
     return canonical;
   };
@@ -106,7 +115,7 @@ export async function loadHostChecks(
       protected_files: await Promise.all(
         check.protected_files.map(async (entry) => ({
           path: entry.path,
-          source: await privatePath(resolve(dirname(file), entry.source)),
+          source: await privatePath(resolve(dirname(file), entry.source), true),
         })),
       ),
     })),
