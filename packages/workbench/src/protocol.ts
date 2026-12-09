@@ -58,13 +58,20 @@ export const DescribeResultSchema = z
     scope: ScopeSchema,
     workspaceLabel: z.string().min(1).max(200),
     capabilities: z
-      .object({ execute: z.boolean(), checkpoint: z.boolean() })
+      .object({
+        execute: z.boolean(),
+        checkpoint: z.boolean(),
+        git_handoff: z.literal(true).optional(),
+      })
       .strict(),
   })
   .strict();
 export type DescribeResult = z.infer<typeof DescribeResultSchema>;
 export const DescribeOptionsSchema = z
-  .object({ include_paid_models: z.literal(true).optional() })
+  .object({
+    include_paid_models: z.literal(true).optional(),
+    include_git_handoff: z.literal(true).optional(),
+  })
   .strict();
 export type DescribeOptions = z.infer<typeof DescribeOptionsSchema>;
 export const InspectResultSchema = TaskSchema.extend(
@@ -177,6 +184,43 @@ export const ExportParamsSchema = z
   })
   .strict();
 export type ExportParams = z.infer<typeof ExportParamsSchema>;
+
+export const GitHandoffParamsSchema = ExportParamsSchema.omit({
+  review_handoff: true,
+  review_destination: true,
+}).extend({ action: z.enum(["branch", "pull_request"]) });
+export type GitHandoffParams = z.infer<typeof GitHandoffParamsSchema>;
+
+export const GitHandoffResultSchema = z.discriminatedUnion("status", [
+  z
+    .object({ status: z.literal("blocked"), reason: z.string().max(512) })
+    .strict(),
+  z
+    .object({
+      status: z.literal("committed"),
+      branch: z.string().regex(/^mars\/verified-[a-f0-9-]+$/),
+      commit: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
+      publication: z.discriminatedUnion("status", [
+        z.object({ status: z.literal("local") }).strict(),
+        z
+          .object({
+            status: z.literal("manual"),
+            instructions: z.string().max(1024),
+          })
+          .strict(),
+        z
+          .object({
+            status: z.literal("opened"),
+            url: z
+              .string()
+              .regex(/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/),
+          })
+          .strict(),
+      ]),
+    })
+    .strict(),
+]);
+export type GitHandoffResult = z.infer<typeof GitHandoffResultSchema>;
 
 // Views mirror what the memory store accepts; the transport's response cap bounds their size.
 const timestamp = z.string().min(1);
@@ -464,6 +508,7 @@ export const RpcRequestSchema = z.discriminatedUnion("method", [
     taskId.extend({ include_check_logs: z.literal(true).optional() }),
   ),
   method("tasks.export", ExportParamsSchema),
+  method("tasks.gitHandoff", GitHandoffParamsSchema),
   method(
     "tasks.restore",
     z

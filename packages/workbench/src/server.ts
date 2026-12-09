@@ -32,6 +32,9 @@ import {
   type EvidenceResult,
   EvidenceResultSchema,
   type ExportParams,
+  type GitHandoffParams,
+  type GitHandoffResult,
+  GitHandoffResultSchema,
   type InspectResult,
   InspectResultSchema,
   type MemoryProposalAcceptParams,
@@ -113,6 +116,10 @@ export interface WorkbenchOperations {
   ): Promise<ReviewVerificationView>;
   /** The exact candidate patch, bound to the expected revision and patch bytes. */
   export(context: RequestContext, params: ExportParams): Promise<PatchExport>;
+  gitHandoff?(
+    context: RequestContext,
+    params: GitHandoffParams,
+  ): Promise<GitHandoffResult>;
   restore(
     context: RequestContext,
     taskId: string,
@@ -390,6 +397,11 @@ async function dispatch(
     }
     case "tasks.export":
       return PatchExportSchema.parse(await api.export(context, request.params));
+    case "tasks.gitHandoff":
+      if (!api.gitHandoff) throw new WorkbenchError("unavailable");
+      return GitHandoffResultSchema.parse(
+        await api.gitHandoff(context, request.params),
+      );
     case "tasks.restore":
       return WorkspaceRefSchema.parse(
         await api.restore(
@@ -623,6 +635,8 @@ export function serveWorkbench(options: WorkbenchServerOptions) {
               return responseError("invalid_request");
           }
         }
+        if (parsed.data.method === "tasks.gitHandoff")
+          server.timeout(request, 120);
         const result = await dispatch(options.api, parsed.data);
         validateResult(parsed.data, result, scope);
         const body = JSON.stringify({ result });
