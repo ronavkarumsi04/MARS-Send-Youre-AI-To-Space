@@ -36,9 +36,16 @@ export function createGitHandoff(source: string) {
       GH_PROMPT_DISABLED: "1",
     };
     let gitDir: string | undefined;
-    const git = async (args: string[], index?: string, worktree?: string) =>
-      (
-        await exec("git", ["-c", "core.fsmonitor=false", ...args], {
+    const git = async (
+      args: string[],
+      index?: string,
+      worktree?: string,
+      preserveOutput = false,
+    ) => {
+      const { stdout } = await exec(
+        "git",
+        ["-c", "core.fsmonitor=false", ...args],
+        {
           cwd: worktree ?? source,
           env: {
             ...env,
@@ -47,8 +54,10 @@ export function createGitHandoff(source: string) {
           },
           timeout: 10_000,
           maxBuffer: 1024 * 1024,
-        })
-      ).stdout.trim();
+        },
+      );
+      return preserveOutput ? stdout : stdout.trim();
+    };
     const head = () => git(["rev-parse", "--verify", "HEAD"]);
     let filterOverrides: string[] = [];
     const configEntries = async () => {
@@ -167,12 +176,38 @@ export function createGitHandoff(source: string) {
         ];
         await git([...apply, "--check", "--", patchFile], index, worktree);
         await git([...apply, "--", patchFile], index, worktree);
-        if (worktree)
+        if (worktree) {
+          const names = await git(
+            ["apply", "--numstat", "-z", "--", patchFile],
+            index,
+            worktree,
+            true,
+          );
+          const paths = names
+            .split("\0")
+            .slice(0, -1)
+            .map(
+              (entry) => /^(?:[0-9]+|-)\t(?:[0-9]+|-)\t(.+)$/s.exec(entry)?.[1],
+            );
+          if (!paths.length || paths.some((path) => !path))
+            throw new Error("Missing patch paths");
+          const pathspec = join(scratch, "paths");
+          await writeFile(pathspec, `${paths.join("\0")}\0`);
           await git(
-            [...filterOverrides, ...fileMode, "add", "-A", "-f"],
+            [
+              ...filterOverrides,
+              ...fileMode,
+              "--literal-pathspecs",
+              "add",
+              "-A",
+              "-f",
+              `--pathspec-from-file=${pathspec}`,
+              "--pathspec-file-nul",
+            ],
             index,
             worktree,
           );
+        }
       } catch {
         return blocked(
           "The verified patch does not apply cleanly to the project Git commit. No branch was created.",

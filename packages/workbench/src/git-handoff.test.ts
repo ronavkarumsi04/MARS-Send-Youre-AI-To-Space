@@ -172,6 +172,33 @@ test("Git handoff accepts a verified CRLF patch and normalizes the committed blo
   });
 });
 
+test("Git handoff does not normalize an untouched tracked file during CRLF replay", async () => {
+  await repository(async (source, git) => {
+    git("config", "core.autocrlf", "false");
+    await writeFile(join(source, "other.txt"), "untouched\r\n");
+    git("add", "other.txt");
+    git("commit", "--no-gpg-sign", "-m", "untouched CRLF blob");
+    await writeFile(join(source, ".gitattributes"), "sum.txt text eol=crlf\n");
+    git("add", ".gitattributes");
+    git("commit", "--no-gpg-sign", "-m", "text attributes");
+    await writeFile(join(source, "sum.txt"), "before\r\n");
+    git("add", "sum.txt");
+    expect(git("status", "--porcelain")).toBe("");
+    const result = await createGitHandoff(source)("branch", async () =>
+      Buffer.concat([
+        patch("before", "\r\n"),
+        Buffer.from(
+          "diff --git a/.gitattributes b/.gitattributes\n--- a/.gitattributes\n+++ b/.gitattributes\n@@ -1 +1,2 @@\n sum.txt text eol=crlf\n+other.txt text\n",
+        ),
+      ]),
+    );
+    if (result.status !== "committed") throw new Error(result.reason);
+    expect(
+      git("diff-tree", "--no-commit-id", "--name-only", "-r", result.commit),
+    ).toBe(".gitattributes\nsum.txt");
+  });
+});
+
 test.skipIf(process.platform === "win32")(
   "Git handoff refuses checkout-only executable bits even when Git ignores modes",
   async () => {
