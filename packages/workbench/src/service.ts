@@ -356,6 +356,9 @@ export async function createWorkbenchService(
   const root = await canonicalPath(resolve(options.stateRoot));
   if (contains(source, root) || contains(root, source))
     throw new WorkbenchError("forbidden");
+  const checks = options.checksFile
+    ? await loadHostChecks(options.checksFile, options.sourceRoot)
+    : [];
   if (!(await ensurePrivateStateDirectory(root)))
     throw new WorkbenchError("forbidden");
   const memoryRoot = await privateSubdirectory(root, "memory");
@@ -626,9 +629,6 @@ export async function createWorkbenchService(
         setup: VERIFICATION_SANDBOX_SETUP,
       };
     }
-    const checks = options.checksFile
-      ? await loadHostChecks(options.checksFile)
-      : [];
     const remote = options.remoteWorkspace;
     const canExecute = Boolean(sandbox) || Boolean(remote);
     const approveCommand = async (request: CommandApprovalRequest) =>

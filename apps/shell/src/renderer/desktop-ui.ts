@@ -20,6 +20,7 @@ import type {
   ShellBridge,
 } from "../shared/methods";
 import type { PatchHandoffApi } from "../shared/patch-handoff";
+import type { PilotDiagnosticsApi } from "../shared/pilot-diagnostics";
 import type { TeamChatBridgeApi } from "../shared/team-chat";
 import type { WelcomeApi } from "../shared/welcome";
 import {
@@ -36,6 +37,7 @@ import type { ShellDocument, ShellElement } from "./dom";
 import type { ExtensionItem, ExtensionsApi } from "./extensions-view";
 import { createIdeController } from "./ide-controller";
 import { type KnowledgeViewState, renderKnowledge } from "./knowledge-view";
+import { renderPilotDiagnostics } from "./pilot-diagnostics-view";
 import { renderProjectProgress } from "./project-progress-view";
 import { teamAgentsFromContext } from "./reference-composer";
 import { renderSample } from "./sample-view";
@@ -69,6 +71,7 @@ export type DesktopHost = {
   marsWelcome?: WelcomeApi;
   marsTeamChat?: TeamChatBridgeApi;
   marsPatchHandoff?: PatchHandoffApi;
+  marsPilotDiagnostics?: PilotDiagnosticsApi;
   localStorage?: Pick<Storage, "getItem" | "setItem">;
   matchMedia?: (query: string) => MediaQueryList;
   addEventListener(
@@ -114,6 +117,7 @@ export function createDesktopUI(host: DesktopHost) {
     storageAvailable = false;
   }
   let page: Page = "home";
+  let pilotDiagnostics: ShellElement | undefined;
   let botId = "mars";
   let sessionId: string | undefined;
   let draft = "";
@@ -1565,7 +1569,7 @@ export function createDesktopUI(host: DesktopHost) {
         "help",
         "Help",
         [
-          option("Replay Intro", () => run(() => intro?.replay())),
+          option("Replay Intro", () => act("replay-intro")),
           option("Explore Sample Run", () => run(() => navigate("sample"))),
         ],
       ],
@@ -1995,7 +1999,6 @@ export function createDesktopUI(host: DesktopHost) {
                 "div",
                 {
                   class: "intro-slot",
-                  "data-welcome-mark": "",
                   "aria-hidden": "true",
                 },
                 el("div", { class: "orbit-mark" }),
@@ -2808,6 +2811,10 @@ export function createDesktopUI(host: DesktopHost) {
     );
   }
   function settingsPage() {
+    pilotDiagnostics ??= renderPilotDiagnostics(
+      shellDoc,
+      host.marsPilotDiagnostics,
+    );
     return el(
       "div",
       { class: "page-content narrow" },
@@ -2890,6 +2897,7 @@ export function createDesktopUI(host: DesktopHost) {
           ),
         ),
       ),
+      pilotDiagnostics as unknown as HTMLElement,
       el(
         "section",
         { class: "settings-section" },
@@ -3071,6 +3079,7 @@ export function createDesktopUI(host: DesktopHost) {
   }
   function render() {
     if (disposed) return;
+    if (page !== "settings") pilotDiagnostics = undefined;
     const focus =
       doc.activeElement?.getAttribute("data-focus") ??
       doc.activeElement?.getAttribute("data-focus-key");
@@ -3187,13 +3196,6 @@ export function createDesktopUI(host: DesktopHost) {
             el("div", { class: "menu-footer" }, "MARS · Local workspace"),
           )
         : el("span", { hidden: "" }),
-    );
-    intro?.inspect(
-      page === "home" && !task() && !chat() && activeBot().id === "mars"
-        ? initialLoad
-          ? "loading"
-          : "welcome"
-        : "other",
     );
     for (const item of scroll) {
       const node = Array.from(

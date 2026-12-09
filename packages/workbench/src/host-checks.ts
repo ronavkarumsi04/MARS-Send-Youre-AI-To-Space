@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, resolve } from "node:path";
 import {
   HostCheckIdSchema,
@@ -7,6 +7,10 @@ import {
   REQUIRED_CHECK_DEFAULT_TIMEOUT_MS,
   REQUIRED_CHECK_MAX_TIMEOUT_MS,
 } from "@mars/contracts";
+import {
+  isInsideOrEqual,
+  resolveForSafety,
+} from "@mars/contracts/path-containment";
 import { z } from "zod";
 
 const relativePath = z
@@ -75,20 +79,57 @@ export interface ResolvedHostCheck {
 const sha256 = (data: Uint8Array | string) =>
   createHash("sha256").update(data).digest("hex");
 
+const sourceResolvers = new WeakMap<
+  HostCheckDefinition,
+  (path: string) => Promise<string>
+>();
+
 /** Reads a host checks file; relative `source` paths resolve against the file's directory. */
 export async function loadHostChecks(
   file: string,
+  sourceRoot?: string,
 ): Promise<HostCheckDefinition[]> {
+  const checkouts = sourceRoot
+    ? [resolve(sourceRoot), await realpath(sourceRoot)]
+    : [];
+  const privatePath = async (path: string, allowMissing = false) => {
+    if (!checkouts.length) return path;
+    const outsideCheckout = (candidate: string) => {
+      if (checkouts.some((checkout) => isInsideOrEqual(checkout, candidate)))
+        throw new Error(
+          "Host check definitions and sources must be outside the checkout",
+        );
+    };
+    outsideCheckout(resolve(path));
+    const canonical = await realpath(path).catch(
+      (error: NodeJS.ErrnoException) => {
+        if (allowMissing && error.code === "ENOENT")
+          return resolveForSafety(path);
+        throw error;
+      },
+    );
+    outsideCheckout(canonical);
+    return canonical;
+  };
   const parsed = HostChecksFileSchema.parse(
-    JSON.parse(await readFile(file, "utf8")),
+    JSON.parse(await readFile(await privatePath(file), "utf8")),
   );
-  return parsed.checks.map((check) => ({
-    ...check,
-    protected_files: check.protected_files.map((entry) => ({
-      path: entry.path,
-      source: resolve(dirname(file), entry.source),
-    })),
-  }));
+  return Promise.all(
+    parsed.checks.map(async (check) => {
+      const definition = {
+        ...check,
+        protected_files: await Promise.all(
+          check.protected_files.map(async (entry) => {
+            const source = resolve(dirname(file), entry.source);
+            await privatePath(source, true);
+            return { path: entry.path, source };
+          }),
+        ),
+      };
+      sourceResolvers.set(definition, privatePath);
+      return definition;
+    }),
+  );
 }
 
 export function summarizeHostChecks(
@@ -109,10 +150,15 @@ export function summarizeHostChecks(
 export async function resolveHostCheck(
   definition: HostCheckDefinition,
 ): Promise<ResolvedHostCheck> {
+  const resolveSource = sourceResolvers.get(definition);
   const overlay = await Promise.all(
     definition.protected_files.map(async (entry) => ({
       path: entry.path,
-      data: new Uint8Array(await readFile(entry.source)),
+      data: new Uint8Array(
+        await readFile(
+          resolveSource ? await resolveSource(entry.source) : entry.source,
+        ),
+      ),
     })),
   );
   const digest = sha256(

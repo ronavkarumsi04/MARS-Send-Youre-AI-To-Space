@@ -17,11 +17,29 @@ For a verified patch, choose **Project → Open Verification Example**. Its READ
 
 ## Set up verification for your project
 
-When you open a project folder with a `test`, `lint`, or `typecheck` script in its root `package.json`, MARS offers to set up those checks. Review each command and approve only scripts from a project you trust; you can skip individual checks or cancel the setup. Nothing from the project runs during setup. If Docker is ready, MARS checks for the pinned Bun image and asks before downloading it. You can come back to **Project → Set Up Verification Sandbox…** to review updated scripts, check the sandbox, or remove the project's checks. Unconfigured projects keep Execute disabled in the managed workbench.
+Keep a trusted `checks.json` file and its check scripts, fixtures, and configuration outside your project checkout. For example, place this file next to an independent `check.sh` that tests your candidate and returns a nonzero exit code on failure:
+
+```json
+{
+  "schema_version": 1,
+  "checks": [
+    {
+      "id": "project-test",
+      "label": "Project test",
+      "argv": ["sh", ".mars-check.sh"],
+      "protected_files": [{ "path": ".mars-check.sh", "source": "check.sh" }]
+    }
+  ]
+}
+```
+
+Protected files are copied as non-executable data. Invoke a protected script through its interpreter (for example, `["sh", ".mars-check.sh"]`), not directly as `["./.mars-check.sh"]`.
+
+Choose **Project → Set Up Verification Sandbox…**, open your `checks.json`, and review and approve the checks you want to use. MARS stores the approved definitions and protected files privately, outside the checkout. Earlier approvals for `package.json` scripts no longer provide host checks; import independent checks instead. If Docker is ready, MARS checks for the pinned Bun image and asks before downloading it. Use the same menu to import updated checks, check the sandbox, or remove checks. Unconfigured projects keep Execute disabled in the managed workbench.
 
 If Docker was previously unavailable or you switched Docker contexts, **Check Sandbox** refreshes the composer without clearing drafts. If a task is running, repeat the check after it finishes; MARS does not pause it just to refresh sandbox status.
 
-After setup, approve Execute and select the saved checks when starting a task. MARS saves the approved manifest outside the project and uses it when checking the candidate; a candidate change to `package.json` fails that check. Unlike the example's independent tests, project test code can still be changed by a candidate. These scripts must work with the Bun image and the files in the isolated project copy: MARS does not copy `node_modules`, install dependencies, or give checks network access.
+After setup, approve Execute and select the saved checks when starting a task. MARS overlays protected files on a disposable copy of the candidate and fails a check if the candidate changes a path it protects. Include all check logic and configuration in the protected files; do not rely on candidate-owned tests or package scripts for the verdict. Checks must work with the Bun image and the files in the isolated project copy: MARS does not copy `node_modules`, install dependencies, or give checks network access.
 
 ## Add a verified extension
 
@@ -58,7 +76,7 @@ The Assistant makes one text completion per send. It cannot read files, run comm
 | Process | What it may do | What it may not do |
 | --- | --- | --- |
 | Main (`src/main`, Node) | Supervise the bundled workbench, accept native folder selection, handle model settings through a separate settings window, send consented chat messages to the fixed OpenRouter route, store completed turns locally per project, hold the bearer token from the private connection file, and forward strictly validated workbench and Team Chat methods over separate IPC channels. Serve exact allowlisted assets from `mars-shell://app/` with CSP and persist window size. | Arbitrary RPC or provider endpoints, remote workbench hosts, or renderer-supplied file paths or commands |
-| Preload (`src/preload`, sandboxed) | Expose `window.marsWorkbench` (15 workbench methods), `window.marsTeamChat` (9 Team Chat methods), `window.marsAssistant` (load, send, model settings), and, in managed mode, `window.marsExtensions` (list bundled entries and request installation by ID) as frozen objects on separate IPC channels | Expose `ipcRenderer`, Node, or anything else |
+| Preload (`src/preload`, sandboxed) | Expose `window.marsWorkbench` (15 workbench methods), `window.marsTeamChat` (9 Team Chat methods), `window.marsAssistant` (load, send, model settings), `window.marsPilotDiagnostics` (opt in, opt out, preview, send), and, in managed mode, `window.marsExtensions` (list bundled entries and request installation by ID) as frozen objects on separate IPC channels | Expose `ipcRenderer`, Node, or anything else |
 | Renderer (`src/renderer`, Chromium sandbox, `contextIsolation`, no Node) | Build DOM nodes directly; project transcripts with `@mars/ui-core`; re-check artifact and export hashes with WebCrypto; preserve mixed editor line endings with the bounded, browser-only `diff/lib/diff/character.js` entry point | `innerHTML` and friends (not in its DOM type), inline scripts/styles, network (`connect-src 'none'`), links, images, or runtime imports outside the renderer allowlist |
 
 Workbench bridge methods (the whitelist):
@@ -78,7 +96,10 @@ Main-process hardening: `app.enableSandbox()`, every permission request/check de
 - **Chat**: choose or start a conversation. Sending shares that conversation with OpenRouter, not your project files. Completed turns are saved in a project-scoped SQLite database under Electron user data, separate from key storage.
 - **Chat vs task**: the empty Chat screen explains that Chat only talks and plans while a task edits the project, runs checks and returns a patch. **Start a coding task** (toolbar and welcome screen) opens the task composer, carrying over any Chat draft; nothing runs until the task is started. If the carried text replaces a different unsaved task request, the composer offers **Restore earlier request**.
 - **Model health and cost**: Chat uses OpenRouter’s paid `openai/gpt-4.1-mini` model. The Chat consent checkbox covers sharing the conversation and approving paid usage; OpenRouter bills the user’s key separately from task budgets. Provider availability and rate limits still apply. Failed sends keep the draft and provide recovery guidance, including OpenRouter's `Retry-After` wait when given. Agent task defaults and paid-model approvals are unchanged.
-- **Setup diagnostics** (Settings): model key, chat model health, verification-check readiness, and local pilot progress (first open, key connected, first chat reply, first task created/started, first verified export) plus counts of provider failures. The record is `setup-journal.json` under Electron user data, holds only timestamps and counts, and is never sent anywhere.
+- **Setup diagnostics**: model key, chat model health, verification-check readiness, and local pilot progress (first open, key connected, first chat reply, first task created/started, first verified export) plus counts of provider failures. This local history in `setup-journal.json` under Electron user data is never uploaded.
+- **Pilot diagnostics** (Settings): sharing is off by default. With a pilot endpoint configured, opt in to collect new failures separately in the same local journal: chat rate limits, auth failures, missing provider credits, unavailable models, network failures, and task launches blocked by model setup. The preview shows the exact JSON body: counts by failure code, app version, OS platform, and a randomly generated install ID. No timestamps, paths, keys, repo names, prompts, code, or free-form error details are included. Nothing is sent automatically; choose **Send this report** after reviewing the preview. Turning sharing off clears unsent counts and the install ID without deleting local history or recalling reports already received.
+
+Pilot operators can set `MARS_PILOT_DIAGNOSTICS_URL` in the desktop app's launch environment to the HTTPS URL that accepts JSON POSTs and returns a 2xx status on success. Without a valid endpoint, sharing is unavailable. Only the Electron main process makes the request; it sends no credentials and does not follow redirects. As with any network request, the receiver can see the connection's IP address.
 - **Extensions**: view verified MCP servers, skills and plugins and their permissions when a catalog is available. Installed extensions apply to new agent tasks, not Assistant chat.
 - **Sidebar**: session switcher from `tasks.list` grouped by status (glyph + word), runtime column (`oh-my-pi`), and an interactive **Team chat** toggle showing the service badge and channel count.
 - **Prompt composer**: create new tasks via `tasks.create` with request text, comma-separated acceptance criteria (defaults to the request text if blank), independent read/write/execute approvals, model tier selector (`local` / `paid`), explicit paid-model consent gate, sandbox readiness with setup guidance, host checks selected by id from `workbench.describe.checks` (sent as `required_checks` on `tasks.start`; Execute approval required, and a run with no checks records no verdict and cannot be exported), and optional immediate launch.

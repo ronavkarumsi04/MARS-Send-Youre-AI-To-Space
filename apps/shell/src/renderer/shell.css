@@ -1642,6 +1642,18 @@ pre {
 .settings-section > .button {
   margin-top: 19px;
 }
+.pilot-diagnostics-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+}
+.pilot-diagnostics-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
 .setting-row {
   display: flex;
   align-items: center;
@@ -2327,7 +2339,6 @@ pre {
   margin: 0;
 }
 .intro-slot {
-  position: relative;
   display: grid;
   place-items: center;
   width: 112px;
@@ -2339,67 +2350,34 @@ pre {
   display: block;
   margin: 0;
 }
-.intro-planet {
-  position: absolute;
+.intro-stage {
+  position: fixed;
   inset: 0;
+  box-sizing: border-box;
   width: 100%;
   height: 100%;
-  opacity: 0;
-  pointer-events: none;
-}
-.intro-slot[data-intro-frame] .orbit-mark {
-  opacity: 0;
-}
-.intro-slot[data-intro-dock] .orbit-mark {
-  opacity: 1;
-  transition: opacity 260ms ease-out;
-}
-.assistant-main .workspace-toolbar {
-  position: relative;
-}
-.intro-skip {
-  position: absolute;
-  z-index: 2;
-  top: calc(100% + 6px);
-  right: 16px;
-  border: 1px solid var(--borderMuted);
-  border-radius: 6px;
-  background: var(--pageBg);
-  color: var(--fg);
-  padding: 5px 9px;
-  font-size: 11px;
-}
-.intro-preview {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  background: var(--pageBg);
-  color: var(--paper);
-  border-radius: 6px;
-  font-size: 12px;
-}
-.intro-preview .intro-slot {
-  height: min(100%, 64px);
-  width: auto;
-  aspect-ratio: 1;
+  max-width: none;
+  max-height: none;
   margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  overscroll-behavior: contain;
+  cursor: none;
+  color-scheme: dark;
+  background: #09080d;
 }
-.intro-preview .orbit-mark {
+.intro-stage::backdrop {
+  background: transparent;
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+.intro-canvas {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
-}
-.intro-preview .intro-skip {
-  position: static;
-  color: inherit;
-  padding: 4px;
-  border-color: currentColor;
-}
-.intro-preview .intro-skip:hover:not(:disabled) {
-  background: var(--paper);
-  color: var(--paperInk);
+  pointer-events: none;
 }
 .sample-link {
   margin-left: 6px;
@@ -2613,11 +2591,6 @@ pre {
 .desktop-brand,
 .sidebar-footer {
   position: relative;
-}
-.desktop-brand .intro-preview {
-  inset: 0 auto auto 100%;
-  width: 160px;
-  min-height: 40px;
 }
 .gen-message {
   min-width: 0;

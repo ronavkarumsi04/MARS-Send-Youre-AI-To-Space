@@ -16,7 +16,8 @@ import {
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { serveWorkbench } from "@mars/workbench";
+import { serveWorkbench, WorkbenchError } from "@mars/workbench";
+import shellManifest from "../package.json" with { type: "json" };
 import { buildShell } from "../scripts/build";
 import {
   canonicalPatchBytes,
@@ -47,7 +48,7 @@ function stopXvfb(child: ReturnType<typeof spawn> | undefined) {
 }
 
 test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
-  "Chromium welcome timeline releases art, focus and input on every handoff",
+  "Chromium welcome timeline covers the app and blocks input until reveal",
   async () => {
     const dir = await mkdtemp(join(tmpdir(), "mars-intro-"));
     try {
@@ -61,9 +62,13 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
         new URL("../src/renderer/shell.css", import.meta.url),
         join(dir, "shell.css"),
       );
+      await copyFile(
+        new URL("../assets/CommitMono-Regular.woff2", import.meta.url),
+        join(dir, "CommitMono-Regular.woff2"),
+      );
       await writeFile(
         join(dir, "index.html"),
-        `<!doctype html><link rel="stylesheet" href="./shell.css"><div id="app"><nav class="rail"><div class="desktop-brand"><button class="brand-mark">M</button></div></nav><div class="sidebar"><footer class="sidebar-footer">Workbench</footer></div><main class="main-pane"><header class="topbar"></header><div class="intro-slot" data-welcome-mark aria-hidden="true"></div><h1 id="welcome-heading" tabindex="-1">Welcome</h1><button class="task">Start</button><textarea>my draft</textarea></main></div><script type="module" src="./intro-lifecycle.js"></script>`,
+        `<!doctype html><link rel="stylesheet" href="./shell.css"><div id="app"><nav class="rail"><button class="brand-mark">M</button></nav><main class="main-pane"><button class="task">Start</button><textarea>my draft</textarea></main></div><script type="module" src="./intro-lifecycle.js"></script>`,
       );
       await writeFile(
         join(dir, "test.cjs"),
@@ -71,7 +76,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
       const {app,BrowserWindow}=require('electron');
       const timer=setTimeout(()=>app.exit(2),12000);
       app.whenReady().then(()=>{
-        const w=new BrowserWindow({webPreferences:{backgroundThrottling:false}});
+        const w=new BrowserWindow({width:1280,height:840,webPreferences:{backgroundThrottling:false}});
         w.on('page-title-updated',(_,title)=>{
           if(title==='PASS'||title.startsWith('FAIL:')){console.log(title);clearTimeout(timer);app.exit(title==='PASS'?0:1);}
         });
@@ -441,6 +446,12 @@ test.skipIf(!PACKAGED_ELECTRON)(
         "the bundled workbench to connect",
         20_000,
       );
+      await waitForCondition(
+        cdp,
+        "!document.querySelector('.intro-stage')",
+        "the opening intro to finish",
+        15_000,
+      );
       const describe = await cdp.evaluate<{
         ok: boolean;
         result?: { workspaceLabel: string };
@@ -647,6 +658,12 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
       const exportDirectory = join(workDir, "exports");
       await mkdir(exportDirectory);
       const api = createFixtureOperations(fixture);
+      const fixtureStart = api.start;
+      api.start = (context, params) => {
+        if (params.task_id === "pilot-version-probe")
+          throw new WorkbenchError("model_unavailable");
+        return fixtureStart(context, params);
+      };
       const fixtureInspect = api.inspect;
       api.inspect = async (context, taskId, includeContextMap) => {
         const task = await fixtureInspect(context, taskId);
@@ -748,6 +765,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
           env: {
             ...process.env,
             HOME: workDir,
+            MARS_PILOT_DIAGNOSTICS_URL: "https://pilot.example.test/report",
           },
         },
       );
@@ -760,6 +778,23 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
         "document.querySelectorAll('[data-session-id]').length >= 5",
         "live workbench sessions",
       );
+      expect(
+        await cdp.evaluate(`(async () => {
+          await window.marsPilotDiagnostics.request("enable");
+          const start = await window.marsWorkbench["tasks.start"]({
+            task_id: "pilot-version-probe",
+            expected_revision: 1,
+            approvals: { read: false, write: false, execute: false },
+          });
+          if (start.ok || start.error.kind !== "model_unavailable")
+            throw new Error("Expected the pilot model setup failure");
+          const { preview } = await window.marsPilotDiagnostics.request("preview");
+          return JSON.parse(preview);
+        })()`),
+      ).toMatchObject({
+        appVersion: shellManifest.version,
+        failures: { task_model_unavailable: 1 },
+      });
       if (PACKAGED_ELECTRON) {
         mainCdp = await CdpClient.connect(
           await waitForPageTarget(mainPort, 15_000, "node"),

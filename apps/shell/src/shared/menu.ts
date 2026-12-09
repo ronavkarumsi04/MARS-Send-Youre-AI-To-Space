@@ -13,6 +13,7 @@ export const MENU_ACTIONS = [
   "copy",
   "paste",
   "select-all",
+  "replay-intro",
 ] as const;
 export type MenuAction = (typeof MENU_ACTIONS)[number];
 

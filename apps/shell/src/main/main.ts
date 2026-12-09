@@ -12,6 +12,7 @@ import {
   session,
   shell,
 } from "electron";
+import shellManifest from "../../package.json" with { type: "json" };
 import { createAssistant } from "./assistant";
 import { explicitConnection, resolveConnection } from "./connection";
 import { createDesktop } from "./desktop";
@@ -22,6 +23,7 @@ import {
   registerBridge,
   registerIdeBridge,
   registerPatchHandoff,
+  registerPilotDiagnosticsBridge,
   registerTeamChatBridge,
   registerWelcomeBridge,
 } from "./ipc";
@@ -52,6 +54,8 @@ app.enableSandbox();
 const trustedOrigin = "mars-shell://app";
 const indexPage = `${trustedOrigin}/index.html`;
 const recoveryPage = `${trustedOrigin}/recovery.html`;
+const INTRO_STARTUP_TIMEOUT_MS = 10_000;
+const INTRO_PLAYBACK_TIMEOUT_MS = 10_000;
 let desktop: Awaited<ReturnType<typeof createDesktop>> | undefined;
 const teamChat = createDesktopTeamChat(process.env, () => {
   const root = desktop?.ideContext()?.root;
@@ -132,6 +136,12 @@ app.on("ready", async () => {
   const filePath = layoutPath(app.getPath("home"));
   const journal = createSetupJournal(
     join(app.getPath("userData"), "setup-journal.json"),
+    undefined,
+    {
+      endpoint: process.env.MARS_PILOT_DIAGNOSTICS_URL,
+      appVersion: shellManifest.version,
+      platform: process.platform,
+    },
   );
   void journal.mark("opened");
   const saved = await loadWindowLayout(filePath);
@@ -139,16 +149,101 @@ app.on("ready", async () => {
     title: managed ? "MARS" : "MARS Shell",
     width: saved.width,
     height: saved.height,
-    backgroundColor: "#101216",
+    show: !profile?.pending,
+    backgroundColor: profile?.pending ? "#09080d" : "#101216",
     webPreferences: {
       ...SHELL_WEB_PREFERENCES,
       preload: join(app.getAppPath(), managed ? "managed.cjs" : "preload.cjs"),
     },
   });
   mainWindow = window;
+  const showWindow = () => {
+    if (!window.isDestroyed() && !window.isVisible()) window.show();
+  };
+  const readyToPaint = profile?.pending
+    ? new Promise<void>((resolve) => window.once("ready-to-show", resolve))
+    : Promise.resolve();
+  let openingIntro = false;
+  let introActive = false;
+  let introTimeout: ReturnType<typeof setTimeout> | undefined;
+  let restoreMenu = () => {};
+  const endIntro = () => {
+    if (!introActive) return;
+    introActive = false;
+    openingIntro = false;
+    clearTimeout(introTimeout);
+    introTimeout = undefined;
+    if (!window.isDestroyed()) restoreMenu();
+  };
+  const beginIntro = () => {
+    if (introActive) return false;
+    introActive = true;
+    const menu = Menu.getApplicationMenu();
+    if (process.platform === "darwin") {
+      const items = menu?.items.map((item) => ({
+        item,
+        enabled: item.enabled,
+      }));
+      for (const { item } of items ?? []) item.enabled = false;
+      restoreMenu = () => {
+        for (const { item, enabled } of items ?? []) item.enabled = enabled;
+      };
+    } else {
+      const wasVisible = window.isMenuBarVisible();
+      window.setMenuBarVisibility(false);
+      restoreMenu = () => window.setMenuBarVisibility(wasVisible);
+    }
+    introTimeout = setTimeout(() => {
+      endIntro();
+      showWindow();
+    }, INTRO_STARTUP_TIMEOUT_MS);
+    return true;
+  };
+  window.webContents.on("before-input-event", (event) => {
+    if (introActive) event.preventDefault();
+  });
+  const showRecovery = () => {
+    endIntro();
+    if (profile?.pending) showWindow();
+  };
+  window.webContents.on("render-process-gone", showRecovery);
+  window.webContents.on("did-fail-load", (_event, _code, _msg, _url, main) => {
+    if (main) showRecovery();
+  });
+  window.on("closed", endIntro);
   const openRenderer = installRendererRecovery(window);
   const senderPolicy = { trustedOrigin, trustedContents: window.webContents };
-  if (profile) registerWelcomeBridge(ipcMain, profile, senderPolicy);
+  registerPilotDiagnosticsBridge(ipcMain, journal.pilot, senderPolicy);
+  if (profile)
+    registerWelcomeBridge(
+      ipcMain,
+      {
+        claim() {
+          if (!profile.claim()) return false;
+          openingIntro = true;
+          return true;
+        },
+        async present() {
+          const watchdog = introTimeout;
+          if (!introActive || !watchdog) return;
+          if (openingIntro) {
+            await readyToPaint;
+            if (introTimeout !== watchdog || window.isDestroyed()) return;
+            await window.webContents.capturePage().catch(() => {});
+            if (introTimeout !== watchdog) return;
+            openingIntro = false;
+            showWindow();
+          }
+          clearTimeout(watchdog);
+          introTimeout = setTimeout(endIntro, INTRO_PLAYBACK_TIMEOUT_MS);
+        },
+        async finish() {
+          endIntro();
+          await profile.finish();
+        },
+      },
+      senderPolicy,
+    );
   const ide = createIde({
     context: () => desktop?.ideContext(),
     copy: (text) => clipboard.writeText(text),
@@ -228,6 +323,7 @@ app.on("ready", async () => {
         bridge.reconnect,
         bridge.hasPendingLaunch,
         {
+          beginIntro,
           electron: {
             app,
             BrowserWindow,
@@ -248,6 +344,7 @@ app.on("ready", async () => {
     const { width, height } = window.getBounds();
     void saveWindowLayout(filePath, { width, height }).catch(() => {});
   });
+  if (profile?.pending) beginIntro();
   openRenderer();
 });
 

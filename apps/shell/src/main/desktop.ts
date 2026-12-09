@@ -23,6 +23,8 @@ import { HELP_REPLAY, HELP_SAMPLE } from "../shared/welcome";
 import { resolveDockerHost } from "./docker-host";
 import { resolveDockerPath } from "./docker-path";
 import {
+  type DockerImageCandidate,
+  dockerImageInspector,
   dockerPullOptions,
   ensureDockerImage,
   sandboxRefreshState,
@@ -32,17 +34,17 @@ import { desktopExtensionsMenu } from "./extensions";
 import { startLocalWorkbench } from "./local-workbench";
 import { hasRemovableKey } from "./model-key";
 import {
-  PROJECT_VERIFICATION_IMAGE,
+  PROJECT_VERIFICATION_IMAGES,
   projectChecksFile,
+  readProjectChecks,
   removeProjectChecks,
   saveProjectChecks,
-  suggestProjectChecks,
 } from "./project-verification";
 import { SHELL_WEB_PREFERENCES } from "./security";
 import type { DesktopChange } from "./session";
 import {
   seedVerificationExample,
-  VERIFICATION_IMAGE,
+  VERIFICATION_IMAGES,
 } from "./verification-example";
 import { verificationStateRoot } from "./verification-state";
 
@@ -88,6 +90,7 @@ export async function createDesktop(
     >;
     resources?: string;
     locateDocker?: typeof locateDocker;
+    beginIntro?: () => boolean;
   },
 ) {
   const { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, shell } =
@@ -160,7 +163,10 @@ export async function createDesktop(
     return true;
   };
 
-  const downloadSandbox = async (project: string, image: string) => {
+  const downloadSandbox = async (
+    project: string,
+    images: readonly DockerImageCandidate[],
+  ) => {
     docker = await locate();
     const { path: executable, host: dockerHost } = docker;
     const probeEnv = {
@@ -207,17 +213,23 @@ export async function createDesktop(
       });
       return;
     }
-    const outcome = await ensureDockerImage(image, run, async () => {
-      const answer = await dialog.showMessageBox(window, {
-        type: "question",
-        message: "Download the verification sandbox?",
-        detail: `Docker will pull this exact pinned image:\n${image}\nChecks run without network access.`,
-        buttons: ["Cancel", "Download"],
-        cancelId: 0,
-        defaultId: 0,
-      });
-      return answer.response === 1;
-    });
+    const references = images.map(({ reference }) => reference).join("\n");
+    const outcome = await ensureDockerImage(
+      images,
+      dockerImageInspector(executable, dockerHost),
+      (reference) => run(["pull", reference]),
+      async () => {
+        const answer = await dialog.showMessageBox(window, {
+          type: "question",
+          message: "Download the verification sandbox?",
+          detail: `Docker will try these pinned image references in order until one downloads:\n${references}\nChecks run without network access.`,
+          buttons: ["Cancel", "Download"],
+          cancelId: 0,
+          defaultId: 0,
+        });
+        return answer.response === 1;
+      },
+    );
     if (
       outcome === "cancelled" ||
       closing ||
@@ -264,7 +276,7 @@ export async function createDesktop(
             ? "Verification sandbox downloaded"
             : "Sandbox download failed",
       detail: !ok
-        ? "Make sure Docker is running and your connection can reach the image registry, then try again."
+        ? `Docker could not pull any of these pinned image references:\n${references}\nMake sure Docker is running and your connection can reach an image registry, then try again.`
         : status === "ready"
           ? "Approve Execute and select your checks when starting a task."
           : status === "busy"
@@ -274,27 +286,16 @@ export async function createDesktop(
   };
 
   let settingUpVerification = false;
-  const setupVerification = async (project: string, firstOpen = false) => {
+  const setupVerification = async (project: string) => {
     if (settingUpVerification || closing) return;
     settingUpVerification = true;
     try {
       if (project === verification.source || project === demo) {
-        if (!firstOpen) await downloadSandbox(project, VERIFICATION_IMAGE);
+        await downloadSandbox(project, VERIFICATION_IMAGES);
         return;
       }
       const current = await projectChecksFile(projectVerificationRoot, project);
-      if (firstOpen && current) return;
-      const proposal = await suggestProjectChecks(project);
       if (source !== project || closing || window.isDestroyed()) return;
-      if (!proposal && !current) {
-        if (!firstOpen)
-          await dialog.showMessageBox(window, {
-            message: "No supported verification checks found",
-            detail:
-              "Add a test, lint, or typecheck script to the root package.json and try again. Or open the built-in Verification Example.",
-          });
-        return;
-      }
       if (current) {
         const answer = await dialog.showMessageBox(window, {
           type: "question",
@@ -304,14 +305,14 @@ export async function createDesktop(
             "Cancel",
             "Check Sandbox",
             "Remove Checks",
-            ...(proposal ? ["Review Current Scripts"] : []),
+            "Import New Host Checks…",
           ],
           defaultId: 0,
           cancelId: 0,
         });
         if (source !== project || answer.response === 0) return;
         if (answer.response === 1) {
-          await downloadSandbox(project, PROJECT_VERIFICATION_IMAGE);
+          await downloadSandbox(project, PROJECT_VERIFICATION_IMAGES);
           return;
         }
         if (answer.response === 2) {
@@ -326,22 +327,39 @@ export async function createDesktop(
           return;
         }
       }
-      if (!proposal) return;
+      const file = await dialog.showOpenDialog(window, {
+        title: "Import host checks from outside the project",
+        filters: [{ name: "Host checks", extensions: ["json"] }],
+        properties: ["openFile"],
+      });
+      if (
+        source !== project ||
+        closing ||
+        window.isDestroyed() ||
+        file.canceled ||
+        !file.filePaths[0]
+      )
+        return;
+      const proposal = await readProjectChecks(project, file.filePaths[0]);
+      if (source !== project || closing || window.isDestroyed()) return;
       const selected = new Set<string>();
-      for (const { name, steps } of proposal.checks) {
-        const commands = steps
-          .map((step) => `${step.name}: ${JSON.stringify(step.command)}`)
-          .join("\n");
+      for (const { definition } of proposal.checks) {
         const answer = await dialog.showMessageBox(window, {
           type: "question",
-          message: `Use the ${name} script as a verification check?`,
-          detail: `${project}\n\n${commands}\n\nApprove only if you trust this project and the code these scripts invoke. Checks run in Docker, offline, without dependencies installed by MARS. Task changes can still alter the project’s tests.`,
+          message: `Use “${definition.label}” as a host check?`,
+          detail: `${project}\n\nCommand: ${JSON.stringify(definition.argv)}\n\nApprove only if you trust this check and its protected files. Make sure the command doesn’t rely on candidate-controlled tests or configuration. Checks run in Docker, offline, without dependencies installed by MARS.`,
           buttons: ["Cancel Setup", "Skip", "Use Check"],
           defaultId: 0,
           cancelId: 0,
         });
-        if (source !== project || closing || answer.response === 0) return;
-        if (answer.response === 2) selected.add(name);
+        if (
+          source !== project ||
+          closing ||
+          window.isDestroyed() ||
+          answer.response === 0
+        )
+          return;
+        if (answer.response === 2) selected.add(definition.id);
       }
       if (!selected.size) return;
       if (
@@ -358,11 +376,11 @@ export async function createDesktop(
         ))
       )
         throw new Error("Could not save checks");
-      await downloadSandbox(project, PROJECT_VERIFICATION_IMAGE);
+      await downloadSandbox(project, PROJECT_VERIFICATION_IMAGES);
     } catch {
       dialog.showErrorBox(
         "Verification setup failed",
-        "Could not finish verification setup. Use the Project menu to try again.",
+        "Could not set up host checks. Choose a valid checks JSON file with all protected source files outside the project.",
       );
     } finally {
       settingUpVerification = false;
@@ -386,7 +404,6 @@ export async function createDesktop(
       dialog.showErrorBox("Project unchanged", "Could not switch projects.");
       return;
     }
-    await setupVerification(selected, true);
   };
 
   const showModelSettings = () => {
@@ -504,7 +521,7 @@ export async function createDesktop(
           ? {
               ...(verificationState.reason
                 ? { verificationUnavailableReason: verificationState.reason }
-                : { image: VERIFICATION_IMAGE }),
+                : { images: VERIFICATION_IMAGES }),
               checksFile: verification.checksFile,
               verifiedExportsOnly: true,
             }
@@ -553,6 +570,10 @@ export async function createDesktop(
     copy: () => window.webContents.copy(),
     paste: () => window.webContents.paste(),
     "select-all": () => window.webContents.selectAll(),
+    "replay-intro": () => {
+      if (runtime.beginIntro?.() !== false)
+        window.webContents.send(HELP_REPLAY);
+    },
   };
   ipcMain.handle(MENU_CHANNEL, (event, payload: unknown) => {
     if (
@@ -641,7 +662,7 @@ export async function createDesktop(
           submenu: [
             {
               label: "Replay intro",
-              click: () => window.webContents.send(HELP_REPLAY),
+              click: menuActions["replay-intro"],
             },
             {
               label: "Explore sample run",

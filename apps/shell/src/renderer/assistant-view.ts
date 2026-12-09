@@ -293,7 +293,6 @@ export function renderAssistant(
                 "div",
                 {
                   class: "intro-slot",
-                  "data-welcome-mark": "",
                   "aria-hidden": "true",
                 },
                 h(doc, "div", { class: "orbit-mark" }),

@@ -10,8 +10,12 @@ import {
   PATCH_HANDOFF_CHANNEL,
   type PatchHandoffResult,
 } from "../shared/patch-handoff";
+import {
+  PILOT_DIAGNOSTICS_CHANNEL,
+  type PilotDiagnosticsApi,
+} from "../shared/pilot-diagnostics";
 import { TEAM_CHAT_CHANNEL } from "../shared/team-chat";
-import { INTRO_CLAIM, INTRO_SEEN } from "../shared/welcome";
+import { INTRO_CLAIM, INTRO_PRESENT, INTRO_SEEN } from "../shared/welcome";
 import type { createAssistant } from "./assistant";
 import type { Bridge } from "./bridge";
 import type { createIde } from "./ide";
@@ -63,12 +67,19 @@ function trustedSender(event: IpcEventLike, policy: SenderPolicy): boolean {
 
 export function registerWelcomeBridge(
   ipc: IpcMainLike,
-  profile: { claim(): boolean; finish(): Promise<void> },
+  profile: {
+    claim(): boolean;
+    present(): Promise<void>;
+    finish(): Promise<void>;
+  },
   options: SenderPolicy,
 ) {
   ipc.handle(
     INTRO_CLAIM,
     (event) => trustedSender(event, options) && profile.claim(),
+  );
+  ipc.handle(INTRO_PRESENT, (event) =>
+    trustedSender(event, options) ? profile.present() : undefined,
   );
   ipc.handle(INTRO_SEEN, (event) =>
     trustedSender(event, options) ? profile.finish() : undefined,
@@ -132,6 +143,29 @@ function requestPayload(
   )
     return undefined;
   return { method: record.method, params: record.params };
+}
+
+export function registerPilotDiagnosticsBridge(
+  ipc: IpcMainLike,
+  pilot: PilotDiagnosticsApi,
+  options: SenderPolicy,
+): void {
+  ipc.handle(PILOT_DIAGNOSTICS_CHANNEL, (event, payload) => {
+    if (!trustedSender(event, options)) return undefined;
+    if (payload === "preview" || payload === "enable" || payload === "disable")
+      return pilot.request(payload);
+    if (
+      payload &&
+      Object.getPrototypeOf(payload) === Object.prototype &&
+      Object.keys(payload).length === 1 &&
+      Object.hasOwn(payload, "send")
+    ) {
+      const { send } = payload as Record<string, unknown>;
+      if (typeof send === "string" && send.length <= 2048)
+        return pilot.request({ send });
+    }
+    return undefined;
+  });
 }
 
 export function registerBridge(

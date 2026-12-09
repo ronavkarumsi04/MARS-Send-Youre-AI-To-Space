@@ -78,21 +78,88 @@ test("a desktop launch without Docker on PATH adds the Docker Desktop fallback h
   ).toContain(fallback);
 });
 
+const primaryImage = { reference: "example@sha256:digest" };
+const mirrorImage = {
+  reference: "docker.io/library/example@sha256:digest",
+  localReference: "example@sha256:digest",
+};
+const sandboxImages = [primaryImage, mirrorImage];
+
 test("an already downloaded sandbox does not prompt or download again", async () => {
-  const calls: string[][] = [];
+  const calls: string[] = [];
   const status = await ensureDockerImage(
-    "example@sha256:digest",
-    async (args) => {
-      calls.push(args);
-      return true;
+    sandboxImages,
+    async (reference, localReference) => {
+      calls.push(reference);
+      expect(localReference).toBe(primaryImage.reference);
+      return reference === mirrorImage.reference;
+    },
+    async () => {
+      throw new Error("An installed image should not pull");
     },
     async () => {
       throw new Error("An installed image should not prompt");
     },
   );
   expect(status).toBe("present");
-  expect(calls).toEqual([["image", "inspect", "example@sha256:digest"]]);
+  expect(calls).toEqual(sandboxImages.map(({ reference }) => reference));
 });
+
+test.each([
+  { installed: "primary", expected: "present", pulls: [] },
+  {
+    succeeds: "primary",
+    expected: "downloaded",
+    pulls: [primaryImage.reference],
+  },
+  {
+    succeeds: "mirror",
+    expected: "downloaded",
+    pulls: sandboxImages.map(({ reference }) => reference),
+  },
+  {
+    expected: "failed",
+    pulls: sandboxImages.map(({ reference }) => reference),
+  },
+  { expected: "cancelled", pulls: [] },
+])(
+  "setup returns $expected after $pulls",
+  async ({ installed, succeeds, expected, pulls }) => {
+    const calls: string[] = [];
+    const status = await ensureDockerImage(
+      sandboxImages,
+      async (reference) => {
+        calls.push(`inspect ${reference}`);
+        return installed === "primary" && reference === primaryImage.reference;
+      },
+      async (reference) => {
+        calls.push(`pull ${reference}`);
+        return (
+          reference ===
+          (succeeds === "primary"
+            ? primaryImage.reference
+            : succeeds === "mirror"
+              ? mirrorImage.reference
+              : undefined)
+        );
+      },
+      async () => {
+        calls.push("confirm");
+        return expected !== "cancelled";
+      },
+    );
+    expect(status).toBe(expected);
+    expect(calls).toEqual(
+      installed
+        ? [`inspect ${primaryImage.reference}`]
+        : [
+            ...sandboxImages.map(({ reference }) => `inspect ${reference}`),
+            "confirm",
+            ...pulls.map((reference) => `pull ${reference}`),
+          ],
+    );
+  },
+);
 
 test("only stale sandbox readiness with no running tasks can be refreshed", async () => {
   const fixture = await loadFixtureData();
