@@ -2915,7 +2915,7 @@ export function createDesktopUI(host: DesktopHost) {
         el(
           "div",
           { class: "theme-options" },
-          ...(["light", "dark", "system"] as const).map((theme) => {
+          ...(["light", "dark", "mars", "system"] as const).map((theme) => {
             const b = button(
               "",
               () => {
@@ -2938,6 +2938,7 @@ export function createDesktopUI(host: DesktopHost) {
                 ? [el("span", { class: "theme-check" }, "✓")]
                 : []),
             );
+            b.setAttribute("data-focus", `appearance-${theme}`);
             b.setAttribute("aria-pressed", String(data.appearance === theme));
             return b;
           }),
@@ -3088,7 +3089,10 @@ export function createDesktopUI(host: DesktopHost) {
       data.mods.includes("midnight") ||
       (data.appearance === "system" &&
         host.matchMedia?.("(prefers-color-scheme: dark)").matches);
-    doc.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+    doc.documentElement.setAttribute(
+      "data-theme",
+      dark ? "dark" : data.appearance === "mars" ? "mars" : "light",
+    );
     root?.setAttribute(
       "class",
       `${data.mods.includes("compact") ? "compact" : ""} ${sidebarOpen ? "" : "sidebar-hidden"} ${host.marsMenu ? "with-menubar" : ""}`,

@@ -20,7 +20,7 @@ export type DesktopData = {
   bots: Bot[];
   sessions: LocalSession[];
   profile: { name: string; role: string };
-  appearance: "light" | "dark" | "system";
+  appearance: "light" | "dark" | "mars" | "system";
   mods: string[];
 };
 export const LOCAL_MODS = ["compact", "focus", "midnight"] as const;
@@ -98,7 +98,11 @@ export function parseDesktopData(raw: string | null): DesktopData {
       str(data.profile.role, 100)
     )
       base.profile = { name: data.profile.name, role: data.profile.role };
-    if (data.appearance === "dark" || data.appearance === "system")
+    if (
+      data.appearance === "dark" ||
+      data.appearance === "mars" ||
+      data.appearance === "system"
+    )
       base.appearance = data.appearance;
     if (Array.isArray(data.mods)) {
       const mods = data.mods;

@@ -82,3 +82,16 @@ test("a bot's instructions travel with the actual request, without empty boilerp
     taskPrompt({ ...bot, instructions: "Check tests" }, "Fix the bug"),
   ).toBe("Bot instructions:\nCheck tests\n\nRequest:\nFix the bug");
 });
+
+test("every appearance survives a saved-profile reload, including Mars", () => {
+  for (const appearance of ["light", "dark", "mars", "system"] as const) {
+    const data = defaultDesktopData();
+    data.appearance = appearance;
+    expect(parseDesktopData(serializeDesktopData(data)).appearance).toBe(
+      appearance,
+    );
+  }
+  expect(
+    parseDesktopData('{"version":1,"appearance":"unknown"}').appearance,
+  ).toBe("light");
+});
