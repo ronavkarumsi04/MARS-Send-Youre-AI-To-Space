@@ -7,7 +7,7 @@ import proof from "../../../documentation/evidence/live-openrouter-bugfix.json";
 import { prepareIntroProfile } from "../src/main/intro-profile";
 import { type IpcEventLike, registerWelcomeBridge } from "../src/main/ipc";
 import { createController } from "../src/renderer/controller";
-import { INTRO_CLAIM, INTRO_SEEN } from "../src/shared/welcome";
+import { INTRO_CLAIM, INTRO_PRESENT, INTRO_SEEN } from "../src/shared/welcome";
 import { ipcFixture } from "./ipc-fixture";
 import { findAll, MiniDocument } from "./mini-dom";
 import { fakeBridge, loadFixtureData, type RecordedCall } from "./test-utils";
@@ -17,12 +17,15 @@ test("fresh profile can claim once per launch, pending survives an ineligible la
   try {
     const profile = join(root, "new");
     const launch = await prepareIntroProfile(profile);
+    expect(launch.pending).toBe(true);
     expect(launch.claim()).toBe(true);
     expect(launch.claim()).toBe(false);
     const next = await prepareIntroProfile(profile);
     expect(next.claim()).toBe(true);
     await next.finish();
-    expect((await prepareIntroProfile(profile)).claim()).toBe(false);
+    const seen = await prepareIntroProfile(profile);
+    expect(seen.pending).toBe(false);
+    expect(seen.claim()).toBe(false);
     expect((await prepareIntroProfile(join(root, "another"))).claim()).toBe(
       true,
     );
@@ -43,13 +46,14 @@ test("fresh profile can claim once per launch, pending survives an ineligible la
   }
 });
 
-test("only the trusted main frame can claim or finish a welcome", async () => {
+test("only the trusted main frame can claim, present or finish a welcome", async () => {
   const ipc = new Map<
     string,
     (event: IpcEventLike, payload?: unknown) => unknown
   >();
   const { options, owner, otherWindow, childFrame } = ipcFixture();
   let claims = 0,
+    presents = 0,
     finishes = 0;
   registerWelcomeBridge(
     {
@@ -59,6 +63,9 @@ test("only the trusted main frame can claim or finish a welcome", async () => {
     },
     {
       claim: () => ++claims === 1,
+      present: async () => {
+        presents++;
+      },
       finish: async () => {
         finishes++;
       },
@@ -67,10 +74,13 @@ test("only the trusted main frame can claim or finish a welcome", async () => {
   );
   for (const frame of [childFrame, otherWindow]) {
     expect(ipc.get(INTRO_CLAIM)?.(frame)).toBe(false);
+    await ipc.get(INTRO_PRESENT)?.(frame);
     await ipc.get(INTRO_SEEN)?.(frame);
   }
-  expect([claims, finishes]).toEqual([0, 0]);
+  expect([claims, presents, finishes]).toEqual([0, 0, 0]);
   expect(ipc.get(INTRO_CLAIM)?.(owner)).toBe(true);
+  await ipc.get(INTRO_PRESENT)?.(owner);
+  expect(presents).toBe(1);
   await ipc.get(INTRO_SEEN)?.(owner);
   expect(finishes).toBe(1);
 });

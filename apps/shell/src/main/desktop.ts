@@ -88,6 +88,7 @@ export async function createDesktop(
     >;
     resources?: string;
     locateDocker?: typeof locateDocker;
+    beginIntro?: () => boolean;
   },
 ) {
   const { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, shell } =
@@ -553,6 +554,10 @@ export async function createDesktop(
     copy: () => window.webContents.copy(),
     paste: () => window.webContents.paste(),
     "select-all": () => window.webContents.selectAll(),
+    "replay-intro": () => {
+      if (runtime.beginIntro?.() !== false)
+        window.webContents.send(HELP_REPLAY);
+    },
   };
   ipcMain.handle(MENU_CHANNEL, (event, payload: unknown) => {
     if (
@@ -641,7 +646,7 @@ export async function createDesktop(
           submenu: [
             {
               label: "Replay intro",
-              click: () => window.webContents.send(HELP_REPLAY),
+              click: menuActions["replay-intro"],
             },
             {
               label: "Explore sample run",

@@ -33,7 +33,6 @@ import {
   type ShellState,
   type WorkspacePage,
 } from "./view";
-import type { WelcomePhase } from "./welcome-intro";
 
 const TEXT_MEDIA_TYPES = new Set(["application/json", "application/x-ndjson"]);
 const MAX_RENDERED_ARTIFACT_BYTES = 256 * 1024;
@@ -137,7 +136,6 @@ export function createController(
   extensions?: ExtensionsApi,
   scheduleRefresh?: (tick: () => void, delay: number) => () => void,
   patchHandoff?: PatchHandoffApi,
-  inspectWelcome?: (phase: WelcomePhase) => void,
   ideApi?: IdeApi,
 ) {
   const ide = createIdeController(doc, ideApi);
@@ -506,18 +504,6 @@ export function createController(
     );
     renderedTaskKey = nextTaskKey;
     root.replaceChildren(renderShell(doc, state));
-    inspectWelcome?.(
-      page !== "chat" ||
-        teamController.isOpen() ||
-        assistantState.sessions.length > 0 ||
-        assistantState.draft
-        ? "other"
-        : assistantState.loading
-          ? "loading"
-          : assistantLoaded
-            ? "welcome"
-            : "static",
-    );
     const library = libraryScroller();
     if (library && oldLibraryOffset !== undefined) {
       library.scrollTop = oldLibraryOffset;
