@@ -22,6 +22,7 @@ import {
   registerBridge,
   registerIdeBridge,
   registerPatchHandoff,
+  registerPilotDiagnosticsBridge,
   registerTeamChatBridge,
   registerWelcomeBridge,
 } from "./ipc";
@@ -132,6 +133,12 @@ app.on("ready", async () => {
   const filePath = layoutPath(app.getPath("home"));
   const journal = createSetupJournal(
     join(app.getPath("userData"), "setup-journal.json"),
+    undefined,
+    {
+      endpoint: process.env.MARS_PILOT_DIAGNOSTICS_URL,
+      appVersion: app.getVersion(),
+      platform: process.platform,
+    },
   );
   void journal.mark("opened");
   const saved = await loadWindowLayout(filePath);
@@ -148,6 +155,7 @@ app.on("ready", async () => {
   mainWindow = window;
   const openRenderer = installRendererRecovery(window);
   const senderPolicy = { trustedOrigin, trustedContents: window.webContents };
+  registerPilotDiagnosticsBridge(ipcMain, journal.pilot, senderPolicy);
   if (profile) registerWelcomeBridge(ipcMain, profile, senderPolicy);
   const ide = createIde({
     context: () => desktop?.ideContext(),

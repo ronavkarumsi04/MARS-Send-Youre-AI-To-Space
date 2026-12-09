@@ -1642,6 +1642,18 @@ pre {
 .settings-section > .button {
   margin-top: 19px;
 }
+.pilot-diagnostics-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+}
+.pilot-diagnostics-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
 .setting-row {
   display: flex;
   align-items: center;

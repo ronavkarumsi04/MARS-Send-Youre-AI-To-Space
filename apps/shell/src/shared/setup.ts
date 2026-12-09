@@ -1,4 +1,4 @@
-/** Local-only setup record: nothing here is sent off this device. */
+/** Local setup history, separate from the opt-in pilot report. */
 export const SETUP_MILESTONES = [
   "opened",
   "key_connected",
