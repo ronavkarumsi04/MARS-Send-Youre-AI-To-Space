@@ -189,7 +189,12 @@ export function isAllowedProviderBaseUrl(value: string): boolean {
   if (parsed.protocol === "https:") return true;
   if (parsed.protocol === "http:") {
     const host = parsed.hostname.toLowerCase();
-    return host === "localhost" || host === "127.0.0.1" || host === "::1";
+    return (
+      host === "localhost" ||
+      host === "127.0.0.1" ||
+      host === "::1" ||
+      host === "[::1]"
+    );
   }
   return false;
 }
