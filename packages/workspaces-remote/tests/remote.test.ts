@@ -640,7 +640,10 @@ describe("remote provider robustness (FAKE Agent Server)", () => {
             argv: ["bun", "test"],
             overlay: [],
             readonlyMounts: [
-              { source: "/tmp/approvals/deps/node_modules", target: "node_modules" },
+              {
+                source: "/tmp/approvals/deps/node_modules",
+                target: "node_modules",
+              },
             ],
             timeoutMs: 5000,
           }),

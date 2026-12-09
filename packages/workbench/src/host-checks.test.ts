@@ -94,9 +94,7 @@ test("loadHostChecks and resolveHostCheck resolve readonly_mounts, bind their di
         ...def.protected_files,
         { path: "vendor/protected.ts", source: pkgPath },
       ],
-      readonly_mounts: [
-        { path: "vendor", source: depsDir, sha256: digestA },
-      ],
+      readonly_mounts: [{ path: "vendor", source: depsDir, sha256: digestA }],
     }),
   ).rejects.toThrow("overlaps a protected file");
 });
