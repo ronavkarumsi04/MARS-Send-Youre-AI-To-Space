@@ -445,6 +445,12 @@ test.skipIf(!PACKAGED_ELECTRON)(
         "the bundled workbench to connect",
         20_000,
       );
+      await waitForCondition(
+        cdp,
+        "!document.querySelector('.intro-stage')",
+        "the opening intro to finish",
+        15_000,
+      );
       const describe = await cdp.evaluate<{
         ok: boolean;
         result?: { workspaceLabel: string };
