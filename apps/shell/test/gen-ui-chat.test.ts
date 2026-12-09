@@ -25,9 +25,12 @@ const decision = {
 test("the real provider path requests SSE, includes schemas and relays bounded deltas", async () => {
   const directory = await mkdtemp(join(tmpdir(), "mars-gen-stream-"));
   const chunks = ["**Hello**\n", card];
+  let endpoint: string | undefined;
+  let authorization: string | null = null;
   let body: {
     model?: string;
     stream?: boolean;
+    tools?: unknown;
     messages?: { role: string; content: string }[];
   } = {};
   const wire =
@@ -42,9 +45,11 @@ test("the real provider path requests SSE, includes schemas and relays bounded d
   const fetcher = spyOn(globalThis, "fetch").mockImplementation(
     Object.assign(
       async (
-        _url: Parameters<typeof fetch>[0],
+        url: Parameters<typeof fetch>[0],
         init?: Parameters<typeof fetch>[1],
       ) => {
+        endpoint = String(url);
+        authorization = new Headers(init?.headers).get("authorization");
         body = JSON.parse(String(init?.body));
         return new Response(wire, {
           headers: { "content-type": "text/event-stream" },
@@ -56,23 +61,31 @@ test("the real provider path requests SSE, includes schemas and relays bounded d
   try {
     const deltas: AssistantDelta[] = [];
     const turnId = randomUUID();
-    const result = await createAssistant({
+    const assistant = createAssistant({
       directory,
       context: () => ({ workspace: "project", key: "fixture-only" }),
-    }).call(
-      {
-        action: "send",
-        workspace,
-        id: randomUUID(),
-        text: "Review",
-        turnId,
-        consent: true,
-        seenMessages: 0,
-      },
-      (d) => deltas.push(d),
+    });
+    const request = {
+      action: "send",
+      workspace,
+      id: randomUUID(),
+      text: "Review",
+      turnId,
+      seenMessages: 0,
+    };
+    expect(await assistant.call({ ...request, consent: false })).toMatchObject({
+      ok: false,
+    });
+    expect(fetcher).not.toHaveBeenCalled();
+    const result = await assistant.call({ ...request, consent: true }, (d) =>
+      deltas.push(d),
     );
     expect(result.ok).toBe(true);
+    expect(endpoint).toBe("https://openrouter.ai/api/v1/chat/completions");
+    expect(authorization).toBe("Bearer fixture-only");
     expect(body.model).toBe("openai/gpt-4.1-mini");
+    expect(body.tools).toBeUndefined();
+    expect(fetcher).toHaveBeenCalledTimes(1);
     expect(body.stream).toBe(true);
     expect(body.messages?.[0]?.content).toContain("DiffViewer:");
     expect(body.messages?.[0]?.content).toContain("cannot read files");

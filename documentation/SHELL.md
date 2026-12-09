@@ -129,14 +129,4 @@ The development connection file is chosen by `--connection=PATH`, then `MARS_SHE
 
 ## Not in this build
 
-`tasks.checkpoint` / `tasks.restore`, evidence images, notification mailbox, Apple notarization or auto-updates, and an axe accessibility test. Default desktop verification does not use a live model.
-
-### Paid Chat live smoke test
-
-On Linux or macOS, supply a credited `OPENROUTER_API_KEY` in the environment and run:
-
-```sh
-MARS_LIVE_PAID_CHAT=1 bun test apps/shell/test/desktop-sandbox-refresh.test.ts -t 'live paid Chat'
-```
-
-This incurs real OpenRouter charges. It uses a disposable demo project, session-only key settings, and a paid task budget of $0.10. It sends Chat messages, runs a task until its output cap pauses it, removes the key and verifies resume is refused, reconnects the key, then checks Chat and resumes the saved task. The test uses the native settings IPC handler and a real workbench, not the Electron window UI.
+`tasks.checkpoint` / `tasks.restore`, evidence images, notification mailbox, Apple notarization or auto-updates, and an axe accessibility test. Automated desktop verification does not use a live model.
