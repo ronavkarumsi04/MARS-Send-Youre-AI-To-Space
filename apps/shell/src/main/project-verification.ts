@@ -40,7 +40,8 @@ const lockfileCandidates = [
 ] as const;
 const manifestLimit = 64 * 1024;
 const lockfileLimit = 16 * 1024 * 1024;
-const maxWorkspaceManifests = 64;
+// Host checks allow at most 64 protected_files: root package.json + optional lockfile + up to 62 workspace manifests.
+const maxWorkspaceManifests = 62;
 const pinnedImagePattern = /^[a-z0-9][a-z0-9._/:-]*@sha256:[a-f0-9]{64}$/;
 const digestPattern = /^[a-f0-9]{64}$/;
 const digest = (bytes: string | Buffer) =>
