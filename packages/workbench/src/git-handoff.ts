@@ -79,6 +79,7 @@ export function createGitHandoff(source: string) {
     const clean = async () =>
       (await git([
         ...filterOverrides,
+        ...(process.platform === "win32" ? [] : ["-c", "core.fileMode=true"]),
         "status",
         "--porcelain=v1",
         "--untracked-files=all",

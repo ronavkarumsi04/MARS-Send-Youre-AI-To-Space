@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  chmod,
   mkdtemp,
   readFile,
   realpath,
@@ -138,3 +139,23 @@ test("Git handoff does not execute a configured clean filter", async () => {
     expect(await Bun.file(join(source, "filter-ran")).exists()).toBe(false);
   });
 });
+
+test.skipIf(process.platform === "win32")(
+  "Git handoff refuses checkout-only executable bits even when Git ignores modes",
+  async () => {
+    await repository(async (source, git) => {
+      await writeFile(join(source, "helper.sh"), "#!/bin/sh\n");
+      git("add", "helper.sh");
+      git("commit", "--no-gpg-sign", "-m", "helper");
+      git("config", "core.fileMode", "false");
+      await chmod(join(source, "helper.sh"), 0o755);
+      expect(git("status", "--porcelain")).toBe("");
+      expect(
+        await createGitHandoff(source)("branch", async () => patch()),
+      ).toMatchObject({
+        status: "blocked",
+        reason: expect.stringContaining("dirty"),
+      });
+    });
+  },
+);
