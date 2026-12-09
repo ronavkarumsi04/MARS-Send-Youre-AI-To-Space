@@ -25,8 +25,7 @@ const decision = {
 test("the real provider path requests SSE, includes schemas and relays bounded deltas", async () => {
   const directory = await mkdtemp(join(tmpdir(), "mars-gen-stream-"));
   const chunks = ["**Hello**\n", card];
-  let endpoint: string | undefined;
-  let authorization: string | null = null;
+  const wireRequest: { endpoint?: string; authorization?: string | null } = {};
   let body: {
     model?: string;
     stream?: boolean;
@@ -48,8 +47,10 @@ test("the real provider path requests SSE, includes schemas and relays bounded d
         url: Parameters<typeof fetch>[0],
         init?: Parameters<typeof fetch>[1],
       ) => {
-        endpoint = String(url);
-        authorization = new Headers(init?.headers).get("authorization");
+        wireRequest.endpoint = String(url);
+        wireRequest.authorization = new Headers(init?.headers).get(
+          "authorization",
+        );
         body = JSON.parse(String(init?.body));
         return new Response(wire, {
           headers: { "content-type": "text/event-stream" },
@@ -81,8 +82,10 @@ test("the real provider path requests SSE, includes schemas and relays bounded d
       deltas.push(d),
     );
     expect(result.ok).toBe(true);
-    expect(endpoint).toBe("https://openrouter.ai/api/v1/chat/completions");
-    expect(authorization).toBe("Bearer fixture-only");
+    expect(wireRequest).toEqual({
+      endpoint: "https://openrouter.ai/api/v1/chat/completions",
+      authorization: "Bearer fixture-only",
+    });
     expect(body.model).toBe("openai/gpt-4.1-mini");
     expect(body.tools).toBeUndefined();
     expect(fetcher).toHaveBeenCalledTimes(1);
