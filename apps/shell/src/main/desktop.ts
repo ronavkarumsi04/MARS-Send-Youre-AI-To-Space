@@ -172,17 +172,22 @@ export async function createDesktop(
   const change = async (
     save: () => Promise<void>,
     kind: DesktopChange = "project",
-    options: { when?: () => Promise<boolean>; stopFirst?: boolean } = {},
+    options: {
+      when?: () => Promise<boolean>;
+      stopFirst?: boolean;
+      stopWorkbench?: boolean;
+    } = {},
   ) => {
+    const stopWorkbench = options.stopWorkbench ?? true;
     if (changing || closing) return false;
     changing = true;
     try {
       if (options.when && !(await options.when())) return false;
       if (closing) return false;
       if (kind !== "sandbox") chatLifetime.abort();
-      if (options.stopFirst) await workbench?.stop();
+      if (stopWorkbench && options.stopFirst) await workbench?.stop();
       await save();
-      if (!options.stopFirst) await workbench?.stop();
+      if (stopWorkbench && !options.stopFirst) await workbench?.stop();
     } catch {
       return false;
     } finally {
@@ -735,10 +740,14 @@ export async function createDesktop(
       if (!isSettingsSender(event)) return false;
       const providerId = resolveProviderId(rawProviderId);
       if (!providerId || !providerKeys[providerId]) return false;
-      return change(async () => {
-        activeChatProviderId = providerId;
-        await saveActiveChatProvider(preferencesFile, providerId);
-      }, "model");
+      return change(
+        async () => {
+          activeChatProviderId = providerId;
+          await saveActiveChatProvider(preferencesFile, providerId);
+        },
+        "model",
+        { stopWorkbench: false },
+      );
     },
   );
 
