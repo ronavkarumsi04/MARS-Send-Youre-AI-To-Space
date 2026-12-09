@@ -916,6 +916,27 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
           "document.body.textContent.includes('Save verified patch')",
         ),
       ).toBe(true);
+      const saveButton =
+        "Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='Save verified patch')";
+      const { x, y } = await cdp.evaluate<{ x: number; y: number }>(`(() => {
+        document.documentElement.dataset.theme = 'light';
+        const button = ${saveButton};
+        button.scrollIntoView({ block: 'center' });
+        const rect = button.getBoundingClientRect();
+        return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+      })()`);
+      const saveBackground = () =>
+        cdp?.evaluate<string>(
+          `getComputedStyle(${saveButton}).backgroundColor`,
+        );
+      const normalBackground = await saveBackground();
+      await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+      await waitForCondition(
+        cdp,
+        `${saveButton}.matches(':hover')`,
+        "hovered Save verified patch",
+      );
+      expect(await saveBackground()).toBe(normalBackground);
       await click("Save verified patch");
       await waitForCondition(
         cdp,
@@ -1099,6 +1120,17 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
       await waitForCondition(cdp, "!!window.marsUITest", "test renderer");
       await cdp.evaluate("window.marsUITest.ready");
       await cdp.evaluate(
+        "document.querySelector('[aria-label=Settings]').click()",
+      );
+      expect(
+        await cdp.evaluate(
+          "document.querySelector('.settings-section').textContent.includes('OpenRouter bills Chat usage separately from task budgets.')",
+        ),
+      ).toBe(true);
+      await cdp.evaluate(
+        "document.querySelector('.rail [aria-label=\"New session\"]').click()",
+      );
+      await cdp.evaluate(
         `(()=>{const i=document.querySelector('.composer-input');i.value='Keep this unsaved prompt';i.dispatchEvent(new Event('input',{bubbles:true}));window.marsUITest.changeProject('first-project');})()`,
       );
       await waitForCondition(
@@ -1237,6 +1269,32 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
           "document.querySelector('.verification-state')?.textContent",
         ),
       ).toBe("verified");
+
+      await cdp.evaluate(
+        "Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Commit to Git branch').click()",
+      );
+      await waitForCondition(
+        cdp,
+        "document.querySelector('.notice')?.textContent.includes('Committed verified patch to mars/verified-1')",
+        "Git branch handoff result",
+      );
+      await cdp.evaluate(
+        "Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Push and open pull request').click()",
+      );
+      await waitForCondition(
+        cdp,
+        "document.querySelector('.notice')?.textContent.includes('https://github.com/fixture/repo/compare/')",
+        "manual PR handoff instructions",
+      );
+      expect(await cdp.evaluate("window.marsUITest.handoffs")).toEqual(
+        ["branch", "pull_request"].map((action) => ({
+          action,
+          task_id: "fixture-completed-verified",
+          expected_revision: "fixture-r5",
+          expected_patch_sha256:
+            "8590e49d2fdd2604026bdc73975697b8f8edb871ee321bae0d6c69ec4eda0a47",
+        })),
+      );
 
       await cdp.evaluate(
         `document.querySelector('[data-session-id="fixture-pending"]').click()`,

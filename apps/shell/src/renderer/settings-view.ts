@@ -90,9 +90,9 @@ export function renderSettings(
         "key",
       ),
       row(
-        model.activeProvider && !model.activeProvider.free
-          ? `Chat model (${activeProviderLabel} · ${model.activeProvider.model})`
-          : `Chat model (${activeProviderLabel} free route)`,
+        !model.activeProvider || model.activeProvider.id === "openrouter"
+          ? "Chat model (OpenRouter paid model)"
+          : `Chat model (${activeProviderLabel} · ${model.activeProvider.model})`,
         health === "unchecked"
           ? "Checked on your next chat message"
           : `${HEALTH_LABEL[health]}${model.health?.at ? ` · ${date(model.health.at)}` : ""}`,
@@ -195,7 +195,7 @@ export function renderSettings(
           model.canConfigure === true
             ? model.configured
               ? `MARS has API key(s) configured (${configuredNames ?? activeProviderLabel}). Saving checks the format only; no request is sent just to test a key.`
-              : "Add API keys for OpenRouter, OpenAI, Anthropic, Grok (xAI), DeepSeek, or other providers to power chat and agent tasks."
+              : "Add API keys for OpenRouter, OpenAI, Anthropic, Grok (xAI), DeepSeek, or other providers to power paid Chat and agent tasks."
             : model.canConfigure === false
               ? "This app is attached to a workbench. Set OPENROUTER_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY, XAI_API_KEY, or DEEPSEEK_API_KEY in the environment that launches MARS, then restart the app."
               : "Connect to your workbench to check model settings. In the installed app, you can also use Project → Model Settings.",

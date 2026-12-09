@@ -9,6 +9,7 @@ import type {
   AssistantProviderInfo,
   AssistantSession,
 } from "../shared/assistant";
+import { CHAT_CONSENT_LABEL, CHAT_MODEL_ID } from "../shared/chat-model";
 import {
   HEALTH_LABEL,
   type ModelHealth,
@@ -66,17 +67,17 @@ export function renderAssistant(
 ): ShellElement {
   const providerLabel = state.activeProvider?.label ?? "OpenRouter";
   const providerRoute = state.activeProvider
-    ? state.activeProvider.free
-      ? "Free"
+    ? state.activeProvider.id === "openrouter"
+      ? "Paid"
       : state.activeProvider.model
-    : "Free";
+    : "Paid";
   const validation =
     state.validation === "key" && !state.configured
       ? state.canConfigure === false
         ? "Set an API key (for example OPENROUTER_API_KEY, OPENAI_API_KEY, or ANTHROPIC_API_KEY) and restart the attached app to start chatting."
         : "Connect a model to start chatting."
       : state.validation === "consent" && state.configured && !state.consent
-        ? `Allow this conversation to be sent to ${providerLabel}, then send your message.`
+        ? `Allow this conversation to be sent to ${providerLabel} and approve paid Chat usage before sending.`
         : undefined;
   const error = state.error ?? validation;
   const connect = action(
@@ -105,7 +106,7 @@ export function renderAssistant(
           : !state.configured || !state.onInteraction
             ? "Connect a model to send a response."
             : !state.consent
-              ? `Allow sharing this chat with ${providerLabel} to send a response.`
+              ? "Approve sharing this conversation and paid Chat usage to respond."
               : undefined,
         state.cardDrafts ?? new Map(),
         (i) => state.onInteraction?.(i),
@@ -154,9 +155,13 @@ export function renderAssistant(
   );
   send.disabled =
     state.busy || state.loading || !state.configured || !state.consent;
+  const consentLabel =
+    !state.activeProvider || state.activeProvider.id === "openrouter"
+      ? CHAT_CONSENT_LABEL
+      : `Send this conversation to ${providerLabel} and approve paid Chat usage`;
   const consent = h(doc, "input", {
     type: "checkbox",
-    "aria-label": `Share this chat with ${providerLabel}`,
+    "aria-label": consentLabel,
     "data-focus-key": "chat-consent",
   });
   consent.checked = state.consent;
@@ -463,9 +468,9 @@ export function renderAssistant(
             "label",
             { class: "chat-cost" },
             consent,
-            state.activeProvider && !state.activeProvider.free
-              ? `Send this conversation to ${providerLabel} (${state.activeProvider.model})`
-              : `Send this conversation to ${providerLabel}’s free model route`,
+            !state.activeProvider || state.activeProvider.id === "openrouter"
+              ? CHAT_CONSENT_LABEL
+              : `Send this conversation to ${providerLabel} and approve paid Chat usage`,
           )
         : null,
       state.configured
@@ -473,7 +478,7 @@ export function renderAssistant(
             doc,
             "p",
             { class: "composer-footnote", "data-cost-note": "chat" },
-            "Chat costs nothing: the free route has shared rate limits and daily caps. Paid models are only used by tasks you approve, within each task’s budget.",
+            `Chat uses ${state.activeProvider?.model ?? CHAT_MODEL_ID}. ${providerLabel} bills your key separately from task budgets.`,
           )
         : null,
       h(

@@ -1,3 +1,5 @@
+import { CHAT_MODEL_ID } from "./chat-model";
+
 export const DESKTOP_MODEL_CHANNEL = "mars-shell:desktop-model";
 export const WORKBENCH_CHANGED = "mars-shell:workbench-changed";
 
@@ -32,8 +34,8 @@ export const DESKTOP_PROVIDERS: readonly DesktopProviderSpec[] = [
     keyPageHost: "openrouter.ai/settings/keys",
     placeholder: "sk-or-v1-…",
     keyHint: "Check your key: it must start with sk-or-v1-.",
-    defaultModel: "openrouter/free",
-    freeRoute: true,
+    defaultModel: CHAT_MODEL_ID,
+    freeRoute: false,
   },
   {
     id: "openai",

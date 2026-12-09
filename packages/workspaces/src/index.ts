@@ -12,6 +12,7 @@ export type { ResolvedDockerConfig } from "./sandbox";
 export {
   buildDockerRunArgs,
   createDockerSandbox,
+  isSafeReadonlyMountTarget,
   isValidArgv,
   resolveDockerConfig,
 } from "./sandbox";
@@ -50,6 +51,7 @@ export type {
   LocalWorkspaceProviderOptions,
   PatchExportResult,
   RequestContext,
+  SandboxReadonlyMount,
   SandboxRunner,
   SandboxRunRequest,
   SandboxRunResult,

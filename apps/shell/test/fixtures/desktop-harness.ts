@@ -47,6 +47,7 @@ for (let i = 0; i < 3; i++) {
 const artifactCalls: Record<string, number> = {};
 const eventCursors: (string | undefined)[] = [];
 const starts: ParamsFor<"tasks.start">[] = [];
+const handoffs: ParamsFor<"tasks.gitHandoff">[] = [];
 
 const sent: AssistantRequest[] = [];
 let delta: ((value: AssistantDelta) => void) | undefined;
@@ -134,7 +135,7 @@ const bridge = {
       result: {
         scope: { owner_id: "test", project_id: project },
         workspaceLabel: project,
-        capabilities: { execute: false, checkpoint: false },
+        capabilities: { execute: false, checkpoint: false, git_handoff: true },
         policy: { allow_paid: true, allow_screen_capture: false },
         ...(!legacyPricing
           ? {
@@ -194,6 +195,25 @@ const bridge = {
     task.status = "running";
     return { ok: true, result: structuredClone(task) };
   },
+  "tasks.gitHandoff": async (params: ParamsFor<"tasks.gitHandoff">) => {
+    handoffs.push(structuredClone(params));
+    return {
+      ok: true,
+      result: {
+        status: "committed",
+        branch: "mars/verified-1",
+        commit: "a".repeat(40),
+        publication:
+          params.action === "branch"
+            ? { status: "local" }
+            : {
+                status: "manual",
+                instructions:
+                  "Branch pushed. Open a pull request at https://github.com/fixture/repo/compare/main...mars%2Fverified-1?expand=1",
+              },
+      },
+    };
+  },
 } as unknown as ShellBridge;
 const ui = createDesktopUI({
   document,
@@ -212,6 +232,7 @@ declare global {
       artifactCalls: typeof artifactCalls;
       eventCursors: typeof eventCursors;
       starts: typeof starts;
+      handoffs: typeof handoffs;
       setPaidOutputRate(value: number): void;
       useLegacyHost(): void;
       legacyFallbacks: number;
@@ -229,6 +250,7 @@ window.marsUITest = {
   artifactCalls,
   eventCursors,
   starts,
+  handoffs,
   get legacyFallbacks() {
     return legacyFallbacks;
   },

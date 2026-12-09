@@ -37,6 +37,22 @@ const SAFE_LABEL_PATTERN = /^[A-Za-z0-9._-]+$/;
 
 export const MAX_COMMAND_ARGS = 256;
 export const MAX_COMMAND_ARG_BYTES = 4096;
+export const MAX_READONLY_MOUNTS = 16;
+
+export function isSafeReadonlyMountTarget(target: unknown): target is string {
+  if (
+    typeof target !== "string" ||
+    target.length === 0 ||
+    Buffer.byteLength(target, "utf8") > 1024 ||
+    !/^[A-Za-z0-9._/-]+$/.test(target) ||
+    target.startsWith("/") ||
+    target.endsWith("/")
+  )
+    return false;
+  return target
+    .split("/")
+    .every((segment) => segment !== "" && segment !== "." && segment !== "..");
+}
 
 export function isValidArgv(argv: unknown): argv is readonly string[] {
   return (
@@ -99,6 +115,30 @@ export function buildDockerRunArgs(
   ) {
     throw new TypeError("Invalid output limit");
   }
+  const readonlyMounts = request.readonlyMounts ?? [];
+  if (readonlyMounts.length > MAX_READONLY_MOUNTS) {
+    throw new TypeError("Too many readonly mounts");
+  }
+  const seenTargets: string[] = [];
+  for (const mount of readonlyMounts) {
+    if (!isSafeDockerWorkspacePath(mount.source)) {
+      throw new TypeError("Unsafe Docker readonly mount source path");
+    }
+    if (!isSafeReadonlyMountTarget(mount.target)) {
+      throw new TypeError("Unsafe Docker readonly mount target path");
+    }
+    if (
+      seenTargets.some(
+        (existing) =>
+          existing === mount.target ||
+          existing.startsWith(`${mount.target}/`) ||
+          mount.target.startsWith(`${existing}/`),
+      )
+    ) {
+      throw new TypeError("Overlapping Docker readonly mount target paths");
+    }
+    seenTargets.push(mount.target);
+  }
   const args = ["run", "--rm", "--pull=never", "--name", containerName];
   for (const [key, value] of Object.entries(request.labels).sort(([a], [b]) =>
     compareStrings(a, b),
@@ -135,6 +175,14 @@ export function buildDockerRunArgs(
     `/tmp:rw,noexec,nosuid,nodev,size=${resolved.tmpfsBytes}`,
     "--mount",
     `type=bind,src=${request.workspaceDir},dst=/workspace`,
+  );
+  for (const mount of readonlyMounts) {
+    args.push(
+      "--mount",
+      `type=bind,src=${mount.source},dst=/workspace/${mount.target},readonly`,
+    );
+  }
+  args.push(
     "--workdir",
     "/workspace",
     "--env",

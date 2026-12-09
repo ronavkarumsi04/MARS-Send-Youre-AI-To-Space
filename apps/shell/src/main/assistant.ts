@@ -13,6 +13,7 @@ import {
   type AssistantResult,
   type AssistantSession,
 } from "../shared/assistant";
+import { CHAT_MODEL_ID } from "../shared/chat-model";
 import type { ModelHealth, ProviderIssue, SetupSummary } from "../shared/setup";
 import { readHistory, saveTurn } from "./assistant-history";
 import { type ActiveChatProviderTarget, detectApiKeyInText } from "./model-key";
@@ -84,9 +85,7 @@ function failureMessage(
   }
   switch (issue) {
     case "rate_limited":
-      return target.free
-        ? `${name}’s free route is rate-limited right now. Free models have per-minute and daily request caps shared with your key. Your draft is kept; retry shortly.`
-        : `${name} rate-limited this request. Your draft is kept; retry shortly.`;
+      return `This ${name} model is rate-limited right now. Your draft is kept; retry shortly.`;
     case "auth_failed":
       return `${name} rejected this API key. Your draft is kept. Replace the key under Settings → Model connection.`;
     case "credits":
@@ -94,9 +93,7 @@ function failureMessage(
     case "network":
       return `Could not reach ${name}. Your draft is kept. Check your connection, then retry.`;
     case "unavailable":
-      return target.free
-        ? "The free model did not return a reply. Your draft is kept. Retry, or check Settings → Setup diagnostics if this keeps happening."
-        : `${name} did not return a reply. Your draft is kept. Retry, or check Settings → Setup diagnostics if this keeps happening.`;
+      return "The Chat model did not return a reply. Your draft is kept. Retry, or check Settings → Setup diagnostics if this keeps happening.";
   }
 }
 
@@ -112,8 +109,8 @@ function resolveTarget(context: Context): ActiveChatProviderTarget | undefined {
     kind: "openai-compatible",
     baseUrl: "https://openrouter.ai/api/v1",
     apiKeyEnv: "OPENROUTER_API_KEY",
-    model: "openrouter/free",
-    free: true,
+    model: CHAT_MODEL_ID,
+    free: false,
     key: context.key,
   };
 }
@@ -147,7 +144,11 @@ async function complete(
     id: target.model,
     providerId: target.id,
     model: target.model,
-    capabilities: { tools: false, vision: false, contextWindow: 128_000 },
+    capabilities: {
+      tools: false,
+      vision: false,
+      contextWindow: target.model === CHAT_MODEL_ID ? 1_047_576 : 128_000,
+    },
     pricing: { free: target.free },
   };
   const baseFetch = fetchImpl ?? fetch;

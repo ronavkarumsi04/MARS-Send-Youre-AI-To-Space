@@ -97,6 +97,54 @@ test("native describe forwards paid-pricing opt-in over real loopback RPC withou
   }
 });
 
+test("Git handoff forwards the review binding and rejects a renderer-supplied destination", async () => {
+  const data = await loadFixtureData();
+  const params = {
+    task_id: "fixture-completed-verified",
+    expected_revision: "r1",
+    expected_patch_sha256: "a".repeat(64),
+    action: "pull_request",
+  };
+  const api = createFixtureOperations(data);
+  const received: unknown[] = [];
+  api.gitHandoff = async (_context, request) => {
+    received.push(request);
+    return {
+      status: "committed",
+      branch: "mars/verified-1",
+      commit: "a".repeat(40),
+      publication: {
+        status: "opened",
+        url: "https://github.com/example/repo/pull/1",
+      },
+    };
+  };
+  const server = serveWorkbench({ api, token: TOKEN, port: 0 });
+  try {
+    const bridge = createBridge({
+      transport: createLoopbackTransport({
+        url: `http://127.0.0.1:${server.port}`,
+        token: TOKEN,
+      }),
+      connectionScope: data.describe.scope,
+    });
+    expect(
+      await bridge.call("tasks.gitHandoff", {
+        ...params,
+        review_destination: "/other",
+      }),
+    ).toMatchObject({ ok: false, error: { kind: "protocol" } });
+    expect(received).toEqual([]);
+    expect(await bridge.call("tasks.gitHandoff", params)).toMatchObject({
+      ok: true,
+      result: { publication: { status: "opened" } },
+    });
+    expect(received).toEqual([params]);
+  } finally {
+    await server.stop(true);
+  }
+});
+
 async function runningServer(data: FixtureData, token = TOKEN) {
   const server = serveWorkbench({
     api: createFixtureOperations(data),

@@ -9,12 +9,14 @@ import {
 } from "../gen-ui/useGenUIActions";
 import { CATALOG } from "../runtime/extension-catalog";
 import type { AssistantApi, AssistantSession } from "../shared/assistant";
+import { CHAT_CONSENT_LABEL, CHAT_MODEL_ID } from "../shared/chat-model";
 import type { IdeApi } from "../shared/ide";
 import type { MenuAction, MenuApi } from "../shared/menu";
 import type {
   DescribeResult,
   DiffResult,
   InspectResult,
+  ParamsFor,
   ResultFor,
   ShellBridge,
 } from "../shared/methods";
@@ -452,9 +454,16 @@ export function createDesktopUI(host: DesktopHost) {
       const bridge = host.marsWorkbench;
       if (bridge) {
         const [d, t] = await Promise.all([
-          bridge["workbench.describe"]({ include_paid_models: true }).then(
-            (result) => (result.ok ? result : bridge["workbench.describe"]({})),
-          ),
+          bridge["workbench.describe"]({
+            include_paid_models: true,
+            include_git_handoff: true,
+          }).then(async (result) => {
+            if (result.ok) return result;
+            const pricing = await bridge["workbench.describe"]({
+              include_paid_models: true,
+            });
+            return pricing.ok ? pricing : bridge["workbench.describe"]({});
+          }),
           bridge["tasks.list"]({}),
         ]);
         if (disposed || generation !== workspaceGeneration) return;
@@ -824,7 +833,7 @@ export function createDesktopUI(host: DesktopHost) {
     }
     if (mode === "chat" && !chatConsent) {
       notice =
-        "Allow this message and chat history to be sent to your model before sending.";
+        "Approve sharing this conversation and paid Chat usage before sending.";
       render();
       return;
     }
@@ -1887,7 +1896,7 @@ export function createDesktopUI(host: DesktopHost) {
       mode === "task"
         ? el("div", {}, permissions(), modelControls())
         : checkbox(
-            "Send this message and chat history to my model",
+            CHAT_CONSENT_LABEL,
             chatConsent,
             (v) => {
               chatConsent = v;
@@ -1901,7 +1910,7 @@ export function createDesktopUI(host: DesktopHost) {
         { class: "composer-hint" },
         mode === "task"
           ? "Runs locally with your permissions · $5 budget · 10 minute limit"
-          : "Chat uses your connected model. No file or tool access.",
+          : `Chat uses ${CHAT_MODEL_ID}. OpenRouter bills your key separately from task budgets. No file or tool access.`,
         el("span", {}, "Ctrl / ⌘ + Enter"),
       ),
     );
@@ -1953,7 +1962,7 @@ export function createDesktopUI(host: DesktopHost) {
                         : !configured
                           ? "Connect a model to send a response."
                           : !chatConsent
-                            ? "Allow sharing this chat with your model to send a response."
+                            ? "Approve sharing this conversation and paid Chat usage to respond."
                             : undefined,
                       chatCards,
                       (action) => void interact(action),
@@ -2268,6 +2277,87 @@ export function createDesktopUI(host: DesktopHost) {
       render();
     }
   }
+  async function gitHandoff(action: ParamsFor<"tasks.gitHandoff">["action"]) {
+    const t = task();
+    const view = verification;
+    const handoff = host.marsWorkbench?.["tasks.gitHandoff"];
+    if (
+      !t ||
+      busy ||
+      !workbenchAvailable ||
+      !description?.capabilities.git_handoff ||
+      view?.state !== "verified" ||
+      !view.candidate ||
+      !view.patch_sha256 ||
+      !handoff
+    )
+      return;
+    const generation = workspaceGeneration;
+    busy = true;
+    notice =
+      action === "branch"
+        ? "Creating a Git branch…"
+        : "Publishing a Git branch and opening a pull request…";
+    render();
+    try {
+      const response = await handoff({
+        task_id: t.task_id,
+        expected_revision: view.candidate.revision,
+        expected_patch_sha256: view.patch_sha256,
+        action,
+      });
+      if (generation !== workspaceGeneration) return;
+      if (!response.ok) throw new Error(response.error.message);
+      const result = response.result;
+      if (result.status === "blocked") {
+        notice = result.reason;
+      } else {
+        notice = `Committed verified patch to ${result.branch} (${result.commit.slice(0, 8)}). Your checked-out branch is unchanged.`;
+        if (result.publication.status === "opened")
+          notice += ` Pull request: ${result.publication.url}`;
+        else if (result.publication.status === "manual")
+          notice += ` ${result.publication.instructions}`;
+      }
+    } catch (error) {
+      if (generation === workspaceGeneration)
+        notice =
+          error instanceof Error
+            ? error.message
+            : "Could not hand off the verified patch to Git.";
+    } finally {
+      busy = false;
+      render();
+    }
+  }
+  function gitHandoffActions() {
+    if (
+      !workbenchAvailable ||
+      !description?.capabilities.git_handoff ||
+      !host.marsWorkbench?.["tasks.gitHandoff"] ||
+      verification?.state !== "verified" ||
+      !verification.candidate ||
+      !verification.patch_sha256
+    )
+      return null;
+    return el(
+      "div",
+      { class: "stack" },
+      button(
+        "Commit to Git branch",
+        () => void gitHandoff("branch"),
+        "button",
+        undefined,
+        busy,
+      ),
+      button(
+        "Push and open pull request",
+        () => void gitHandoff("pull_request"),
+        "button",
+        undefined,
+        busy,
+      ),
+    );
+  }
   function detailPanel() {
     const t = task();
     return el(
@@ -2395,6 +2485,7 @@ export function createDesktopUI(host: DesktopHost) {
                         "button primary",
                       )
                     : null,
+                  gitHandoffActions(),
                 ),
       ),
       t
@@ -2840,7 +2931,7 @@ export function createDesktopUI(host: DesktopHost) {
         el(
           "p",
           { class: "muted" },
-          "Connect OpenRouter, OpenAI, Anthropic, Grok (xAI), DeepSeek, or other providers for chat and agent sessions. Keys stay in the native desktop app, never in browser storage.",
+          "Connect OpenRouter, OpenAI, Anthropic, Grok (xAI), DeepSeek, or other providers for paid Chat and agent sessions. Providers bill Chat usage separately from task budgets. Keys stay in the native desktop app, never in browser storage.",
         ),
         el(
           "div",

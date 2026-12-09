@@ -470,6 +470,9 @@ async function runHostTestCheck(
         argv: definition.argv,
         overlay: resolved.overlay,
         exclude: definition.exclude_paths,
+        ...(resolved.readonlyMounts.length > 0
+          ? { readonlyMounts: resolved.readonlyMounts }
+          : {}),
         timeoutMs,
         signal: controller.signal,
       }),
