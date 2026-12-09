@@ -36,6 +36,7 @@ import {
 } from "../../../apps/shell/src/main/verification-example";
 import { MarsClient } from "../../../apps/vscode/src/client";
 import { HttpRpcTransport } from "../../../apps/vscode/src/rpc";
+import { loadHostChecks, resolveHostCheck } from "./host-checks";
 import { createWorkbenchService } from "./service";
 
 const cleanup: (() => Promise<unknown>)[] = [];
@@ -1359,6 +1360,46 @@ test("a missing protected host fixture does not block tasks that don't select th
   await eventually(
     () => client.inspect(created.task_id),
     (current) => current.status === "completed",
+  );
+});
+
+test("host checks re-resolve retargeted fixtures without trusting checkout files", async () => {
+  const f = await fixture();
+  const checksFile = join(f.base, "checks.json");
+  const link = join(f.base, "check.sh");
+  const first = join(f.base, "first.sh");
+  const second = join(f.base, "second.sh");
+  await writeFile(first, "exit 0");
+  await writeFile(second, "exit 1");
+  await symlink(first, link, "file");
+  await writeFile(
+    checksFile,
+    JSON.stringify({
+      schema_version: 1,
+      checks: [
+        {
+          id: "linked-fixture",
+          label: "Linked fixture",
+          argv: ["sh", ".mars-check.sh"],
+          protected_files: [{ path: ".mars-check.sh", source: "check.sh" }],
+        },
+      ],
+    }),
+  );
+  const [definition] = await loadHostChecks(checksFile, f.source);
+  if (!definition) throw new Error("Missing host check");
+  const original = await resolveHostCheck(definition);
+  await rm(link);
+  await symlink(second, link, "file");
+  const changed = await resolveHostCheck(definition);
+  expect(changed.sha256).not.toBe(original.sha256);
+  expect(changed.overlay).toEqual([
+    { path: ".mars-check.sh", data: new TextEncoder().encode("exit 1") },
+  ]);
+  await rm(link);
+  await symlink(join(f.source, "baseline.txt"), link, "file");
+  await expect(resolveHostCheck(definition)).rejects.toThrow(
+    "must be outside the checkout",
   );
 });
 

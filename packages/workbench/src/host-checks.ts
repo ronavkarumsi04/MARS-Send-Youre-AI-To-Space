@@ -79,6 +79,11 @@ export interface ResolvedHostCheck {
 const sha256 = (data: Uint8Array | string) =>
   createHash("sha256").update(data).digest("hex");
 
+const sourceResolvers = new WeakMap<
+  HostCheckDefinition,
+  (path: string) => Promise<string>
+>();
+
 /** Reads a host checks file; relative `source` paths resolve against the file's directory. */
 export async function loadHostChecks(
   file: string,
@@ -110,15 +115,20 @@ export async function loadHostChecks(
     JSON.parse(await readFile(await privatePath(file), "utf8")),
   );
   return Promise.all(
-    parsed.checks.map(async (check) => ({
-      ...check,
-      protected_files: await Promise.all(
-        check.protected_files.map(async (entry) => ({
-          path: entry.path,
-          source: await privatePath(resolve(dirname(file), entry.source), true),
-        })),
-      ),
-    })),
+    parsed.checks.map(async (check) => {
+      const definition = {
+        ...check,
+        protected_files: await Promise.all(
+          check.protected_files.map(async (entry) => {
+            const source = resolve(dirname(file), entry.source);
+            await privatePath(source, true);
+            return { path: entry.path, source };
+          }),
+        ),
+      };
+      sourceResolvers.set(definition, privatePath);
+      return definition;
+    }),
   );
 }
 
@@ -140,10 +150,15 @@ export function summarizeHostChecks(
 export async function resolveHostCheck(
   definition: HostCheckDefinition,
 ): Promise<ResolvedHostCheck> {
+  const resolveSource = sourceResolvers.get(definition);
   const overlay = await Promise.all(
     definition.protected_files.map(async (entry) => ({
       path: entry.path,
-      data: new Uint8Array(await readFile(entry.source)),
+      data: new Uint8Array(
+        await readFile(
+          resolveSource ? await resolveSource(entry.source) : entry.source,
+        ),
+      ),
     })),
   );
   const digest = sha256(
