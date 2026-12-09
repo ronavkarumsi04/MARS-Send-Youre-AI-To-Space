@@ -4,8 +4,6 @@ import { loadModelRegistry } from "@mars/providers";
 import { createWorkbenchService } from "@mars/workbench";
 import { z } from "zod";
 import { isLocalDockerHost } from "../../../../packages/workspaces/src/docker-host";
-import { desktopProviderEndpoint } from "../main/model-key";
-import { DESKTOP_PROVIDERS } from "../shared/desktop-model";
 import {
   type CatalogStatus,
   EXPIRED_PREFIX,
@@ -13,6 +11,33 @@ import {
   REPLY_PREFIX,
 } from "./extension-wire";
 import { projectExtensions } from "./extensions";
+
+const DESKTOP_EXTRA_PROVIDERS = [
+  {
+    id: "openai",
+    kind: "openai-compatible" as const,
+    baseUrl: "https://api.openai.com/v1",
+    apiKeyEnv: "OPENAI_API_KEY",
+  },
+  {
+    id: "anthropic",
+    kind: "anthropic" as const,
+    baseUrl: "https://api.anthropic.com",
+    apiKeyEnv: "ANTHROPIC_API_KEY",
+  },
+  {
+    id: "xai",
+    kind: "openai-compatible" as const,
+    baseUrl: "https://api.x.ai/v1",
+    apiKeyEnv: "XAI_API_KEY",
+  },
+  {
+    id: "deepseek",
+    kind: "openai-compatible" as const,
+    baseUrl: "https://api.deepseek.com/v1",
+    apiKeyEnv: "DEEPSEEK_API_KEY",
+  },
+] as const;
 
 const CustomProviderStartSchema = z
   .object({
@@ -102,20 +127,11 @@ async function serve(): Promise<void> {
         ...(openRouterKey ? { OPENROUTER_API_KEY: openRouterKey } : {}),
       },
     });
-    const configuredDesktopProviders = DESKTOP_PROVIDERS.flatMap((spec) => {
-      if (!providerKeys?.[spec.envVar] || baseRegistry.getProvider(spec.id))
-        return [];
-      const endpoint = desktopProviderEndpoint(spec.id);
-      if (!endpoint) return [];
-      return [
-        {
-          id: spec.id,
-          kind: spec.kind,
-          baseUrl: endpoint.baseUrl,
-          apiKeyEnv: spec.envVar,
-        },
-      ];
-    });
+    const configuredDesktopProviders = DESKTOP_EXTRA_PROVIDERS.filter(
+      (provider) =>
+        Boolean(providerKeys?.[provider.apiKeyEnv]) &&
+        !baseRegistry.getProvider(provider.id),
+    );
     const newCustomProviders = (customProviders ?? []).filter(
       (provider) => !baseRegistry.getProvider(provider.id),
     );
