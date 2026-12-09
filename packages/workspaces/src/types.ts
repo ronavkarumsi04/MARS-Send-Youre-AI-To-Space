@@ -31,9 +31,15 @@ export type CommandApprover = (
   request: CommandApprovalRequest,
 ) => boolean | Promise<boolean>;
 
+export interface SandboxReadonlyMount {
+  source: string;
+  target: string;
+}
+
 export interface SandboxRunRequest {
   workspaceDir: string;
   argv: readonly string[];
+  readonlyMounts?: readonly SandboxReadonlyMount[];
   timeoutMs: number;
   maxOutputBytes: number;
   signal: AbortSignal;
@@ -123,6 +129,8 @@ export interface CheckRunRequest {
   overlay: readonly CheckOverlayFile[];
   /** Left out of the copy: exact paths, or directory prefixes ending in `/`. */
   exclude?: readonly string[];
+  /** Host directories bind-mounted read-only under `/workspace`. */
+  readonlyMounts?: readonly SandboxReadonlyMount[];
   timeoutMs: number;
   signal?: AbortSignal;
 }

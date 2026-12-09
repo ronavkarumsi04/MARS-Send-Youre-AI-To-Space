@@ -1188,6 +1188,10 @@ export async function createRemoteWorkspaceProvider(
             throw new RevisionConflictError();
           if (!isValidArgv(request.argv))
             throw new WorkspacePolicyError("Invalid command arguments");
+          if (request.readonlyMounts?.length)
+            throw new WorkspacePolicyError(
+              "Remote workspaces do not support read-only host mounts",
+            );
           await verifyRemote(row);
           const files = await mirrorFiles(row);
           const excluded = (path: string): boolean =>
