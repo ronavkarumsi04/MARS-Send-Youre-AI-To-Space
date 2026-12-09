@@ -45,12 +45,21 @@ export function createGitHandoff(source: string) {
         })
       ).stdout.trim();
     const head = () => git(["rev-parse", "--verify", "HEAD"]);
+    const unsafeWorktree = async () => {
+      const keys = await git(["config", "--null", "--name-only", "--list"]);
+      if (/(?:^|\0)filter\./i.test(keys))
+        return "Git handoff cannot run with configured content filters. Save the verified patch and apply it manually in a trusted checkout.";
+      const entries = await git(["ls-files", "--stage", "-z"]);
+      if (/(?:^|\0)160000 /.test(entries))
+        return "Git handoff cannot inspect submodule worktrees safely. Save the verified patch and apply it manually.";
+      return null;
+    };
     const clean = async () =>
       (await git([
         "status",
         "--porcelain=v1",
         "--untracked-files=all",
-        "--ignore-submodules=none",
+        "--ignore-submodules=dirty",
       ])) === "";
     let base: string;
     let baseBranch: string | null = null;
@@ -61,6 +70,8 @@ export function createGitHandoff(source: string) {
           "Git handoff requires the project to be opened at its Git repository root.",
         );
       base = await head();
+      const unsafe = await unsafeWorktree();
+      if (unsafe) return blocked(unsafe);
       if (!(await clean()))
         return blocked(
           "The project Git worktree is dirty. Commit or stash your changes before handing off the patch.",
@@ -117,6 +128,8 @@ export function createGitHandoff(source: string) {
         "-m",
         title,
       ]);
+      const unsafe = await unsafeWorktree();
+      if (unsafe) return blocked(unsafe);
       if (!(await clean()) || (await head()) !== base)
         return blocked(
           "The project Git worktree or HEAD changed during handoff. No branch was created.",

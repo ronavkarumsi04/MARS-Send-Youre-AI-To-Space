@@ -1,5 +1,12 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import {
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createGitHandoff } from "./git-handoff";
@@ -112,5 +119,22 @@ test("requesting a PR without a suitable origin preserves the local commit and g
       instructions: expect.stringContaining("open a pull request manually"),
     });
     expect(git("rev-parse", result.branch)).toBe(result.commit);
+  });
+});
+
+test("Git handoff does not execute a configured clean filter", async () => {
+  await repository(async (source, git) => {
+    await writeFile(join(source, ".gitattributes"), "sum.txt filter=mars\n");
+    git("add", ".gitattributes");
+    git("commit", "--no-gpg-sign", "-m", "attributes");
+    git("config", "filter.mars.clean", "echo ran > filter-ran; cat");
+    await utimes(join(source, "sum.txt"), 1, 1);
+    expect(
+      await createGitHandoff(source)("branch", async () => patch()),
+    ).toMatchObject({
+      status: "blocked",
+      reason: expect.stringContaining("content filters"),
+    });
+    expect(await Bun.file(join(source, "filter-ran")).exists()).toBe(false);
   });
 });
