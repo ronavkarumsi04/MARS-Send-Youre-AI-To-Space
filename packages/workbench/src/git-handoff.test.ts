@@ -205,6 +205,40 @@ test("Git handoff does not normalize an untouched tracked file during CRLF repla
   });
 });
 
+for (const flag of ["assume-unchanged", "skip-worktree"]) {
+  test(`Git handoff refuses to copy CRLF files marked ${flag}`, async () => {
+    await repository(async (source, git) => {
+      git("config", "core.autocrlf", "true");
+      await writeFile(
+        join(source, "sum.txt"),
+        "head\r\nbefore\r\ncontext\r\nverified tail\r\n",
+      );
+      git("add", "sum.txt");
+      git("commit", "--no-gpg-sign", "-m", "CRLF file");
+      git("update-index", `--${flag}`, "sum.txt");
+      await writeFile(
+        join(source, "sum.txt"),
+        "head\r\nbefore\r\ncontext\r\nunverified tail\r\n",
+      );
+      expect(git("status", "--porcelain")).toBe("");
+      const result = await createGitHandoff(source)("branch", async () =>
+        Buffer.from(
+          "diff --git a/sum.txt b/sum.txt\n--- a/sum.txt\n+++ b/sum.txt\n@@ -1,3 +1,3 @@\n head\r\n-before\r\n+after\r\n context\r\n",
+        ),
+      );
+      if (result.status === "committed")
+        expect(git("show", `${result.commit}:sum.txt`)).not.toContain(
+          "unverified tail",
+        );
+      expect(result).toMatchObject({
+        status: "blocked",
+        reason: expect.stringContaining(flag),
+      });
+      expect(git("branch", "--list", "mars/*")).toBe("");
+    });
+  });
+}
+
 test("Git handoff refuses an edit that normalizes back to the parent tree", async () => {
   await repository(async (source, git) => {
     git("config", "core.autocrlf", "true");

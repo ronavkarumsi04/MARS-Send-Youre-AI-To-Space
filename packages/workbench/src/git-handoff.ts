@@ -121,6 +121,18 @@ export function createGitHandoff(source: string) {
         "--untracked-files=all",
         "--ignore-submodules=dirty",
       ])) === "";
+    const hiddenIndexPaths = async () =>
+      /(?:^|\0)(?:[a-z]|S) /.test(
+        await git(
+          ["ls-files", "-v", "-z"],
+          undefined,
+          undefined,
+          true,
+          32 * 1024 * 1024,
+        ),
+      );
+    const hiddenIndexReason =
+      "Git handoff cannot replay CRLF patches when tracked files are marked assume-unchanged or skip-worktree. Save the verified patch and apply it manually.";
     let base: string;
     let baseBranch: string | null = null;
     try {
@@ -153,6 +165,11 @@ export function createGitHandoff(source: string) {
       return blocked(
         "The verified patch is empty or the project no longer matches its verified baseline.",
       );
+    const replayCheckout = Buffer.from(
+      patch.buffer,
+      patch.byteOffset,
+      patch.byteLength,
+    ).includes("\r\n");
 
     const branch = `mars/verified-${randomUUID()}`;
     const ref = `refs/heads/${branch}`;
@@ -164,17 +181,12 @@ export function createGitHandoff(source: string) {
       await writeFile(patchFile, patch, { mode: 0o600 });
       await git(["read-tree", base], index);
       try {
-        const worktree = Buffer.from(
-          patch.buffer,
-          patch.byteOffset,
-          patch.byteLength,
-        ).includes("\r\n")
-          ? join(scratch, "checkout")
-          : undefined;
+        const worktree = replayCheckout ? join(scratch, "checkout") : undefined;
         let pathspec: string | undefined;
         if (worktree) {
           const unsafe = await unsafeWorktree();
           if (unsafe) return blocked(unsafe);
+          if (await hiddenIndexPaths()) return blocked(hiddenIndexReason);
           gitDir = await git(["rev-parse", "--absolute-git-dir"]);
           await mkdir(worktree);
           await git(
@@ -295,6 +307,8 @@ export function createGitHandoff(source: string) {
       }
       const unsafe = await unsafeWorktree();
       if (unsafe) return blocked(unsafe);
+      if (replayCheckout && (await hiddenIndexPaths()))
+        return blocked(hiddenIndexReason);
       if (!(await clean()) || (await head()) !== base)
         return blocked(
           "The project Git worktree or HEAD changed during handoff. No branch was created.",
