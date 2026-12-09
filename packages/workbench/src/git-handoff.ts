@@ -49,6 +49,7 @@ export function createGitHandoff(source: string) {
       index?: string,
       worktree?: string,
       preserveOutput = false,
+      maxBuffer = 1024 * 1024,
     ) => {
       const { stdout } = await exec(
         "git",
@@ -61,7 +62,7 @@ export function createGitHandoff(source: string) {
             ...(worktree ? { GIT_DIR: gitDir, GIT_WORK_TREE: worktree } : {}),
           },
           timeout: 10_000,
-          maxBuffer: 1024 * 1024,
+          maxBuffer,
         },
       );
       return preserveOutput ? stdout : stdout.trim();
@@ -98,7 +99,13 @@ export function createGitHandoff(source: string) {
           (setting) => ["-c", `filter.${driver}.${setting}`],
         ),
       );
-      const entries = await git(["ls-files", "--stage", "-z"]);
+      const entries = await git(
+        ["ls-files", "--stage", "-z"],
+        undefined,
+        undefined,
+        true,
+        32 * 1024 * 1024,
+      );
       if (/(?:^|\0)160000 /.test(entries))
         return "Git handoff cannot inspect submodule worktrees safely. Save the verified patch and apply it manually.";
       return null;

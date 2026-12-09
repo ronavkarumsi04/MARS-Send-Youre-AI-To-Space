@@ -239,6 +239,37 @@ test("Git handoff replays a patch with mixed line endings in one source file", a
   });
 });
 
+test("Git handoff handles a Git index whose stage listing exceeds 1 MiB", async () => {
+  await repository(async (source, git) => {
+    git("config", "core.sparseCheckout", "true");
+    git("config", "index.sparse", "false");
+    await writeFile(
+      join(source, ".git", "info", "sparse-checkout"),
+      "/sum.txt\n",
+    );
+    const hash = git("rev-parse", "HEAD:sum.txt");
+    const input = Array.from(
+      { length: 12500 },
+      (_, n) =>
+        `100644 ${hash}\tlarge-index-folder/unchanged-file-number-${n}.txt\n`,
+    ).join("");
+    const update = Bun.spawnSync(["git", "update-index", "--index-info"], {
+      cwd: source,
+      stdin: Buffer.from(input),
+    });
+    expect(update.exitCode).toBe(0);
+    git("commit", "--no-gpg-sign", "-m", "large index");
+    git("read-tree", "-mu", "HEAD");
+    expect(Buffer.byteLength(git("ls-files", "--stage", "-z"))).toBeGreaterThan(
+      1024 * 1024,
+    );
+    const result = await createGitHandoff(source)("branch", async () =>
+      patch(),
+    );
+    expect(result.status).toBe("committed");
+  });
+});
+
 test.skipIf(process.platform === "win32")(
   "Git handoff refuses checkout-only executable bits even when Git ignores modes",
   async () => {
