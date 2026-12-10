@@ -478,7 +478,10 @@ export async function runLearningBenchmark(
       let lastStatus: number | undefined;
       const http_errors: Outcome["http_errors"] = {};
       const request = plan.simple_edits
-        ? task.instruction.replace(/ Limit the change to [^\n]+\.$/, "")
+        ? task.instruction.replace(
+            ` Limit the change to ${pin.paths.join(", ")}.`,
+            "",
+          )
         : task.instruction;
       const instruction = plan.task_preamble
         ? `${plan.task_preamble}\n\n${request}`

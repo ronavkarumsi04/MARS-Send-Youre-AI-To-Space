@@ -69,7 +69,7 @@ async function setup(fileChanges = false, fixDate?: string, padding = "") {
     domain: "code/backend",
     complexity: "light",
     request: padding
-      ? "Change the exported count to 1. Limit the change to a.ts."
+      ? "Change the exported count to 1. Limit the change to a.ts. Keep the comments."
       : "Change the exported count in a.ts to 1.",
     paths,
     parent,
@@ -195,6 +195,10 @@ test("simple learning edits cap reads, retry rejected fences, and verify both fa
           messages.filter((m: { role: string }) => m.role === "user")[0]
             ?.content,
         ).not.toContain("a.ts");
+        expect(
+          messages.filter((m: { role: string }) => m.role === "user")[0]
+            ?.content,
+        ).toContain("Keep the comments.");
         expect(
           tools.map((t: { function: { name: string } }) => t.function.name),
         ).toEqual(
