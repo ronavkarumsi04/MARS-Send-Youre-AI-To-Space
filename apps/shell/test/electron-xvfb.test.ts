@@ -1156,9 +1156,22 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
       expect(
         await cdp.evaluate("document.querySelector('.mode-select').value"),
       ).toBe("chat");
-      await cdp.evaluate(
-        `(()=>{const i=document.querySelector('.composer-input');i.value='Continue the earlier request';i.dispatchEvent(new Event('input',{bubbles:true}));const c=document.querySelector('.composer-wrap .check-label input');c.checked=true;c.dispatchEvent(new Event('change',{bubbles:true}));document.querySelector('[data-send]').click();})()`,
-      );
+      expect(
+        await cdp.evaluate(`(() => {
+        const i = document.querySelector('.composer-input');
+        i.value = 'Continue the earlier request';
+        i.dispatchEvent(new Event('input', {bubbles: true}));
+        const c = document.querySelector('.composer-wrap .check-label input');
+        c.checked = true;
+        c.dispatchEvent(new Event('change', {bubbles: true}));
+        const observer = new MutationObserver(() => {});
+        observer.observe(document.querySelector('#app'), {childList: true});
+        document.querySelector('[data-send]').click();
+        const renders = observer.takeRecords().length;
+        observer.disconnect();
+        return renders;
+      })()`),
+      ).toBe(1);
       await waitForCondition(
         cdp,
         "document.querySelector('.gen-skeleton') && document.body.textContent.includes('Continued the existing conversation')",

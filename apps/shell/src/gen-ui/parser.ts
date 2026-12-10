@@ -109,29 +109,33 @@ export type Card =
   | { kind: "loading" }
   | { kind: "invalid"; raw: string }
   | { kind: "ready"; id: string; component: Component };
-export function readCard(
-  raw: string,
-  offset: number,
-  streaming: boolean,
-  ids: Set<string>,
-): Card {
-  const head = opening.exec(raw);
+export function prepareCard(raw: string, offset: number) {
   const end = closesCard.exec(raw);
-  if (!end && streaming) return { kind: "loading" };
+  const head = end && opening.exec(raw);
+  const name = head?.[1];
   const invalid = { kind: "invalid" as const, raw };
-  if (!head || !end || !head[1]) return invalid;
-  const id = head[2] ?? `card-${offset}`;
-  if (!Id.safeParse(id).success || ids.has(id)) return invalid;
-  ids.add(id);
-  try {
-    const component = validateComponent(
-      head[1],
-      JSON.parse(raw.slice(head[0].length, end.index)),
-    );
-    return component ? { kind: "ready", component, id } : invalid;
-  } catch {
-    return invalid;
-  }
+  const id = head && (head[2] ?? `card-${offset}`);
+  const validId = id !== null && Id.safeParse(id).success;
+  let decoded: Card | undefined;
+  return (streaming: boolean, ids: Set<string>): Card => {
+    if (!end && streaming) return { kind: "loading" };
+    if (!head || !end || !name || id === null || !validId || ids.has(id))
+      return invalid;
+    // A syntactically valid ID is reserved even if its props fail validation.
+    ids.add(id);
+    if (!decoded) {
+      try {
+        const component = validateComponent(
+          name,
+          JSON.parse(raw.slice(head[0].length, end.index)),
+        );
+        decoded = component ? { kind: "ready", component, id } : invalid;
+      } catch {
+        decoded = invalid;
+      }
+    }
+    return decoded;
+  };
 }
 
 // Main-process action validation uses the identical grammar (including Markdown code fences).
@@ -139,9 +143,7 @@ export function findComponent(text: string, id: string) {
   const ids = new Set<string>();
   for (const part of messageParts(chatParser.parse(text).topNode)) {
     if (!part.card) continue;
-    const card = readCard(
-      text.slice(part.from, part.to),
-      part.from,
+    const card = prepareCard(text.slice(part.from, part.to), part.from)(
       false,
       ids,
     );

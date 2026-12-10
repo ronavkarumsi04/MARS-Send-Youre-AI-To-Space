@@ -7,7 +7,7 @@ import {
 } from "../src/gen-ui/registry";
 import { StreamRenderer } from "../src/gen-ui/StreamRenderer";
 import { buildGenUISystemPrompt } from "../src/gen-ui/systemPrompt";
-import { findAll, MiniDocument, type MiniElement } from "./mini-dom";
+import { findAll, MiniDocument, type MiniElement, serialize } from "./mini-dom";
 
 const block = (name: string, id: string, props: unknown) =>
   `<gen-ui name="${name}" id="${id}">\n${JSON.stringify(props)}\n</gen-ui>`;
@@ -71,6 +71,53 @@ test("streams Markdown and multiple inline cards at arbitrary token boundaries",
   expect(root.textContent).toMatch(
     /Report[\s\S]*Summary[\s\S]*Data table[\s\S]*Review[\s\S]*Diff preview[\s\S]*Done\./,
   );
+});
+
+test("extends a plain paragraph in place and still recognizes later Markdown", () => {
+  const { renderer, root, one } = harness();
+  renderer.append("Words");
+  const paragraph = one("p", "Words");
+  renderer.append(" are");
+  renderer.append(" streamed");
+  expect(one("p", "Words are streamed")).toBe(paragraph);
+
+  let input = "Words are streamed";
+  for (const chunk of [
+    "  ",
+    "\n---",
+    "\n\nMore words",
+    " and",
+    " **bold",
+    "**",
+    "\n",
+    table,
+  ]) {
+    input += chunk;
+    renderer.append(chunk);
+    const cold = harness();
+    cold.renderer.append(input);
+    expect(serialize(root)).toEqual(serialize(cold.root));
+  }
+  renderer.append("", true);
+  expect(one("strong", "bold")).toBeDefined();
+});
+
+test("cached cards retain duplicate ID rules even after invalid JSON", () => {
+  const { renderer, all } = harness();
+  renderer.append(
+    `<gen-ui name="MetricGrid" id="metrics">{broken}</gen-ui>\n${metrics}`,
+  );
+  for (const chunk of [
+    "\n\nContinuing",
+    " the report",
+    "\n",
+    table,
+    "\nDone",
+  ]) {
+    renderer.append(chunk);
+    expect(all("summary")).toHaveLength(2);
+  }
+  expect(all("table")).toHaveLength(1);
 });
 
 test("mounts a stable skeleton then isolates malformed, unknown, duplicate and truncated cards", () => {

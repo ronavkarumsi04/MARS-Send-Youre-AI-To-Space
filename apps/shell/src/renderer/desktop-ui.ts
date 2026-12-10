@@ -175,6 +175,7 @@ export function createDesktopUI(host: DesktopHost) {
         prompt: string;
         view: StreamRenderer;
         buffered: string;
+        pane?: HTMLElement;
       }
     | undefined;
   let chatFrame: number | undefined;
@@ -744,28 +745,29 @@ export function createDesktopUI(host: DesktopHost) {
       buffered: "",
     };
     render();
-    const pane = doc.querySelector(".conversation");
+    const pane = pendingChat.pane;
     if (pane) pane.scrollTop = pane.scrollHeight;
     return turnId;
+  }
+  function paintPendingChat() {
+    chatFrame = undefined;
+    const pending = pendingChat;
+    if (!pending?.buffered) return;
+    const pane = pending.pane?.isConnected ? pending.pane : undefined;
+    const follow =
+      pane && pane.scrollHeight - pane.clientHeight - pane.scrollTop < 48;
+    pending.view.append(pending.buffered);
+    pending.buffered = "";
+    if (follow) pane.scrollTop = pane.scrollHeight;
   }
   const stopChatDeltas = host.marsAssistant?.onDelta?.(({ turnId, text }) => {
     const pending = pendingChat;
     if (!pending || pending.turnId !== turnId || disposed) return;
     pending.buffered += text;
-    const flush = () => {
-      chatFrame = undefined;
-      if (pendingChat !== pending || !pending.buffered) return;
-      const pane = doc.querySelector(".conversation");
-      const follow =
-        pane && pane.scrollHeight - pane.clientHeight - pane.scrollTop < 48;
-      pending.view.append(pending.buffered);
-      pending.buffered = "";
-      if (follow) pane.scrollTop = pane.scrollHeight;
-    };
     const win = doc.defaultView;
-    if (!win) flush();
+    if (!win) paintPendingChat();
     else if (chatFrame === undefined)
-      chatFrame = win.requestAnimationFrame(flush);
+      chatFrame = win.requestAnimationFrame(paintPendingChat);
   });
   async function interact(interaction: Interaction) {
     const assistant = host.marsAssistant;
@@ -846,7 +848,7 @@ export function createDesktopUI(host: DesktopHost) {
     const generation = workspaceGeneration;
     busy = true;
     notice = "";
-    render();
+    if (mode === "task") render();
     try {
       if (mode === "task") validateModel();
       const s = makeLocal();
@@ -1953,6 +1955,7 @@ export function createDesktopUI(host: DesktopHost) {
     const conversation = el("div", {
       class: `conversation ${c || pending ? "has-messages" : ""}`,
     });
+    if (pending) pending.pane = conversation;
     if (c || pending) {
       conversation.append(
         el(

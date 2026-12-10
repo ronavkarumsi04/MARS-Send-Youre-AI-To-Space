@@ -5,7 +5,11 @@ import type {
 } from "../src/renderer/dom";
 
 export class MiniText implements ShellText {
-  constructor(readonly textContent: string) {}
+  constructor(public textContent: string) {}
+
+  appendData(data: string): void {
+    this.textContent += data;
+  }
 }
 
 export class MiniElement implements ShellElement {

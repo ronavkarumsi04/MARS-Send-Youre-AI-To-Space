@@ -3,6 +3,8 @@ import {
   ASSISTANT_CHANNEL,
   ASSISTANT_DELTA_CHANNEL,
   ASSISTANT_SETUP_CHANNEL,
+  type AssistantDelta,
+  MAX_ASSISTANT_REPLY,
 } from "../shared/assistant";
 import { IDE_CHANNEL } from "../shared/ide";
 import { BRIDGE_CHANNEL, bridgeFailure } from "../shared/methods";
@@ -98,6 +100,41 @@ export function registerIdeBridge(
   });
 }
 
+const CHAT_DELTA_BATCH_MS = 16;
+
+function batchAssistantDeltas(send: (delta: AssistantDelta) => void) {
+  let buffered: AssistantDelta | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const flush = () => {
+    clearTimeout(timer);
+    timer = undefined;
+    if (buffered) send(buffered);
+    buffered = undefined;
+  };
+  let first = true;
+  return {
+    push(delta: AssistantDelta) {
+      if (first) {
+        first = false;
+        send(delta);
+        return;
+      }
+      if (
+        buffered &&
+        (buffered.turnId !== delta.turnId ||
+          buffered.text.length + delta.text.length > MAX_ASSISTANT_REPLY)
+      )
+        flush();
+      buffered = {
+        turnId: delta.turnId,
+        text: (buffered?.text ?? "") + delta.text,
+      };
+      timer ??= setTimeout(flush, CHAT_DELTA_BATCH_MS);
+    },
+    flush,
+  };
+}
+
 export function registerAssistantBridge(
   ipcMain: IpcMainLike,
   assistant: ReturnType<typeof createAssistant>,
@@ -106,13 +143,20 @@ export function registerAssistantBridge(
   ipcMain.handle(ASSISTANT_CHANNEL, async (event, payload) => {
     if (!trustedSender(event, options))
       return { ok: false, error: "Chat request refused." };
+    const deltas = batchAssistantDeltas((delta) => {
+      if (!trustedSender(event, options)) return;
+      try {
+        event.senderFrame?.send?.(ASSISTANT_DELTA_CHANNEL, delta);
+      } catch {
+        // The frame can be destroyed after the sender check.
+      }
+    });
     try {
-      return await assistant.call(payload, (delta) => {
-        if (trustedSender(event, options))
-          event.senderFrame?.send?.(ASSISTANT_DELTA_CHANNEL, delta);
-      });
+      return await assistant.call(payload, deltas.push);
     } catch {
       return { ok: false, error: "Chat is unavailable. Please try again." };
+    } finally {
+      deltas.flush();
     }
   });
   ipcMain.handle(ASSISTANT_SETUP_CHANNEL, async (event) => {

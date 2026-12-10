@@ -1,7 +1,12 @@
 import { TreeFragment } from "@lezer/common";
-import { h, type ShellDocument, type ShellElement } from "../renderer/dom";
+import {
+  h,
+  type ShellDocument,
+  type ShellElement,
+  type ShellText,
+} from "../renderer/dom";
 import { type CardControls, renderComponent } from "./components";
-import { type ChatNode, chatParser, messageParts, readCard } from "./parser";
+import { type ChatNode, chatParser, messageParts, prepareCard } from "./parser";
 
 const blockTags: Record<string, string> = {
   Paragraph: "p",
@@ -75,6 +80,7 @@ const previewControls: Controls = () => ({
 export class StreamRenderer {
   readonly element: ShellElement;
   private text = "";
+  private parsedLength = 0;
   private fragments: readonly TreeFragment[] = [];
   private slots: ShellElement[] = [];
   private parts: {
@@ -82,6 +88,8 @@ export class StreamRenderer {
     to: number;
     name: string;
     el: ShellElement;
+    read?: ReturnType<typeof prepareCard>;
+    plain?: ShellText;
   }[] = [];
   constructor(
     private doc: ShellDocument,
@@ -91,14 +99,28 @@ export class StreamRenderer {
   }
 
   append(chunk: string, final = false) {
-    const start = this.text.length;
+    if (!chunk && !final) return;
     this.text += chunk;
+    const tail = this.parts.at(-1);
+    // Only text that cannot change the existing paragraph's Markdown grammar
+    // takes this path. Markup or line breaks go back through Lezer.
+    if (!final && tail?.plain?.appendData && /^[A-Za-z0-9 ]+$/.test(chunk)) {
+      tail.plain.appendData(chunk);
+      tail.to = this.text.length;
+      return;
+    }
     const tree = chatParser.parse(
       this.text,
       TreeFragment.applyChanges(this.fragments, [
-        { fromA: start, toA: start, fromB: start, toB: this.text.length },
+        {
+          fromA: this.parsedLength,
+          toA: this.parsedLength,
+          fromB: this.parsedLength,
+          toB: this.text.length,
+        },
       ]),
     );
+    this.parsedLength = this.text.length;
     this.fragments = TreeFragment.addTree(tree);
     const ids = new Set<string>();
     const contentEnd = this.text.trimEnd().length;
@@ -107,24 +129,23 @@ export class StreamRenderer {
       tree.topNode,
     )) {
       const prev = this.parts[next.length];
-      const card = isCard
-        ? readCard(
-            this.text.slice(from, to),
-            from,
-            !final && to >= contentEnd,
-            ids,
-          )
+      const read = isCard
+        ? ((prev?.from === from && prev.to === to ? prev.read : undefined) ??
+          prepareCard(this.text.slice(from, to), from))
         : undefined;
+      const card = read?.(!final && to >= contentEnd, ids);
       const name = card?.kind ?? n.name;
       let el: ShellElement;
+      let plain: ShellText | undefined;
       if (
         prev &&
         prev.from === from &&
         prev.name === name &&
         (prev.to === to || name === "loading")
-      )
+      ) {
         el = prev.el;
-      else if (card?.kind === "loading")
+        if (to === this.text.length) plain = prev.plain;
+      } else if (card?.kind === "loading")
         el = h(
           this.doc,
           "div",
@@ -153,8 +174,26 @@ export class StreamRenderer {
           card.component,
           this.controls(card.id),
         );
-      else el = markdown(this.doc, this.text, n, 0, from, to);
-      next.push({ from, to, name, el });
+      else if (
+        !final &&
+        name === "Paragraph" &&
+        !n.firstChild &&
+        from === n.from &&
+        to === this.text.length &&
+        (from === 0 || this.text[from - 1] === "\n") &&
+        /^[A-Za-z0-9][A-Za-z0-9 ]*$/.test(this.text.slice(from, to))
+      ) {
+        plain = this.doc.createTextNode(this.text.slice(from, to));
+        el = h(this.doc, "p", {}, plain);
+      } else el = markdown(this.doc, this.text, n, 0, from, to);
+      next.push({
+        from,
+        to,
+        name,
+        el,
+        ...(read && { read }),
+        ...(plain && { plain }),
+      });
     }
     // Updating the tail must not detach a completed card with a focused input.
     for (const [i, part] of next.entries()) {

@@ -12,6 +12,7 @@ import {
   AssistantRequestSchema,
   type AssistantResult,
   type AssistantSession,
+  MAX_ASSISTANT_REPLY,
 } from "../shared/assistant";
 import { CHAT_MODEL_ID } from "../shared/chat-model";
 import type { ModelHealth, ProviderIssue, SetupSummary } from "../shared/setup";
@@ -188,12 +189,12 @@ async function complete(
     model,
   )) {
     if (event.type !== "text-delta") continue;
-    const text = event.text.slice(0, 32000 - content.length);
+    const text = event.text.slice(0, MAX_ASSISTANT_REPLY - content.length);
     if (text) {
       content += text;
       onText?.(text);
     }
-    if (content.length === 32000) break;
+    if (content.length === MAX_ASSISTANT_REPLY) break;
   }
   if (!content.trim()) throw new Error("Empty model response");
   return content;

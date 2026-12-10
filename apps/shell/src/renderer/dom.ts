@@ -1,5 +1,6 @@
 export interface ShellText {
   readonly textContent: string | null;
+  appendData?(data: string): void;
 }
 
 export interface ShellElement {

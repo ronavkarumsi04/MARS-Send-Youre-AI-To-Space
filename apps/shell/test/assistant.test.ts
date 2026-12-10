@@ -8,7 +8,10 @@ import { type IpcEventLike, registerAssistantBridge } from "../src/main/ipc";
 import { renderAssistant } from "../src/renderer/assistant-view";
 import {
   ASSISTANT_CHANNEL,
+  ASSISTANT_DELTA_CHANNEL,
   ASSISTANT_SETUP_CHANNEL,
+  type AssistantDelta,
+  DeltaSchema,
 } from "../src/shared/assistant";
 import { ipcFixture } from "./ipc-fixture";
 import { findAll, MiniDocument } from "./mini-dom";
@@ -348,6 +351,65 @@ test("assistant IPC denies foreign senders before invoking the service", async (
   });
   expect(await setup({ ...owner, senderFrame: newMainFrame })).toEqual(summary);
   expect(setupCalls).toBe(1);
+});
+
+test("assistant IPC batches ordered deltas, flushes on completion, and rechecks the sender", async () => {
+  const { options, owner } = ipcFixture();
+  const events: AssistantDelta[] = [];
+  const send = (channel: string, data: unknown) => {
+    expect(channel).toBe(ASSISTANT_DELTA_CHANNEL);
+    events.push(DeltaSchema.parse(data));
+  };
+  const senderFrame = Object.assign(owner.senderFrame, { send });
+  let invoke: ((event: IpcEventLike, payload: unknown) => unknown) | undefined;
+  let emit: ((delta: AssistantDelta) => void) | undefined;
+  let finish = Promise.withResolvers<void>();
+  const turnId = randomUUID();
+  registerAssistantBridge(
+    {
+      handle: (channel, handler) => {
+        if (channel === ASSISTANT_CHANNEL) invoke = handler;
+      },
+    },
+    {
+      setup: async () => undefined,
+      call: async (_payload, onDelta) => {
+        emit = onDelta;
+        await finish.promise;
+        return {
+          ok: true,
+          sessions: [],
+          workspace: "scope",
+          configured: true,
+          canConfigure: false,
+        };
+      },
+    },
+    options,
+  );
+  const publish = (text: string) => emit?.({ turnId, text });
+  const first = invoke?.({ ...owner, senderFrame }, undefined);
+  publish("first ");
+  expect(events).toEqual([{ turnId, text: "first " }]);
+  publish("a");
+  publish("b");
+  const deadline = Date.now() + 1000;
+  while (events.length === 1 && Date.now() < deadline) await Bun.sleep(5);
+  expect(events.at(-1)?.text).toBe("ab");
+  publish("c");
+  publish("d");
+  finish.resolve();
+  expect(await first).toMatchObject({ ok: true });
+  expect(events.map((d) => d.text)).toEqual(["first ", "ab", "cd"]);
+
+  finish = Promise.withResolvers<void>();
+  const second = invoke?.({ ...owner, senderFrame }, undefined);
+  publish("visible");
+  publish("secret fixture");
+  senderFrame.url = "mars-shell://app/recovery.html";
+  finish.resolve();
+  await second;
+  expect(events.map((d) => d.text)).toEqual(["first ", "ab", "cd", "visible"]);
 });
 
 test("assistant output is inert text and task handoff is always explicit", () => {

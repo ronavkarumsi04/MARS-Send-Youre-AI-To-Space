@@ -5,8 +5,12 @@ import type { ModelHealth, SetupSummary } from "./setup";
 export const ASSISTANT_CHANNEL = "mars-shell:assistant";
 export const ASSISTANT_SETUP_CHANNEL = "mars-shell:assistant-setup";
 export const ASSISTANT_DELTA_CHANNEL = "mars-shell:assistant-delta";
+export const MAX_ASSISTANT_REPLY = 32_000;
 export const DeltaSchema = z
-  .object({ turnId: z.string().uuid(), text: z.string().max(32000) })
+  .object({
+    turnId: z.string().uuid(),
+    text: z.string().max(MAX_ASSISTANT_REPLY),
+  })
   .strict();
 export type AssistantDelta = z.infer<typeof DeltaSchema>;
 const InteractionSchema = z
@@ -18,7 +22,7 @@ const InteractionSchema = z
 export const AssistantMessageSchema = z
   .object({
     role: z.enum(["user", "assistant"]),
-    content: z.string().max(32_000),
+    content: z.string().max(MAX_ASSISTANT_REPLY),
     interaction: InteractionSchema.optional(),
   })
   .strict();
