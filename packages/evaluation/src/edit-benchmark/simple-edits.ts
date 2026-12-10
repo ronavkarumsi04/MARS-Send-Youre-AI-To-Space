@@ -86,23 +86,30 @@ export async function applySimpleEdit(
   if (Buffer.byteLength(edit.body) > MAX_EDIT_TASK_FILE_BYTES)
     throw new Error("Edit block exceeds the workspace file limit.");
   let original = "";
-  if (edit.isReplace) {
-    try {
-      original = new TextDecoder("utf-8", {
-        fatal: true,
-        ignoreBOM: true,
-      }).decode(await tools.read(path));
-    } catch {
+  try {
+    original = new TextDecoder("utf-8", {
+      fatal: true,
+      ignoreBOM: true,
+    }).decode(await tools.read(path));
+  } catch (error) {
+    if (edit.isReplace || (error as NodeJS.ErrnoException).code !== "ENOENT")
       throw new Error(
         "Could not read that workspace file. Check the relative path with mars_read.",
       );
-    }
   }
+  const crlf = original.includes("\r\n") && !/(?<!\r)\n/.test(original);
+  const whole = original.endsWith("\n")
+    ? edit.body
+    : edit.body.replace(/\r?\n$/, "");
   const result = edit.isReplace
     ? replaceBlocks(original, edit.body)
-    : edit.body;
+    : crlf
+      ? whole.replace(/\r?\n/g, "\r\n")
+      : whole;
   if (edit.isReplace && result === original)
     throw new Error("The replacement did not change the file.");
+  if (Buffer.byteLength(result) > MAX_EDIT_TASK_FILE_BYTES)
+    throw new Error("Edited file exceeds the workspace file limit.");
   try {
     await tools.write(path, new TextEncoder().encode(result));
   } catch {

@@ -7,12 +7,35 @@ import { createHeldOutGuard, HELD_OUT_SPLIT_SCHEMA } from "@mars/datasets";
 import { AgentSession } from "@oh-my-pi/pi-coding-agent";
 import { scriptedModelRegistry } from "./edit-benchmark/fake-models";
 import { MIN_POWERED_TASKS } from "./edit-benchmark/power";
+import { applySimpleEdit } from "./edit-benchmark/simple-edits";
 import { EDIT_BENCHMARK_TASK_SCHEMA } from "./edit-benchmark/tasks";
 import {
   learningRouteEvidence,
   runLearningBenchmark,
 } from "./learning-benchmark";
 import type { LearningSuite } from "./learning-suite";
+
+test("whole-file fences preserve existing EOF and CRLF conventions", async () => {
+  const file = "a.txt";
+  for (const [before, expected] of [
+    ["old", "new\n  text"],
+    ["old\n", "new\n  text\n"],
+    ["old\r\n", "new\r\n  text\r\n"],
+    ["old\r\ntext", "new\r\n  text"],
+  ]) {
+    let written: Uint8Array | undefined;
+    expect(
+      await applySimpleEdit("```text path=a.txt\nnew\n  text\n```", new Set(), {
+        read: async () => new TextEncoder().encode(before),
+        write: async (path, bytes) => {
+          expect(path).toBe(file);
+          written = bytes;
+        },
+      }),
+    ).toBe(true);
+    expect(new TextDecoder().decode(written)).toBe(expected);
+  }
+});
 
 test("a powered, positive sign test recommends review even when the lift interval includes zero", () => {
   const win = {
