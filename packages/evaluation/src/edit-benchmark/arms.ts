@@ -464,6 +464,7 @@ async function runMars(
   const editTools = new Set(driver.editTools);
   let editCalls = 0;
   let editFailures = 0;
+  let wroteFile = false;
   let requireTool = false;
   const session = await openRuntimeSession({
     task: benchmarkTask(input),
@@ -472,7 +473,13 @@ async function runMars(
     registry: input.registry,
     modelId: input.modelId,
     approvals: { read: true, write: true, execute: false },
-    tools,
+    tools: {
+      ...tools,
+      async write(path, content) {
+        await tools.write(path, content);
+        wroteFile = true;
+      },
+    },
     ...(input.readSummary ? { readSummary: input.readSummary } : {}),
     ...driver.bind(files),
     seed: input.seed,
@@ -504,6 +511,7 @@ async function runMars(
         (input.requireToolOnRetry && outcome.status === "paused")) &&
       outcome.content.trim() &&
       editCalls === 0 &&
+      !wroteFile &&
       outcome.usage.deadline > Date.now() + 1000
     ) {
       requireTool = input.requireToolOnRetry === true;
