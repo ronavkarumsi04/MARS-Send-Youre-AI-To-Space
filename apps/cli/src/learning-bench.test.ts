@@ -21,7 +21,7 @@ afterAll(async () => {
   for (const root of roots) await rm(root, { recursive: true, force: true });
 });
 
-async function setup(fileChanges = false) {
+async function setup(fileChanges = false, fixDate?: string) {
   const repo = await mkdtemp(join(tmpdir(), "mars-learning-"));
   roots.push(repo);
   const git = (...args: string[]) => {
@@ -34,7 +34,13 @@ async function setup(fileChanges = false) {
         "user.email=fixture@example.test",
         ...args,
       ],
-      { cwd: repo },
+      {
+        cwd: repo,
+        env: {
+          ...process.env,
+          ...(fixDate ? { GIT_COMMITTER_DATE: fixDate } : {}),
+        },
+      },
     );
     if (result.exitCode !== 0) throw new Error(result.stderr.toString());
     return result.stdout.toString().trim();
@@ -166,7 +172,7 @@ test("learning offline specialist verifies added and deleted files byte for byte
 });
 
 test("learning live CLI dispatches both pinned checkpoints through one registry after validating lineage", async () => {
-  const { repo, file, suite } = await setup();
+  const { repo, file, suite } = await setup(false, "2020-01-02T01:00:00+02:00");
   const marsHome = join(repo, "registry");
   await mkdir(marsHome);
   const checkpoints = { baseline: "base-pinned", specialist: "adapter-pinned" };
@@ -327,7 +333,7 @@ test("learning live CLI dispatches both pinned checkpoints through one registry 
     );
   };
   const env = { MARS_HOME: marsHome, MARS_FIXTURE_KEY: "not-a-secret" };
-  vendor.specialist.release_date = "9999-12-31";
+  vendor.specialist.release_date = "2020-01-01";
   await writePlan("vendor-seed");
   await expect(runBench(args, () => {}, { env })).rejects.toThrow(
     "Fix must postdate the specialist release",

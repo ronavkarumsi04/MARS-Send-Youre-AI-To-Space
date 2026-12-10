@@ -124,9 +124,12 @@ export async function loadLearningSuite(file: string, repo: string) {
       throw new Error(
         `Expected a single-parent fix and its exact parent: ${pin.task_id}.`,
       );
-    const created = decoder
-      .decode(await git(repo, ["show", "-s", "--format=%cs", pin.fix]))
+    const committedAt = decoder
+      .decode(await git(repo, ["show", "-s", "--format=%ct", pin.fix]))
       .trim();
+    const created = new Date(Number(committedAt) * 1000)
+      .toISOString()
+      .split("T")[0];
     const before = new Map<string, Uint8Array>();
     const after = new Map<string, Uint8Array>();
     const changes = [];
