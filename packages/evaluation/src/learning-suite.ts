@@ -124,9 +124,12 @@ export async function loadLearningSuite(file: string, repo: string) {
       throw new Error(
         `Expected a single-parent fix and its exact parent: ${pin.task_id}.`,
       );
-    const created = decoder
-      .decode(await git(repo, ["show", "-s", "--format=%cs", pin.fix]))
+    const committedAt = decoder
+      .decode(await git(repo, ["show", "-s", "--format=%ct", pin.fix]))
       .trim();
+    const created = new Date(Number(committedAt) * 1000)
+      .toISOString()
+      .slice(0, 10);
     const before = new Map<string, Uint8Array>();
     const after = new Map<string, Uint8Array>();
     const changes = [];
@@ -172,6 +175,48 @@ const LineageView = z.object({
   datasets: z.array(z.object({ sha256: Sha })).min(1),
   provenance: z.object({ synthetic_fixture: z.literal(false) }),
 });
+
+const VendorCheckpoint = z
+  .object({
+    model: z.string().min(1),
+    source: z.string().url(),
+    revision: GitSha,
+    release_date: z.string().date(),
+    artifact_sha256s: z.array(Sha).min(1),
+  })
+  .strict();
+
+const VendorProvenance = z
+  .object({
+    schema: z.literal("mars.learning-vendor-provenance/v1"),
+    baseline: VendorCheckpoint,
+    specialist: VendorCheckpoint,
+  })
+  .strict();
+
+export function assertLearningVendorProvenance(
+  suite: LearningSuite,
+  input: string,
+  expectedSha256: string,
+  models: { baseline: string; specialist: string },
+) {
+  if (sha256(input) !== expectedSha256)
+    throw new Error("Vendor provenance digest mismatch.");
+  const provenance = VendorProvenance.parse(JSON.parse(input));
+  for (const arm of ["baseline", "specialist"] as const) {
+    const checkpoint = provenance[arm];
+    if (checkpoint.model !== models[arm])
+      throw new Error(`Vendor provenance model does not match the ${arm} arm.`);
+    const earlier = suite.tasks.find(
+      ({ task }) => task.provenance.created <= checkpoint.release_date,
+    );
+    if (earlier)
+      throw new Error(
+        `Fix must postdate the ${arm} release: ${earlier.pin.task_id}.`,
+      );
+  }
+  return provenance;
+}
 
 export function assertLearningHoldout(
   suite: LearningSuite,

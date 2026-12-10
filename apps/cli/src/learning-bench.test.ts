@@ -21,7 +21,7 @@ afterAll(async () => {
   for (const root of roots) await rm(root, { recursive: true, force: true });
 });
 
-async function setup(fileChanges = false) {
+async function setup(fileChanges = false, fixDate?: string) {
   const repo = await mkdtemp(join(tmpdir(), "mars-learning-"));
   roots.push(repo);
   const git = (...args: string[]) => {
@@ -34,7 +34,13 @@ async function setup(fileChanges = false) {
         "user.email=fixture@example.test",
         ...args,
       ],
-      { cwd: repo },
+      {
+        cwd: repo,
+        env: {
+          ...process.env,
+          ...(fixDate ? { GIT_COMMITTER_DATE: fixDate } : {}),
+        },
+      },
     );
     if (result.exitCode !== 0) throw new Error(result.stderr.toString());
     return result.stdout.toString().trim();
@@ -166,7 +172,7 @@ test("learning offline specialist verifies added and deleted files byte for byte
 });
 
 test("learning live CLI dispatches both pinned checkpoints through one registry after validating lineage", async () => {
-  const { repo, file, suite } = await setup();
+  const { repo, file, suite } = await setup(false, "2020-01-02T01:00:00+02:00");
   const marsHome = join(repo, "registry");
   await mkdir(marsHome);
   const checkpoints = { baseline: "base-pinned", specialist: "adapter-pinned" };
@@ -266,6 +272,136 @@ test("learning live CLI dispatches both pinned checkpoints through one registry 
     arms: { baseline: { solved: 1 }, specialist: { solved: 1 } },
     paired: { pairs: 1, excluded_provider_pairs: 0 },
   });
+
+  const vendorFile = join(repo, "vendor.json");
+  const vendor = {
+    schema: "mars.learning-vendor-provenance/v1",
+    baseline: {
+      model: checkpoints.baseline,
+      source: "https://models.invalid/baseline",
+      revision: "1".repeat(40),
+      release_date: "2000-01-01",
+      artifact_sha256s: ["1".repeat(64)],
+    },
+    specialist: {
+      model: checkpoints.specialist,
+      source: "https://models.invalid/specialist",
+      revision: "2".repeat(40),
+      release_date: "2000-02-01",
+      artifact_sha256s: ["2".repeat(64)],
+    },
+  };
+  const resumableOut = join(repo, "resumable");
+  const args = [
+    "learning",
+    "--live",
+    "--resume",
+    "--repo",
+    repo,
+    "--suite",
+    file,
+    "--plan",
+    planPath,
+    "--vendor-provenance",
+    vendorFile,
+    "--out",
+    resumableOut,
+  ];
+  const writePlan = async (seed: string) => {
+    const input = JSON.stringify(vendor);
+    await Bun.write(vendorFile, input);
+    await Bun.write(
+      planPath,
+      JSON.stringify({
+        schema: "mars.learning-plan/v1",
+        suite_sha256: suite.sha256,
+        seed,
+        task_preamble: "Apply the fix directly in the workspace.",
+        read_summary_threshold_bytes: 1,
+        retry_without_edit: true,
+        require_tool_on_retry: true,
+        budget_per_task: {
+          max_tokens: 30_000,
+          max_usd: 0,
+          max_duration_ms: 30_000,
+        },
+        max_total_usd: 0,
+        arms: {
+          baseline: { model: modelId("baseline") },
+          specialist: {
+            model: modelId("specialist"),
+            vendor_provenance_sha256: sha256(input),
+          },
+        },
+      }),
+    );
+  };
+  const env = { MARS_HOME: marsHome, MARS_FIXTURE_KEY: "not-a-secret" };
+  vendor.specialist.release_date = "2020-01-01";
+  await writePlan("vendor-seed");
+  await expect(runBench(args, () => {}, { env })).rejects.toThrow(
+    "Fix must postdate the specialist release",
+  );
+  vendor.specialist.release_date = "2000-02-01";
+  await writePlan("vendor-seed");
+  const prompted = new Set<string>();
+  const outlined = new Set<string>();
+  const nudged = new Set<string>();
+  await runBench(args, () => {}, {
+    env,
+    fetch: async (url, init) => {
+      const body = JSON.parse(String(init?.body));
+      const messages = JSON.stringify(body.messages);
+      expect(messages).toContain("Apply the fix directly in the workspace.");
+      if (!prompted.has(body.model)) {
+        expect(body.tool_choice).toBeUndefined();
+        prompted.add(body.model);
+        return new Response(
+          'data: {"choices":[{"delta":{"content":"Here is how to fix it."},"finish_reason":"length"}]}\n\ndata: [DONE]\n\n',
+          { headers: { "content-type": "text/event-stream" } },
+        );
+      }
+      if (!nudged.has(body.model)) {
+        expect(messages).toContain("No edit tool was used.");
+        expect(body.tool_choice).toBe("required");
+        nudged.add(body.model);
+      } else {
+        expect(body.tool_choice).toBeUndefined();
+      }
+      if (messages.includes("Heuristic outline")) outlined.add(body.model);
+      return mock.fetch(url, init);
+    },
+  });
+  expect(prompted).toEqual(new Set(Object.values(checkpoints)));
+  expect(outlined).toEqual(prompted);
+  expect(nudged).toEqual(prompted);
+  const reportPath = join(resumableOut, "report.json");
+  const originalReport = await readFile(reportPath, "utf8");
+  expect(JSON.parse(originalReport)).toMatchObject({
+    vendor_provenance: vendor,
+  });
+  const noFetch = async (): Promise<Response> => {
+    throw new Error("Completed pair must not call a model");
+  };
+  const abandonedWorkspace = join(
+    resumableOut,
+    "work",
+    "abandoned",
+    "workspace",
+    "a.ts",
+  );
+  await mkdir(join(resumableOut, "work", "abandoned", "workspace"), {
+    recursive: true,
+  });
+  await Bun.write(abandonedWorkspace, "incomplete trial");
+  await rm(reportPath);
+  await runBench(args, () => {}, { env, fetch: noFetch });
+  expect(await Bun.file(abandonedWorkspace).exists()).toBe(false);
+  expect(await readFile(reportPath, "utf8")).toBe(originalReport);
+  await writePlan("different-seed");
+  await expect(
+    runBench(args, () => {}, { env, fetch: noFetch }),
+  ).rejects.toThrow("Learning resume configuration does not match");
 });
 
 test("learning suite refuses missing objects rather than fetching from a promisor remote", async () => {

@@ -31,6 +31,11 @@ test("a powered, positive sign test recommends review even when the lift interva
   expect(positive.sign_test_p_two_sided ?? 1).toBeLessThan(0.05);
   expect(positive.ci_95?.lower ?? 1).toBeLessThanOrEqual(0);
   expect(positive.recommendation).toBe("review_specialist");
+  expect(learningRouteEvidence("live", pairs, true)).toMatchObject({
+    pairs: 129,
+    recommendation: "stay_on_base",
+    reason: "vendor_lineage_unverified",
+  });
   expect(learningRouteEvidence("live", pairs.slice(1)).reason).toBe(
     "insufficient_complete_pairs",
   );

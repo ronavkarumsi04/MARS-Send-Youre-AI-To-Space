@@ -440,6 +440,71 @@ test("a rejected edit the model then retries counts as an edit failure, not a lo
     ).toBeGreaterThan(0);
 }, 240_000);
 
+test("a successful mars_write prevents a learning retry from overwriting the fix", async () => {
+  const root = await scratch();
+  const { registry, env, modelId } = await scriptedModelRegistry(root);
+  const task = suite.tasks.find(
+    ({ before, after }) => before.size === 1 && after.size === 1,
+  );
+  if (!task) throw new Error("Missing single-file edit fixture");
+  const entry = [...task.after][0];
+  if (!entry) throw new Error("Missing expected file");
+  const [path, bytes] = entry;
+  const write = (content: string) => ({
+    tool_calls: [
+      {
+        index: 0,
+        id: "write",
+        type: "function",
+        function: {
+          name: "mars_write",
+          arguments: JSON.stringify({ path, content }),
+        },
+      },
+    ],
+  });
+  let calls = 0;
+  const result = await runEditTrial({
+    arm: "mars:apply_patch",
+    task,
+    repeat: 0,
+    registry,
+    env,
+    modelId,
+    seed: 1,
+    budget,
+    retryWithoutEdit: true,
+    requireToolOnRetry: true,
+    fetch: async () => {
+      calls += 1;
+      const delta =
+        calls === 1
+          ? write(new TextDecoder().decode(bytes))
+          : calls === 3
+            ? write("Unexpected overwrite.")
+            : { content: "Done." };
+      const frame = {
+        choices: [
+          {
+            delta,
+            finish_reason: "tool_calls" in delta ? "tool_calls" : "stop",
+          },
+        ],
+      };
+      return new Response(
+        `data: ${JSON.stringify(frame)}\n\ndata: [DONE]\n\n`,
+        {
+          headers: { "content-type": "text/event-stream" },
+        },
+      );
+    },
+    workRoot: join(root, "work"),
+    transcriptRoot: join(root, "tx"),
+  });
+  expect(result.solved).toBe(true);
+  expect(calls).toBe(2);
+}, 60_000);
+
 test("selection evidence comes from a verified report; simulated reports only decide when allowed", async () => {
   const { run } = await offlineRun("patch-fluent", { tasks: 2 });
   const evidence = editFormatEvidenceFromReport(

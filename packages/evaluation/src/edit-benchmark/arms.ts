@@ -126,6 +126,9 @@ export interface TrialInput {
   /** Integer sampling seed forwarded on every model request of the trial. */
   seed: number;
   budget: TrialBudget;
+  readSummary?: RuntimeSessionOptions["readSummary"];
+  retryWithoutEdit?: boolean;
+  requireToolOnRetry?: boolean;
   /** Model transport; the only network path either arm has. */
   fetch: (input: string, init?: RequestInit) => Promise<Response>;
   env?: Record<string, string | undefined>;
@@ -461,6 +464,8 @@ async function runMars(
   const editTools = new Set(driver.editTools);
   let editCalls = 0;
   let editFailures = 0;
+  let wroteFile = false;
+  let requireTool = false;
   const session = await openRuntimeSession({
     task: benchmarkTask(input),
     cwd: workspace,
@@ -468,10 +473,25 @@ async function runMars(
     registry: input.registry,
     modelId: input.modelId,
     approvals: { read: true, write: true, execute: false },
-    tools,
+    tools: {
+      ...tools,
+      async write(path, content) {
+        await tools.write(path, content);
+        wroteFile = true;
+      },
+    },
+    ...(input.readSummary ? { readSummary: input.readSummary } : {}),
     ...driver.bind(files),
     seed: input.seed,
-    fetch,
+    fetch(url, init) {
+      if (!requireTool) return fetch(url, init);
+      requireTool = false;
+      const body = JSON.parse(String(init?.body));
+      return fetch(url, {
+        ...init,
+        body: JSON.stringify({ ...body, tool_choice: "required" }),
+      });
+    },
     ...(input.env ? { env: input.env } : {}),
     onEvent: async (event) => {
       if (
@@ -484,7 +504,21 @@ async function runMars(
   });
   const journal = session.journalPath;
   try {
-    const outcome = await session.run(input.task.instruction);
+    let outcome = await session.run(input.task.instruction);
+    if (
+      input.retryWithoutEdit &&
+      (outcome.status === "completed" ||
+        (input.requireToolOnRetry && outcome.status === "paused")) &&
+      outcome.content.trim() &&
+      editCalls === 0 &&
+      !wroteFile &&
+      outcome.usage.deadline > Date.now() + 1000
+    ) {
+      requireTool = input.requireToolOnRetry === true;
+      outcome = await session.run(
+        "No edit tool was used. Use the available tools to apply the requested fix directly in the workspace. A code listing or explanation alone does not change the files.",
+      );
+    }
     for (const entry of session.journalSnapshot().entries) {
       const message = (entry as { message?: Record<string, unknown> }).message;
       if (

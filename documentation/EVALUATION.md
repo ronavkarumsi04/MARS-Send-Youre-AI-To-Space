@@ -657,7 +657,17 @@ bun apps/cli/src/main.ts bench learning --live --repo /trusted/repo --suite held
   --plan learning-plan.json --training-lineage specialist-lineage.json --out "$HOME/mars-learning-live"
 ```
 
-Per-arm overrides are refused. Each pair shares a sampling seed (best effort
+Per-arm overrides are refused. An optional plan-level `task_preamble` adds the
+same instructions before each original request in both arms without changing
+the held-out suite. Keep it task-independent and record it before starting the
+run. Set `read_summary_threshold_bytes` to give both arms an outline for
+unpaginated reads above that byte threshold; use ranged reads for source lines.
+Set `retry_without_edit` to give either arm one follow-up in the same trial
+budget if it finishes with a text response without using an edit tool.
+For OpenAI-compatible providers, `require_tool_on_retry` also retries
+output-capped text responses and requires a tool call on the first request of
+the follow-up; subsequent requests can finish naturally.
+Each pair shares a sampling seed (best effort
 at the serving endpoint); task order and within-pair arm order are seeded.
 The worst-case committed per-task dollar caps must fit under the plan's
 total cap. The reports record Wilson 95% intervals, a paired lift interval,
@@ -668,6 +678,23 @@ failures and exhausted empty replies remain eligible, and an exact patch still
 counts as a solve if the runtime fails or pauses afterward. The report keeps
 the runtime outcome separate from patch verification. Provider exclusions can
 bias the comparison; review their counts before interpreting conditional solve rates.
+
+For a stock-checkpoint comparison without private training lineage, use
+`--vendor-provenance FILE` instead. Set the plan's specialist digest field to
+`vendor_provenance_sha256` and pin the SHA-256 of that file. It uses schema
+`mars.learning-vendor-provenance/v1` and has `baseline` and `specialist`
+records with `model` (the provider's served ID), `source` (the vendor source
+URL), `revision` (40-hex Git revision), `release_date` (YYYY-MM-DD), and
+`artifact_sha256s` (a list of weight-file digests). Fix commits must postdate
+both releases. The operator still has to verify the artifacts and provenance;
+this cannot rule out earlier variants of the fixes in training. These reports
+are descriptive comparisons and cannot recommend specialist review.
+
+For zero-dollar live runs, add `--resume` from the start to atomically save each
+completed pair. Re-run the same command against the same output directory after
+an interruption. Keep the harness revision and served weights unchanged, and
+run at most one process per output directory. Only the incomplete pair is
+retried. Do not edit the private checkpoints or transcripts between runs.
 
 The pre-registered power design uses the exact paired sign test at
 two-sided alpha .05: 40% discordant pairs and 70% of discordances favoring

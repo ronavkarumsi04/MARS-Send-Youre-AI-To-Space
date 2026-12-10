@@ -15,7 +15,7 @@ import { CliUsageError } from "./cli-errors";
 
 export const LEARNING_BENCH_USAGE = [
   "Usage: mars bench learning --offline --out DIR [--seed TEXT] [--repo CHECKOUT]",
-  "       mars bench learning --live --out DIR --repo CHECKOUT --suite FILE --plan FILE --training-lineage FILE",
+  "       mars bench learning --live --out DIR --repo CHECKOUT --suite FILE --plan FILE (--training-lineage FILE | --vendor-provenance FILE) [--resume]",
   "       mars bench learning --print-suite-pin --repo CHECKOUT --suite FILE",
 ].join("\n");
 
@@ -33,12 +33,14 @@ export async function runLearningBench(
       help: { type: "boolean" },
       offline: { type: "boolean" },
       live: { type: "boolean" },
+      resume: { type: "boolean" },
       "print-suite-pin": { type: "boolean" },
       out: { type: "string" },
       repo: { type: "string" },
       suite: { type: "string" },
       plan: { type: "string" },
       "training-lineage": { type: "string" },
+      "vendor-provenance": { type: "string" },
       seed: { type: "string" },
     },
   });
@@ -51,9 +53,14 @@ export async function runLearningBench(
       .length !== 1 ||
     ((values.live || values["print-suite-pin"]) &&
       (!values.repo || !values.suite || values.seed !== undefined)) ||
-    (values.live && (!values.plan || !values["training-lineage"])) ||
+    (values.live &&
+      (!values.plan ||
+        Boolean(values["training-lineage"]) ===
+          Boolean(values["vendor-provenance"]))) ||
+    (values.resume && !values.live) ||
     (!values.live &&
       (values.plan !== undefined ||
+        values["vendor-provenance"] !== undefined ||
         values["training-lineage"] !== undefined)) ||
     (!values["print-suite-pin"] && !values.out)
   )
@@ -80,8 +87,21 @@ export async function runLearningBench(
     ? await runLearningBenchmark({
         ...common,
         mode: "live",
+        resume: values.resume === true,
         plan: JSON.parse(await readFile(values.plan as string, "utf8")),
-        lineage: await readFile(values["training-lineage"] as string, "utf8"),
+        ...(values["vendor-provenance"]
+          ? {
+              vendorProvenance: await readFile(
+                values["vendor-provenance"],
+                "utf8",
+              ),
+            }
+          : {
+              lineage: await readFile(
+                values["training-lineage"] as string,
+                "utf8",
+              ),
+            }),
         binding: {
           registry: await loadModelRegistry({ env: io.env ?? process.env }),
           fetch: io.fetch ?? globalThis.fetch.bind(globalThis),

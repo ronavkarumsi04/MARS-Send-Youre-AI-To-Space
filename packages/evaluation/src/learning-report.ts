@@ -17,6 +17,12 @@ export function renderLearningReport(report: LearningReport): string {
           "**SIMULATED — zero real model calls. Not quality, cost, or latency evidence.**",
         ]
       : []),
+    ...(report.vendor_provenance
+      ? [
+          "",
+          "**STOCK CHECKPOINT COMPARISON — model release dates precede the fixes, but vendor training lineage and remote weights are not attested. Not evidence of MARS training or route promotion.**",
+        ]
+      : []),
     "",
     `Suite: \`${report.suite.split_id}\` (\`${report.suite.sha256}\`). Run seed: \`${report.job_seed}\`.`,
     "",
