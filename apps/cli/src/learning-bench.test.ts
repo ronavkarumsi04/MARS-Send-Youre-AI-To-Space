@@ -205,38 +205,50 @@ test("simple learning edits cap reads, retry rejected fences, and verify both fa
             "mars_write",
           ]),
         );
-        if (++turn === 1)
+        ++turn;
+        if (turn <= 2)
           return stream(
             {
               tool_calls: [
                 {
                   index: 0,
-                  id: "read",
+                  id: turn === 1 ? "search" : "read",
                   type: "function",
-                  function: {
-                    name: "mars_read",
-                    arguments: '{"path":"a.ts","offset":1}',
-                  },
+                  function:
+                    turn === 1
+                      ? {
+                          name: "mars_grep",
+                          arguments: '{"pattern":"Bounded tool reply fixture"}',
+                        }
+                      : {
+                          name: "mars_read",
+                          arguments: '{"path":"a.ts","offset":1}',
+                        },
                 },
               ],
             },
             "tool_calls",
           );
-        const page = messages.find(
+        const replies = messages.filter(
           (m: { role: string }) => m.role === "tool",
-        )?.content;
+        );
+        const [search, page] = replies.map(
+          (m: { content: string }) => m.content,
+        );
+        expect(Buffer.byteLength(search)).toBeLessThanOrEqual(3072);
+        expect(search).toContain("[search output truncated / limit reached]");
         expect(Buffer.byteLength(page)).toBeLessThanOrEqual(3072);
         expect(page).toContain("continue with offset=");
         if (whole)
           return stream({
             content: `\`\`\`whole-file\nexport const count = 1;\n${padding}\`\`\``,
           });
-        if (turn === 3)
+        if (turn === 4)
           expect(JSON.stringify(messages)).toContain(
             "SEARCH did not match exactly",
           );
         return stream({
-          content: `\`\`\`ts path=a.ts\n<<<< search\nexport const count = ${turn === 2 ? 2 : 0};\n====\nexport const count = 1;\n>>>> replace\n\`\`\``,
+          content: `\`\`\`ts path=a.ts\n<<<< search\nexport const count = ${turn === 3 ? 2 : 0};\n====\nexport const count = 1;\n>>>> replace\n\`\`\``,
         });
       },
     };
@@ -266,8 +278,8 @@ test("simple learning edits cap reads, retry rejected fences, and verify both fa
   });
   expect(report.policy.edit_format).toBe("replace");
   expect(report.tasks[0]?.outcomes).toMatchObject({
-    baseline: { solved: true, turns: 3, edit_failures: 1 },
-    specialist: { solved: true, turns: 2, edit_failures: 0 },
+    baseline: { solved: true, turns: 4, edit_failures: 1 },
+    specialist: { solved: true, turns: 3, edit_failures: 0 },
   });
 }, 60_000);
 
