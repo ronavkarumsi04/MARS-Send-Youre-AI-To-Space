@@ -657,7 +657,14 @@ bun apps/cli/src/main.ts bench learning --live --repo /trusted/repo --suite held
   --plan learning-plan.json --training-lineage specialist-lineage.json --out "$HOME/mars-learning-live"
 ```
 
-Per-arm overrides are refused. Each pair shares a sampling seed (best effort
+Per-arm overrides are refused. An optional plan-level `task_preamble` adds the
+same instructions before each original request in both arms without changing
+the held-out suite. Keep it task-independent and record it before starting the
+run. Set `read_summary_threshold_bytes` to give both arms an outline for
+unpaginated reads above that byte threshold; use ranged reads for source lines.
+Set `retry_without_edit` to give either arm one follow-up in the same trial
+budget if it finishes with a text response without using an edit tool.
+Each pair shares a sampling seed (best effort
 at the serving endpoint); task order and within-pair arm order are seeded.
 The worst-case committed per-task dollar caps must fit under the plan's
 total cap. The reports record Wilson 95% intervals, a paired lift interval,

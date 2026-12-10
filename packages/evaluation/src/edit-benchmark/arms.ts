@@ -126,6 +126,8 @@ export interface TrialInput {
   /** Integer sampling seed forwarded on every model request of the trial. */
   seed: number;
   budget: TrialBudget;
+  readSummary?: RuntimeSessionOptions["readSummary"];
+  retryWithoutEdit?: boolean;
   /** Model transport; the only network path either arm has. */
   fetch: (input: string, init?: RequestInit) => Promise<Response>;
   env?: Record<string, string | undefined>;
@@ -469,6 +471,7 @@ async function runMars(
     modelId: input.modelId,
     approvals: { read: true, write: true, execute: false },
     tools,
+    ...(input.readSummary ? { readSummary: input.readSummary } : {}),
     ...driver.bind(files),
     seed: input.seed,
     fetch,
@@ -484,7 +487,18 @@ async function runMars(
   });
   const journal = session.journalPath;
   try {
-    const outcome = await session.run(input.task.instruction);
+    let outcome = await session.run(input.task.instruction);
+    if (
+      input.retryWithoutEdit &&
+      outcome.status === "completed" &&
+      outcome.content.trim() &&
+      editCalls === 0 &&
+      outcome.usage.deadline > Date.now() + 1000
+    ) {
+      outcome = await session.run(
+        "No edit tool was used. Use the available tools to apply the requested fix directly in the workspace. A code listing or explanation alone does not change the files.",
+      );
+    }
     for (const entry of session.journalSnapshot().entries) {
       const message = (entry as { message?: Record<string, unknown> }).message;
       if (

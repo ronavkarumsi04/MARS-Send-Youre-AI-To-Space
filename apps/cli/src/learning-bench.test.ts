@@ -316,8 +316,11 @@ test("learning live CLI dispatches both pinned checkpoints through one registry 
         schema: "mars.learning-plan/v1",
         suite_sha256: suite.sha256,
         seed,
+        task_preamble: "Apply the fix directly in the workspace.",
+        read_summary_threshold_bytes: 1,
+        retry_without_edit: true,
         budget_per_task: {
-          max_tokens: 10_000,
+          max_tokens: 30_000,
           max_usd: 0,
           max_duration_ms: 30_000,
         },
@@ -340,7 +343,30 @@ test("learning live CLI dispatches both pinned checkpoints through one registry 
   );
   vendor.specialist.release_date = "2000-02-01";
   await writePlan("vendor-seed");
-  await runBench(args, () => {}, { env, fetch: mock.fetch });
+  const prompted = new Set<string>();
+  const outlined = new Set<string>();
+  const nudged = new Set<string>();
+  await runBench(args, () => {}, {
+    env,
+    fetch: async (url, init) => {
+      const body = JSON.parse(String(init?.body));
+      const messages = JSON.stringify(body.messages);
+      expect(messages).toContain("Apply the fix directly in the workspace.");
+      if (!prompted.has(body.model)) {
+        prompted.add(body.model);
+        return new Response(
+          'data: {"choices":[{"delta":{"content":"Here is how to fix it."},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+          { headers: { "content-type": "text/event-stream" } },
+        );
+      }
+      if (messages.includes("No edit tool was used.")) nudged.add(body.model);
+      if (messages.includes("Heuristic outline")) outlined.add(body.model);
+      return mock.fetch(url, init);
+    },
+  });
+  expect(prompted).toEqual(new Set(Object.values(checkpoints)));
+  expect(outlined).toEqual(prompted);
+  expect(nudged).toEqual(prompted);
   const reportPath = join(resumableOut, "report.json");
   const originalReport = await readFile(reportPath, "utf8");
   expect(JSON.parse(originalReport)).toMatchObject({

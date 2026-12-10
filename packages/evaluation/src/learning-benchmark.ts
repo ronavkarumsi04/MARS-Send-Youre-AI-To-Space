@@ -38,6 +38,9 @@ export const LearningPlanSchema = z
     schema: z.literal("mars.learning-plan/v1"),
     suite_sha256: Sha,
     seed: z.string().min(1),
+    task_preamble: z.string().trim().min(1).max(2000).optional(),
+    read_summary_threshold_bytes: PositiveInt.max(24 * 1024).optional(),
+    retry_without_edit: z.boolean().optional(),
     budget_per_task: z
       .object({
         max_tokens: PositiveInt,
@@ -459,12 +462,26 @@ export async function runLearningBenchmark(
       const http_errors: Outcome["http_errors"] = {};
       const result = await runEditTrial({
         arm: "mars:apply_patch",
-        task,
+        task:
+          plan.task_preamble === undefined
+            ? task
+            : {
+                ...task,
+                instruction: `${plan.task_preamble}\n\n${task.instruction}`,
+              },
         repeat: 0,
         registry: binding.registry,
         modelId: plan.arms[arm].model,
         seed,
         budget: plan.budget_per_task,
+        ...(plan.read_summary_threshold_bytes === undefined
+          ? {}
+          : {
+              readSummary: {
+                thresholdBytes: plan.read_summary_threshold_bytes,
+              },
+            }),
+        ...(plan.retry_without_edit ? { retryWithoutEdit: true } : {}),
         ...(binding.env ? { env: binding.env } : {}),
         workRoot,
         transcriptRoot: join(transcriptRoot, arm),
