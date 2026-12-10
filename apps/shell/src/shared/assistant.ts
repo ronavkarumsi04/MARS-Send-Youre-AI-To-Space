@@ -35,6 +35,7 @@ const turn = {
   seenMessages: z.number().int().min(0).max(100),
   id: z.string().uuid(),
   turnId: z.string().uuid().optional(),
+  providerId: z.string().min(1).max(64).optional(),
   consent: z.literal(true),
 };
 export const AssistantRequestSchema = z.discriminatedUnion("action", [
@@ -56,6 +57,13 @@ export const AssistantRequestSchema = z.discriminatedUnion("action", [
     .strict(),
 ]);
 export type AssistantRequest = z.infer<typeof AssistantRequestSchema>;
+export type AssistantProviderInfo = {
+  id: string;
+  label: string;
+  model: string;
+  free: boolean;
+};
+
 export type AssistantResult =
   | {
       ok: true;
@@ -63,6 +71,8 @@ export type AssistantResult =
       sessions: AssistantSession[];
       configured: boolean;
       canConfigure: boolean;
+      activeProvider?: AssistantProviderInfo;
+      configuredProviders?: Array<{ id: string; label: string }>;
       health?: ModelHealth;
       setup?: SetupSummary;
     }

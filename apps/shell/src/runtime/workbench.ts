@@ -12,11 +12,52 @@ import {
 } from "./extension-wire";
 import { projectExtensions } from "./extensions";
 
+const DESKTOP_EXTRA_PROVIDERS = [
+  {
+    id: "openai",
+    kind: "openai-compatible" as const,
+    baseUrl: "https://api.openai.com/v1",
+    apiKeyEnv: "OPENAI_API_KEY",
+  },
+  {
+    id: "anthropic",
+    kind: "anthropic" as const,
+    baseUrl: "https://api.anthropic.com",
+    apiKeyEnv: "ANTHROPIC_API_KEY",
+  },
+  {
+    id: "xai",
+    kind: "openai-compatible" as const,
+    baseUrl: "https://api.x.ai/v1",
+    apiKeyEnv: "XAI_API_KEY",
+  },
+  {
+    id: "deepseek",
+    kind: "openai-compatible" as const,
+    baseUrl: "https://api.deepseek.com/v1",
+    apiKeyEnv: "DEEPSEEK_API_KEY",
+  },
+] as const;
+
+const CustomProviderStartSchema = z
+  .object({
+    id: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,47}$/),
+    kind: z.enum(["openai-compatible", "anthropic"]),
+    baseUrl: z.string().url().max(256),
+    apiKeyEnv: z.string().regex(/^MARS_PROVIDER_[A-Z0-9_]{1,48}_API_KEY$/),
+    defaultModel: z.string().min(1).max(160),
+  })
+  .strict();
+
 const StartSchema = z
   .object({
     source: z.string().min(1),
     state: z.string().min(1),
     openRouterKey: z.string().max(512).optional(),
+    providerKeys: z
+      .record(z.string().regex(/^[A-Z][A-Z0-9_]{0,79}$/), z.string().max(512))
+      .optional(),
+    customProviders: z.array(CustomProviderStartSchema).max(20).optional(),
     image: z.string().min(1).optional(),
     checksFile: z.string().min(1).optional(),
     dockerPath: z.string().min(1).optional(),
@@ -61,6 +102,8 @@ async function serve(): Promise<void> {
       source,
       state,
       openRouterKey,
+      providerKeys,
+      customProviders,
       image,
       checksFile,
       dockerPath,
@@ -75,6 +118,49 @@ async function serve(): Promise<void> {
         process.stdout.write(`${EXPIRED_PREFIX}${id}\n`);
       },
     });
+    const baseRegistry = await loadModelRegistry({
+      cwd: source,
+      trustProjectConfig: false,
+      env: {
+        MARS_HOME: join(state, "desktop-models"),
+        ...providerKeys,
+        ...(openRouterKey ? { OPENROUTER_API_KEY: openRouterKey } : {}),
+      },
+    });
+    const configuredDesktopProviders = DESKTOP_EXTRA_PROVIDERS.filter(
+      (provider) =>
+        Boolean(providerKeys?.[provider.apiKeyEnv]) &&
+        !baseRegistry.getProvider(provider.id),
+    );
+    const newCustomProviders = (customProviders ?? []).filter(
+      (provider) => !baseRegistry.getProvider(provider.id),
+    );
+    const extraProviders = [
+      ...configuredDesktopProviders,
+      ...newCustomProviders.map((provider) => ({
+        id: provider.id,
+        kind: provider.kind,
+        baseUrl: provider.baseUrl,
+        apiKeyEnv: provider.apiKeyEnv,
+      })),
+    ];
+    const registry =
+      extraProviders.length > 0
+        ? baseRegistry.extend({
+            providers: extraProviders,
+            models: newCustomProviders.map((provider) => ({
+              id: `${provider.id}/${provider.defaultModel}`,
+              providerId: provider.id,
+              model: provider.defaultModel,
+              capabilities: {
+                tools: true,
+                vision: false,
+                contextWindow: 128_000,
+              },
+              pricing: { free: false },
+            })),
+          })
+        : baseRegistry;
     const service = await createWorkbenchService({
       sourceRoot: source,
       ...(image ? { image } : {}),
@@ -93,14 +179,7 @@ async function serve(): Promise<void> {
         : {}),
       mcp: extensions.runtime,
       port: 0,
-      registry: await loadModelRegistry({
-        cwd: source,
-        trustProjectConfig: false,
-        env: {
-          MARS_HOME: join(state, "desktop-models"),
-          OPENROUTER_API_KEY: openRouterKey,
-        },
-      }),
+      registry,
     });
     // Operator-only control pipe, never exposed as model tools or loopback RPC.
     let pending: Promise<void> | undefined;

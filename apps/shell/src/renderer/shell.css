@@ -1964,9 +1964,91 @@ pre {
   border-radius: 5px;
 }
 .model-settings main {
-  padding: 30px 32px;
-  max-width: 700px;
+  padding: 24px 28px;
+  max-width: 720px;
   margin: auto;
+}
+.model-settings .model-settings-layout {
+  display: grid;
+  grid-template-columns: 185px minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+.model-settings .provider-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-right: 1px solid var(--border);
+  padding-right: 16px;
+}
+.model-settings .provider-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.model-settings .provider-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  padding: 7px 10px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.model-settings .provider-item:hover {
+  border-color: var(--border);
+}
+.model-settings .provider-item.active,
+.model-settings .provider-item[aria-selected="true"],
+.model-settings .provider-item[aria-pressed="true"] {
+  border-color: var(--borderStrong);
+  background: var(--surface, rgba(255, 255, 255, 0.04));
+}
+.model-settings .provider-item-add {
+  margin-top: 6px;
+  border-style: dashed;
+  border-color: var(--border);
+  color: var(--muted);
+}
+.model-settings .provider-item-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.model-settings .provider-badge {
+  font-size: 10px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.model-settings .provider-badge.connected {
+  color: var(--primary);
+}
+.model-settings .provider-detail {
+  min-width: 0;
+}
+.model-settings .custom-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+.model-settings .custom-fields label {
+  margin: 6px 0 0;
+}
+.model-settings select {
+  width: 100%;
+  border: 1px solid var(--borderStrong);
+  border-radius: 5px;
+  padding: 9px 11px;
+  font-size: 12px;
+  background: var(--pageBg);
+  color: inherit;
 }
 .model-settings h1 {
   font-size: 25px;
@@ -1986,7 +2068,7 @@ pre {
   padding: 5px 16px 16px;
   border: 1px solid var(--border);
   border-radius: 7px;
-  margin: 23px 0;
+  margin: 18px 0;
 }
 .model-settings button {
   padding: 8px 12px;
@@ -2013,15 +2095,17 @@ pre {
 }
 .model-settings .model-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   margin: 18px 0;
 }
 .model-settings #model-status:empty {
   display: none;
 }
-.model-settings #key-privacy {
+.model-settings #key-privacy,
+.model-settings #billing-note {
   font-size: 10px;
-  margin-top: 25px;
+  margin-top: 16px;
 }
 @media (max-width: 1150px) {
   #app {

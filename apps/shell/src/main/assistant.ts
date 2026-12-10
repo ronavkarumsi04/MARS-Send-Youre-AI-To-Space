@@ -1,15 +1,14 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
-import {
-  BUILTIN_PROVIDERS,
-  createOpenAICompatibleAdapter,
-} from "@mars/providers";
+import type { ModelConfig, ProviderConfig } from "@mars/contracts";
+import { createProviderAdapter } from "@mars/providers";
 import { findComponent } from "../gen-ui/parser";
 import { acceptsAction } from "../gen-ui/registry";
 import { buildGenUISystemPrompt } from "../gen-ui/systemPrompt";
 import { actionText } from "../gen-ui/useGenUIActions";
 import {
   type AssistantDelta,
+  type AssistantProviderInfo,
   AssistantRequestSchema,
   type AssistantResult,
   type AssistantSession,
@@ -17,11 +16,14 @@ import {
 import { CHAT_MODEL_ID } from "../shared/chat-model";
 import type { ModelHealth, ProviderIssue, SetupSummary } from "../shared/setup";
 import { readHistory, saveTurn } from "./assistant-history";
+import { type ActiveChatProviderTarget, detectApiKeyInText } from "./model-key";
 import type { SetupJournal } from "./setup-journal";
 
 type Context = {
   workspace: string;
   key?: string | undefined;
+  provider?: ActiveChatProviderTarget | undefined;
+  configuredProviders?: Array<{ id: string; label: string }> | undefined;
   signal?: AbortSignal;
   settings?: (() => void) | undefined;
 };
@@ -33,7 +35,9 @@ type Options = {
     key: string,
     signal?: AbortSignal,
     onText?: (chunk: string) => void,
+    target?: ActiveChatProviderTarget,
   ) => Promise<string>;
+  fetch?: typeof fetch;
   journal?: SetupJournal;
   now?: () => Date;
 };
@@ -70,42 +74,99 @@ export function classifyProviderFailure(error: unknown): {
   return { issue: "unavailable" };
 }
 
-const FAILURE_MESSAGE: Record<ChatIssue, string> = {
-  rate_limited:
-    "This OpenRouter model is rate-limited right now. Your draft is kept; retry shortly.",
-  auth_failed:
-    "OpenRouter rejected this API key. Your draft is kept. Replace the key under Settings → Model connection.",
-  credits:
-    "OpenRouter says this key needs credits for the request. Your draft is kept. Check your OpenRouter balance, then retry.",
-  network:
-    "Could not reach OpenRouter. Your draft is kept. Check your connection, then retry.",
-  unavailable:
-    "The Chat model did not return a reply. Your draft is kept. Retry, or check Settings → Setup diagnostics if this keeps happening.",
-};
+function failureMessage(
+  issue: ChatIssue,
+  target: ActiveChatProviderTarget,
+  canConfigure: boolean,
+): string {
+  const name = target.label;
+  if (issue === "auth_failed" && !canConfigure) {
+    return `${name} rejected this API key. Your draft is kept. Set a valid ${target.apiKeyEnv} in the environment that launches MARS, then restart the app.`;
+  }
+  switch (issue) {
+    case "rate_limited":
+      return `This ${name} model is rate-limited right now. Your draft is kept; retry shortly.`;
+    case "auth_failed":
+      return `${name} rejected this API key. Your draft is kept. Replace the key under Settings → Model connection.`;
+    case "credits":
+      return `${name} says this key needs credits for the request. Your draft is kept. Check your ${name} balance, then retry.`;
+    case "network":
+      return `Could not reach ${name}. Your draft is kept. Check your connection, then retry.`;
+    case "unavailable":
+      return "The Chat model did not return a reply. Your draft is kept. Retry, or check Settings → Setup diagnostics if this keeps happening.";
+  }
+}
 
 const ATTACHED_KEY_SETUP =
-  "Set a valid OPENROUTER_API_KEY in the environment that launches MARS, then restart the app.";
-const ATTACHED_AUTH_FAILED = `OpenRouter rejected this API key. Your draft is kept. ${ATTACHED_KEY_SETUP}`;
+  "Set a valid API key (such as OPENROUTER_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY, XAI_API_KEY, or DEEPSEEK_API_KEY) in the environment that launches MARS, then restart the app.";
+
+function resolveTarget(context: Context): ActiveChatProviderTarget | undefined {
+  if (context.provider) return context.provider;
+  if (!context.key) return undefined;
+  return {
+    id: "openrouter",
+    label: "OpenRouter",
+    kind: "openai-compatible",
+    baseUrl: "https://openrouter.ai/api/v1",
+    apiKeyEnv: "OPENROUTER_API_KEY",
+    model: CHAT_MODEL_ID,
+    free: false,
+    key: context.key,
+  };
+}
+
+function providerSummary(
+  target: ActiveChatProviderTarget | undefined,
+): AssistantProviderInfo | undefined {
+  if (!target) return undefined;
+  return {
+    id: target.id,
+    label: target.label,
+    model: target.model,
+    free: target.free,
+  };
+}
 
 async function complete(
   messages: AssistantSession["messages"],
-  key: string,
+  target: ActiveChatProviderTarget,
   signal?: AbortSignal,
   onText?: (chunk: string) => void,
+  fetchImpl?: typeof fetch,
 ) {
-  const provider = BUILTIN_PROVIDERS.find((item) => item.id === "openrouter");
-  if (!provider) throw new Error("Chat provider unavailable");
-  const adapter = createOpenAICompatibleAdapter(provider, {
-    env: { OPENROUTER_API_KEY: key },
+  const provider: ProviderConfig = {
+    id: target.id,
+    kind: target.kind,
+    baseUrl: target.baseUrl,
+    apiKeyEnv: target.apiKeyEnv,
+  };
+  const model: ModelConfig = {
+    id: target.model,
+    providerId: target.id,
+    model: target.model,
+    capabilities: {
+      tools: false,
+      vision: false,
+      contextWindow: target.model === CHAT_MODEL_ID ? 1_047_576 : 128_000,
+    },
+    pricing: { free: target.free },
+  };
+  const baseFetch = fetchImpl ?? fetch;
+  const adapter = createProviderAdapter(provider, {
+    env: { [target.apiKeyEnv]: target.key },
     timeoutMs: 60_000,
-    ...(signal
+    ...(signal || fetchImpl
       ? {
           fetch: (url, init) =>
-            fetch(url, {
+            baseFetch(url, {
               ...init,
-              signal: init?.signal
-                ? AbortSignal.any([init.signal, signal])
-                : signal,
+              ...(signal
+                ? {
+                    signal: init?.signal
+                      ? AbortSignal.any([init.signal, signal])
+                      : signal,
+                  }
+                : {}),
             }),
         }
       : {}),
@@ -124,13 +185,7 @@ async function complete(
       ],
       maxTokens: 4096,
     },
-    {
-      id: CHAT_MODEL_ID,
-      providerId: provider.id,
-      model: CHAT_MODEL_ID,
-      capabilities: { tools: false, vision: false, contextWindow: 1_047_576 },
-      pricing: { free: false },
-    },
+    model,
   )) {
     if (event.type !== "text-delta") continue;
     const text = event.text.slice(0, 32000 - content.length);
@@ -150,9 +205,9 @@ export function createAssistant(options: Options) {
   let health: ModelHealth = { state: "unchecked" };
   let healthKey: string | undefined;
   const now = options.now ?? (() => new Date());
-  const keyHealth = (key: string | undefined) => {
-    if (key === healthKey) return;
-    healthKey = key;
+  const keyHealth = (identity: string | undefined) => {
+    if (identity === healthKey) return;
+    healthKey = identity;
     health = { state: "unchecked" };
   };
   return {
@@ -172,10 +227,12 @@ export function createAssistant(options: Options) {
           : request.action === "interact"
             ? actionText(request.interaction)
             : "";
-      if (/sk-or-v1-[A-Za-z0-9_-]{20,}/.test(text)) {
+      const detectedProvider = detectApiKeyInText(text);
+      if (detectedProvider) {
+        const article = /^[AEIOU]/i.test(detectedProvider) ? "an" : "a";
         return {
           ok: false,
-          error: `That looks like an OpenRouter API key. Remove it from your message. In installed MARS, add it under Settings → Model connection. In attach mode: ${ATTACHED_KEY_SETUP} Nothing was sent.`,
+          error: `That looks like ${article} ${detectedProvider} API key. Remove it from your message. In installed MARS, add it under Settings → Model connection. In attach mode: ${ATTACHED_KEY_SETUP} Nothing was sent.`,
         };
       }
       let context: Context;
@@ -188,14 +245,16 @@ export function createAssistant(options: Options) {
             "Connect to a workbench and reload to open this project's chat.",
         };
       }
-      keyHealth(context.key);
-      if (context.key) void options.journal?.mark("key_connected");
+      const target = resolveTarget(context);
+      const targetIdentity = target ? `${target.id}:${target.key}` : undefined;
+      keyHealth(targetIdentity);
+      if (target) void options.journal?.mark("key_connected");
       if (request.action === "settings") {
         if (!context.settings)
           return {
             ok: false,
             error:
-              "In attach mode, set OPENROUTER_API_KEY before launching MARS. Installed MARS has built-in model settings.",
+              "In attach mode, set a provider API key (e.g. OPENROUTER_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY) before launching MARS. Installed MARS has built-in model settings.",
           };
         context.settings();
       }
@@ -231,10 +290,17 @@ export function createAssistant(options: Options) {
             ok: false,
             error: "A reply is already in progress. Please wait.",
           };
-        if (!context.key)
+        if (!target)
           return {
             ok: false,
-            error: "Connect your OpenRouter API key to start chatting.",
+            error: "Connect a provider API key to start chatting.",
+          };
+        if (request.providerId && request.providerId !== target.id)
+          return {
+            ok: false,
+            reloadHistory: true,
+            error:
+              "Active chat provider changed. Review consent before sending.",
           };
         const existing = sessions.find((session) => session.id === request.id);
         if ((existing?.messages.length ?? 0) !== request.seenMessages)
@@ -298,15 +364,25 @@ export function createAssistant(options: Options) {
         active = context;
         let replied = false;
         try {
-          const reply = await (options.complete ?? complete)(
-            messages,
-            context.key,
-            context.signal,
-            (chunk) => {
-              if (!context.signal?.aborted && request.turnId)
-                onDelta?.({ turnId: request.turnId, text: chunk });
-            },
-          );
+          const onChunk = (chunk: string) => {
+            if (!context.signal?.aborted && request.turnId)
+              onDelta?.({ turnId: request.turnId, text: chunk });
+          };
+          const reply = options.complete
+            ? await options.complete(
+                messages,
+                target.key,
+                context.signal,
+                onChunk,
+                target,
+              )
+            : await complete(
+                messages,
+                target,
+                context.signal,
+                onChunk,
+                options.fetch,
+              );
           context.signal?.throwIfAborted();
           replied = true;
           health = { state: "ok", at: now().toISOString() };
@@ -331,7 +407,7 @@ export function createAssistant(options: Options) {
             };
           sessions = saved;
         } catch (error) {
-          if (context.signal?.aborted || healthKey !== context.key)
+          if (context.signal?.aborted || healthKey !== targetIdentity)
             return {
               ok: false,
               error: "Model settings or project changed. Please retry.",
@@ -349,13 +425,13 @@ export function createAssistant(options: Options) {
             ok: false,
             error: replied
               ? "Could not save the reply. Your draft is kept; retry."
-              : `${
-                  health.state === "auth_failed" && !context.settings
-                    ? ATTACHED_AUTH_FAILED
-                    : FAILURE_MESSAGE[health.state as ChatIssue]
-                }${
+              : `${failureMessage(
+                  health.state as ChatIssue,
+                  target,
+                  Boolean(context.settings),
+                )}${
                   health.retryAfterSeconds
-                    ? ` OpenRouter suggests waiting ${health.retryAfterSeconds}s.`
+                    ? ` ${target.label} suggests waiting ${health.retryAfterSeconds}s.`
                     : ""
                 }`,
             health,
@@ -367,12 +443,20 @@ export function createAssistant(options: Options) {
           if (active === context) active = undefined;
         }
       }
+      const activeProvider = providerSummary(target);
+      const configuredProviders =
+        context.configuredProviders ??
+        (activeProvider
+          ? [{ id: activeProvider.id, label: activeProvider.label }]
+          : []);
       return {
         ok: true,
         workspace: id,
         sessions,
-        configured: Boolean(context.key),
+        configured: Boolean(target),
         canConfigure: Boolean(context.settings),
+        ...(activeProvider ? { activeProvider } : {}),
+        ...(configuredProviders.length > 0 ? { configuredProviders } : {}),
         health,
         ...(options.journal ? { setup: await options.journal.snapshot() } : {}),
       };
