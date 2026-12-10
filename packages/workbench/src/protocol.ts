@@ -1,10 +1,15 @@
 import {
   ArtifactRefSchema,
+  CreateSessionFolderSchema,
   JournalEntryIdsSchema,
   RequiredCheckSchema,
   SCHEMA_VERSION,
   ScopeSchema,
+  SessionMetadataIdSchema,
+  SessionSkillIdsSchema,
   TaskSchema,
+  TaskSessionMetadataFields,
+  UpdateSessionFolderSchema,
   VerificationViewSchema,
   WorkbenchDescribeFields,
   WorkbenchInspectFields,
@@ -151,7 +156,8 @@ export const StartParamsSchema = z
     task_id: id,
     expected_revision: revision,
     approvals: ApprovalsSchema,
-    model_id: id.optional(),
+    model_id: id.nullable().optional(),
+    skill_ids: SessionSkillIdsSchema.optional(),
     /** Exact token rates approved by a client; the host checks these before starting. */
     approved_model_pricing: WorkbenchPaidModelSchema.extend({
       input_per_million_usd: z.number().finite().nonnegative(),
@@ -416,10 +422,53 @@ export const RpcRequestSchema = z.discriminatedUnion("method", [
   method(
     "tasks.create",
     z
-      .object({ task: TaskSchema, launch_key: LaunchKeySchema.optional() })
+      .object({
+        task: TaskSchema,
+        launch_key: LaunchKeySchema.optional(),
+        created_by_kind: TaskSessionMetadataFields.created_by_kind,
+        created_by_bot_id: TaskSessionMetadataFields.created_by_bot_id,
+        folder_id: TaskSessionMetadataFields.folder_id,
+        model_id: SessionMetadataIdSchema.optional(),
+        skill_ids: SessionSkillIdsSchema.optional(),
+      })
       .strict(),
   ),
-  method("tasks.list", empty),
+  method("models.list", empty),
+  method(
+    "folders.list",
+    z.object({ bot_id: SessionMetadataIdSchema.optional() }).strict(),
+  ),
+  method("folders.create", CreateSessionFolderSchema),
+  method(
+    "folders.update",
+    UpdateSessionFolderSchema.extend({ folder_id: SessionMetadataIdSchema }),
+  ),
+  method(
+    "folders.reorder",
+    z
+      .object({
+        bot_id: SessionMetadataIdSchema,
+        folder_ids: z.array(SessionMetadataIdSchema).max(1000),
+      })
+      .strict(),
+  ),
+  method(
+    "folders.delete",
+    z.object({ folder_id: SessionMetadataIdSchema }).strict(),
+  ),
+  method(
+    "folders.assign_session",
+    z
+      .object({
+        task_id: id,
+        folder_id: SessionMetadataIdSchema.nullable(),
+      })
+      .strict(),
+  ),
+  method(
+    "tasks.list",
+    z.object({ include_session_metadata: z.boolean().optional() }).strict(),
+  ),
   method("tasks.inspect", taskId),
   method(
     "tasks.journal",
@@ -482,3 +531,30 @@ export const RpcRequestSchema = z.discriminatedUnion("method", [
   method("skills.reviews.undo", SkillReviewUndoParamsSchema),
 ]);
 export type RpcRequest = z.infer<typeof RpcRequestSchema>;
+
+export const SelectableModelsSchema = z
+  .object({
+    default_model_id: id.nullable(),
+    models: z
+      .array(
+        z
+          .object({
+            model_id: id,
+            provider: id,
+            label: z.string().min(1),
+            tier: z.enum(["free", "paid", "local"]),
+            is_paid: z.boolean(),
+            eligible: z.boolean(),
+            pricing: z
+              .object({
+                input_per_million_usd: z.number().nonnegative().nullable(),
+                output_per_million_usd: z.number().nonnegative().nullable(),
+              })
+              .strict(),
+          })
+          .strict(),
+      )
+      .max(1000),
+  })
+  .strict();
+export type SelectableModels = z.infer<typeof SelectableModelsSchema>;

@@ -21,6 +21,8 @@ import path from "node:path";
 import {
   type ArtifactRef,
   ArtifactRefSchema,
+  type CreateSessionFolder,
+  CreateSessionFolderSchema,
   canTransition,
   type EventEnvelope,
   EventEnvelopeSchema,
@@ -30,11 +32,16 @@ import {
   SCHEMA_VERSION,
   type Scope,
   ScopeSchema,
+  type SessionFolder,
+  SessionFolderSchema,
+  SessionMetadataIdSchema,
   type Task,
   TaskSchema,
   type TaskService,
   type TaskStatus,
   TaskStatusSchema,
+  type UpdateSessionFolder,
+  UpdateSessionFolderSchema,
   VersionRefSchema,
 } from "@mars/contracts";
 import {
@@ -101,7 +108,11 @@ export interface AppendEventInput {
   usage?: EventEnvelope["usage"];
 }
 
-export interface TaskPatch {
+export interface TaskPatch
+  extends Pick<
+    Task,
+    "folder_id" | "requested_model_id" | "requested_skill_ids"
+  > {
   status?: TaskStatus;
   artifacts?: ArtifactRef[];
   specialist_revision?: string | null;
@@ -143,6 +154,31 @@ export interface DurableTaskStore extends TaskService {
     options?: TaskCreateOptions,
   ): Promise<Task>;
   list(context: RequestContext): Promise<Task[]>;
+  listFolders(
+    context: RequestContext,
+    botId?: string,
+  ): Promise<SessionFolder[]>;
+  createFolder(
+    context: RequestContext,
+    input: CreateSessionFolder,
+    options?: { reuseName?: boolean },
+  ): Promise<SessionFolder>;
+  updateFolder(
+    context: RequestContext,
+    folderId: string,
+    input: UpdateSessionFolder,
+  ): Promise<SessionFolder>;
+  reorderFolders(
+    context: RequestContext,
+    botId: string,
+    folderIds: string[],
+  ): Promise<SessionFolder[]>;
+  deleteFolder(context: RequestContext, folderId: string): Promise<void>;
+  assignTaskFolder(
+    context: RequestContext,
+    taskId: string,
+    folderId: string | null,
+  ): Promise<Task>;
   resume(
     context: RequestContext,
     taskId: string,
@@ -881,7 +917,35 @@ export async function createTaskStore(
         PRIMARY KEY (scope_key, task_id),
         FOREIGN KEY (scope_key, task_id) REFERENCES tasks(scope_key, task_id)
       );
+      CREATE TABLE IF NOT EXISTS session_folders (
+        folder_id TEXT PRIMARY KEY NOT NULL,
+        scope_key TEXT NOT NULL,
+        bot_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        icon TEXT NOT NULL,
+        sort_order INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS session_folders_order
+        ON session_folders(scope_key, bot_id, sort_order);
     `);
+    db.transaction(() => {
+      const columns = db.query("PRAGMA table_info(tasks)").all() as {
+        name: string;
+      }[];
+      for (const column of [
+        "created_by_kind",
+        "created_by_bot_id",
+        "folder_id",
+        "requested_model_id",
+        "requested_skill_ids",
+        "updated_at",
+      ]) {
+        if (!columns.some(({ name }) => name === column))
+          db.exec(`ALTER TABLE tasks ADD COLUMN ${column} TEXT`);
+      }
+    }).immediate();
     const format = db
       .query("SELECT value FROM meta WHERE key = 'format_version'")
       .get() as { value: string } | null;
@@ -989,6 +1053,57 @@ export async function createTaskStore(
   };
   const readTask = (key: string, taskId: string): Task =>
     verifyTaskRow(taskRow(key, taskId));
+  const folderFields =
+    "folder_id, bot_id, name, icon, sort_order, created_at, updated_at";
+  const listFolders = (key: string, botId?: string): SessionFolder[] =>
+    db
+      .query(`SELECT ${folderFields} FROM session_folders
+      WHERE scope_key = ? ${botId === undefined ? "" : "AND bot_id = ?"}
+      ORDER BY sort_order, created_at, folder_id`)
+      .all(key, ...(botId === undefined ? [] : [botId]))
+      .map((row) => SessionFolderSchema.parse(row));
+  const readFolder = (key: string, folderId: string): SessionFolder => {
+    const id = assertSchema(
+      SessionMetadataIdSchema,
+      folderId,
+      "Invalid folder ID",
+    );
+    const row = db
+      .query(
+        `SELECT ${folderFields} FROM session_folders WHERE scope_key = ? AND folder_id = ?`,
+      )
+      .get(key, id);
+    if (!row) fail("not_found", "Session folder not found");
+    return SessionFolderSchema.parse(row);
+  };
+  const validateTaskFolder = (key: string, task: Task): void => {
+    if (
+      (task.created_by_kind === "bot") !==
+      (task.created_by_bot_id !== undefined)
+    )
+      throw invalidInput(
+        "Bot-created sessions require a bot ID; user sessions cannot claim one",
+      );
+    if (!task.folder_id) return;
+    const folder = readFolder(key, task.folder_id);
+    if (
+      task.created_by_kind === "bot" &&
+      folder.bot_id !== task.created_by_bot_id
+    )
+      throw invalidInput("The session folder belongs to another bot");
+  };
+  const saveFolder = (key: string, folder: SessionFolder): SessionFolder => {
+    db.query(`UPDATE session_folders SET name = ?, icon = ?, sort_order = ?, updated_at = ?
+      WHERE scope_key = ? AND folder_id = ?`).run(
+      folder.name,
+      folder.icon,
+      folder.sort_order,
+      folder.updated_at,
+      key,
+      folder.folder_id,
+    );
+    return folder;
+  };
   const assertHold = (holdKey: string, amount: BudgetAmount): void => {
     if (
       typeof holdKey !== "string" ||
@@ -1231,6 +1346,22 @@ export async function createTaskStore(
     db.query(
       "INSERT INTO tasks (scope_key, task_id, record_json, record_sha256, created_at) VALUES (?, ?, ?, ?, ?)",
     ).run(key, task.task_id, json, sha256(json), new Date().toISOString());
+    saveTaskMetadata(key, task);
+  };
+  const saveTaskMetadata = (key: string, task: Task): void => {
+    db.query(`UPDATE tasks SET created_by_kind = ?, created_by_bot_id = ?, folder_id = ?,
+      requested_model_id = ?, requested_skill_ids = ?, updated_at = ? WHERE scope_key = ? AND task_id = ?`).run(
+      task.created_by_kind ?? null,
+      task.created_by_bot_id ?? null,
+      task.folder_id ?? null,
+      task.requested_model_id ?? null,
+      task.requested_skill_ids === undefined
+        ? null
+        : JSON.stringify(task.requested_skill_ids),
+      new Date().toISOString(),
+      key,
+      task.task_id,
+    );
   };
   const saveTaskRecord = (key: string, task: Task): void => {
     const json = canonicalJson(task);
@@ -1243,6 +1374,7 @@ export async function createTaskStore(
       )
       .run(json, sha256(json), key, task.task_id);
     if (result.changes !== 1) fail("not_found", NOT_FOUND_MESSAGE);
+    saveTaskMetadata(key, task);
   };
   const insertEventRecord = (
     key: string,
@@ -1270,6 +1402,10 @@ export async function createTaskStore(
     db.query(
       "INSERT INTO events (scope_key, task_id, event_id, task_seq, record_json, record_sha256, chain_sha256) VALUES (?, ?, ?, ?, ?, ?, ?)",
     ).run(key, task.task_id, event.event_id, seq, json, digest, chain);
+    if (task.created_by_kind === "bot")
+      db.query(
+        "UPDATE tasks SET updated_at = ? WHERE scope_key = ? AND task_id = ?",
+      ).run(new Date().toISOString(), key, task.task_id);
   };
   const buildEvent = (
     task: Task,
@@ -1650,7 +1786,14 @@ export async function createTaskStore(
       keys.length === 0 ||
       keys.some(
         (field) =>
-          !["status", "artifacts", "specialist_revision"].includes(field),
+          ![
+            "status",
+            "artifacts",
+            "specialist_revision",
+            "folder_id",
+            "requested_model_id",
+            "requested_skill_ids",
+          ].includes(field),
       )
     ) {
       throw invalidInput("Task patch must contain supported fields");
@@ -1726,6 +1869,15 @@ export async function createTaskStore(
       ) {
         fail("invalid_transition", "Task status transition is not allowed");
       }
+      if ("folder_id" in actualChanges) validateTaskFolder(key, next);
+      if (
+        current.status !== "pending" &&
+        ("requested_model_id" in actualChanges ||
+          "requested_skill_ids" in actualChanges)
+      )
+        throw invalidInput(
+          "Model and skill selections can only be updated on pending sessions",
+        );
       validateTaskArtifacts(key, next);
       insertArtifactRow(key, prepared.ref);
       saveTaskRecord(key, next);
@@ -1834,6 +1986,7 @@ export async function createTaskStore(
           fail("conflict", "Task already exists");
         }
         validateTaskArtifacts(key, task);
+        validateTaskFolder(key, task);
         insertArtifactRow(key, prepared.ref);
         insertTaskRecord(key, task);
         const event = lifecycleEvent(
@@ -1869,10 +2022,160 @@ export async function createTaskStore(
       const { scopeKey: key } = contextFor(context);
       const rows = db
         .query(
-          "SELECT scope_key, task_id, record_json, record_sha256 FROM tasks WHERE scope_key = ? ORDER BY rowid",
+          "SELECT scope_key, task_id, record_json, record_sha256, COALESCE(updated_at, created_at) AS updated_at FROM tasks WHERE scope_key = ? ORDER BY rowid",
         )
-        .all(key) as TaskRow[];
-      return rows.map(verifyTaskRow);
+        .all(key) as (TaskRow & { updated_at: string })[];
+      return rows.map((row) => {
+        const task = verifyTaskRow(row);
+        return task.created_by_kind === "bot"
+          ? { ...task, updated_at: row.updated_at }
+          : task;
+      });
+    },
+    async listFolders(context, botId) {
+      const { scopeKey: key } = contextFor(context);
+      return listFolders(
+        key,
+        botId === undefined
+          ? undefined
+          : assertSchema(SessionMetadataIdSchema, botId, "Invalid bot ID"),
+      );
+    },
+    async createFolder(context, input, options) {
+      const { scopeKey: key } = contextFor(context);
+      const fields = assertSchema(
+        CreateSessionFolderSchema,
+        input,
+        "Invalid folder",
+      );
+      return db
+        .transaction(() => {
+          const now = new Date().toISOString();
+          const folders = listFolders(key, fields.bot_id);
+          if (options?.reuseName) {
+            const existing = folders.find(({ name }) => name === fields.name);
+            if (existing) return existing;
+          }
+          const last = folders.at(-1);
+          const folder = assertSchema(
+            SessionFolderSchema,
+            {
+              ...fields,
+              folder_id: Bun.randomUUIDv7(),
+              icon: fields.icon ?? "folder",
+              sort_order: fields.sort_order ?? (last?.sort_order ?? -1) + 1,
+              created_at: now,
+              updated_at: now,
+            },
+            "Invalid folder",
+          );
+          db.query(
+            `INSERT INTO session_folders (scope_key, ${folderFields}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          ).run(
+            key,
+            folder.folder_id,
+            folder.bot_id,
+            folder.name,
+            folder.icon,
+            folder.sort_order,
+            folder.created_at,
+            folder.updated_at,
+          );
+          return folder;
+        })
+        .immediate();
+    },
+    async updateFolder(context, folderId, input) {
+      const { scopeKey: key } = contextFor(context);
+      const patch = assertSchema(
+        UpdateSessionFolderSchema,
+        input,
+        "Invalid folder update",
+      );
+      return db
+        .transaction(() => {
+          const folder = readFolder(key, folderId);
+          return saveFolder(
+            key,
+            SessionFolderSchema.parse({
+              ...folder,
+              ...patch,
+              updated_at: new Date().toISOString(),
+            }),
+          );
+        })
+        .immediate();
+    },
+    async reorderFolders(context, botId, folderIds) {
+      const { scopeKey: key } = contextFor(context);
+      const bot = assertSchema(
+        SessionMetadataIdSchema,
+        botId,
+        "Invalid bot ID",
+      );
+      const ids = assertSchema(
+        z.array(SessionMetadataIdSchema),
+        folderIds,
+        "Invalid folder IDs",
+      );
+      return db
+        .transaction(() => {
+          const folders = listFolders(key, bot);
+          const byId = new Map(
+            folders.map((folder) => [folder.folder_id, folder]),
+          );
+          const selected = new Set(ids);
+          if (selected.size !== ids.length || ids.some((id) => !byId.has(id)))
+            throw invalidInput(
+              "Folder order must reference distinct folders owned by this bot",
+            );
+          const now = new Date().toISOString();
+          return [
+            ...ids,
+            ...folders
+              .filter((folder) => !selected.has(folder.folder_id))
+              .map((folder) => folder.folder_id),
+          ].map((id, sort_order) => {
+            const folder = byId.get(id);
+            if (!folder) fail("not_found", "Session folder not found");
+            return folder.sort_order === sort_order
+              ? folder
+              : saveFolder(key, { ...folder, sort_order, updated_at: now });
+          });
+        })
+        .immediate();
+    },
+    async deleteFolder(context, folderId) {
+      const { scopeKey: key } = contextFor(context);
+      db.transaction(() => {
+        const folder = readFolder(key, folderId);
+        const rows = db
+          .query(`SELECT scope_key, task_id, record_json, record_sha256 FROM tasks
+          WHERE scope_key = ? AND folder_id = ?`)
+          .all(key, folder.folder_id) as TaskRow[];
+        for (const row of rows)
+          saveTaskRecord(key, { ...verifyTaskRow(row), folder_id: null });
+        db.query(
+          "DELETE FROM session_folders WHERE scope_key = ? AND folder_id = ?",
+        ).run(key, folder.folder_id);
+      }).immediate();
+    },
+    async assignTaskFolder(context, taskId, folderId) {
+      const { scopeKey: key } = contextFor(context);
+      assertTaskId(taskId);
+      const folder = assertSchema(
+        SessionMetadataIdSchema.nullable(),
+        folderId,
+        "Invalid folder ID",
+      );
+      return db
+        .transaction(() => {
+          const task = { ...readTask(key, taskId), folder_id: folder };
+          validateTaskFolder(key, task);
+          saveTaskRecord(key, task);
+          return task;
+        })
+        .immediate();
     },
     async resume(context, taskId, expectedRevision, patchInput) {
       const { context: parsedContext, scopeKey: key } = contextFor(context);
@@ -1994,16 +2297,8 @@ export async function createTaskStore(
             "Terminal tasks cannot be cancelled",
           );
         }
-        const next =
-          snapshot.status === "cancelled"
-            ? snapshot
-            : TaskSchema.parse({
-                ...snapshot,
-                status: "cancelled",
-                revision: snapshot.revision + 1,
-              });
         const prepared =
-          next === snapshot
+          snapshot.status === "cancelled"
             ? null
             : preparePayloadArtifact(snapshot.scope, {
                 change: "status",
@@ -2029,6 +2324,14 @@ export async function createTaskStore(
           if (!isCancellable(current.status)) {
             fail("invalid_transition", "Terminal tasks cannot be cancelled");
           }
+          const next =
+            current.status === "cancelled"
+              ? current
+              : TaskSchema.parse({
+                  ...current,
+                  status: "cancelled",
+                  revision: current.revision + 1,
+                });
           if (current.status !== "cancelled") {
             if (!prepared)
               fail("corrupt_record", "Missing cancellation payload");
@@ -2049,7 +2352,7 @@ export async function createTaskStore(
             "cancel",
             taskId,
             inputHash,
-            current.status === "cancelled" ? current : next,
+            next,
           );
           return "done";
         });

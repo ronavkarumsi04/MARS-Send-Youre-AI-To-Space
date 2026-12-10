@@ -1,9 +1,16 @@
+import {
+  type SessionFolder,
+  SessionSkillIdsSchema,
+  type Task,
+} from "@mars/contracts";
+
 export type Bot = {
   id: string;
   name: string;
   description: string;
   instructions: string;
   color: "blue" | "green" | "orange" | "purple";
+  skillIds?: string[];
 };
 export type LocalSession = {
   id: string;
@@ -55,9 +62,16 @@ export function parseDesktopData(raw: string | null): DesktopData {
     const data: unknown = JSON.parse(raw);
     if (!object(data) || data.version !== 1) return base;
     if (Array.isArray(data.bots)) {
-      const ids = new Set(["mars"]);
+      const ids = new Set<string>();
       for (const b of data.bots.slice(0, 100)) {
         if (!object(b) || !str(b.id, 100) || !b.id || ids.has(b.id)) continue;
+        if (b.id === DEFAULT_BOT.id) {
+          const skills = SessionSkillIdsSchema.safeParse(b.skillIds);
+          if (skills.success)
+            base.bots[0] = { ...DEFAULT_BOT, skillIds: skills.data };
+          ids.add(b.id);
+          continue;
+        }
         if (
           !str(b.name, 60) ||
           !b.name.trim() ||
@@ -65,10 +79,23 @@ export function parseDesktopData(raw: string | null): DesktopData {
           !str(b.instructions, 4000)
         )
           continue;
-        if (!["blue", "green", "orange", "purple"].includes(String(b.color)))
+        if (
+          b.color !== "blue" &&
+          b.color !== "green" &&
+          b.color !== "orange" &&
+          b.color !== "purple"
+        )
           continue;
         ids.add(b.id);
-        base.bots.push(b as Bot);
+        const skills = SessionSkillIdsSchema.safeParse(b.skillIds);
+        base.bots.push({
+          id: b.id,
+          name: b.name,
+          description: b.description,
+          instructions: b.instructions,
+          color: b.color,
+          ...(skills.success ? { skillIds: skills.data } : {}),
+        });
       }
     }
     if (Array.isArray(data.sessions)) {
@@ -118,6 +145,62 @@ export function taskPrompt(bot: Bot, request: string): string {
   return bot.instructions.trim()
     ? `Bot instructions:\n${bot.instructions.trim()}\n\nRequest:\n${request.trim()}`
     : request.trim();
+}
+
+export function botOwner(task: Task): string | undefined {
+  return task.created_by_kind === "bot" ? task.created_by_bot_id : undefined;
+}
+
+export function scopedTasks(tasks: Task[], botId?: string): Task[] {
+  return tasks.filter((task) =>
+    botId === undefined
+      ? task.created_by_kind !== "bot"
+      : botOwner(task) === botId,
+  );
+}
+
+export function botDashboard(
+  bots: Bot[],
+  tasks: Task[],
+  folders: SessionFolder[],
+) {
+  const sessions = tasks.filter((task) => botOwner(task) !== undefined);
+  const ids = new Set([
+    ...bots.map((bot) => bot.id),
+    ...sessions.flatMap((task) => botOwner(task) ?? []),
+  ]);
+  const summaries = [...ids].map((id) => {
+    const rows = scopedTasks(sessions, id);
+    const counts = {
+      pending: 0,
+      running: 0,
+      paused: 0,
+      completed: 0,
+      cancelled: 0,
+      failed: 0,
+    };
+    for (const row of rows) counts[row.status]++;
+    return {
+      id,
+      name: bots.find((bot) => bot.id === id)?.name ?? id,
+      counts,
+      total: rows.length,
+      lastActivity:
+        rows
+          .map((row) => row.updated_at ?? "")
+          .sort()
+          .at(-1) || undefined,
+      folderCount: folders.filter((folder) => folder.bot_id === id).length,
+      status: counts.running
+        ? "running"
+        : counts.paused
+          ? "needs_attention"
+          : counts.failed
+            ? "failed"
+            : "idle",
+    };
+  });
+  return { sessions, summaries };
 }
 
 export function containsModelKey(value: string): boolean {

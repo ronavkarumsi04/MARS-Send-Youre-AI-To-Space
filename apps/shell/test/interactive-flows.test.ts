@@ -1084,7 +1084,7 @@ describe("interactive renderer controller flows", () => {
     try {
       const requestedJournalIds: string[] = [];
       let startCalls = 0;
-      let lastStartModelId: string | undefined;
+      let lastStartModelId: string | null | undefined;
       const nestedPayloadJson = JSON.stringify({
         upstream: { entry_ids: ["journal-nested-1"] },
       });

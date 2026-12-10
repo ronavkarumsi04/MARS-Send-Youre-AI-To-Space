@@ -1,4 +1,10 @@
-import type { Task } from "@mars/contracts";
+import {
+  CURATED_FOLDER_ICONS,
+  type SessionFolder,
+  SessionFolderIconSchema,
+  SessionSkillIdsSchema,
+  type Task,
+} from "@mars/contracts";
 import { type ProjectionEvent, projectTranscript } from "@mars/ui-core";
 import type { CardDraft } from "../gen-ui/components";
 import { StreamRenderer } from "../gen-ui/StreamRenderer";
@@ -7,6 +13,7 @@ import type { AssistantApi, AssistantSession } from "../shared/assistant";
 import type {
   DescribeResult,
   DiffResult,
+  ParamsFor,
   ResultFor,
   ShellBridge,
 } from "../shared/methods";
@@ -15,16 +22,20 @@ import { type ArtifactMode, renderArtifactWorkspace } from "./artifact-view";
 import { savedReply } from "./assistant-view";
 import {
   type Bot,
+  botDashboard,
+  botOwner,
   containsModelKey,
   type DesktopData,
   defaultDesktopData,
   type LocalSession,
   parseDesktopData,
+  scopedTasks,
   serializeDesktopData,
   taskPrompt,
 } from "./desktop-store";
 import type { ShellDocument } from "./dom";
 import type { ExtensionItem, ExtensionsApi } from "./extensions-view";
+import { folderIcon } from "./folder-icons";
 import { chatArtifacts } from "./rich-content";
 import { renderTranscript } from "./transcript";
 import { verifyArtifact } from "./verify";
@@ -32,6 +43,7 @@ import { verifyArtifact } from "./verify";
 type Page =
   | "home"
   | "bots"
+  | "dashboard"
   | "sessions"
   | "needs"
   | "mods"
@@ -58,6 +70,7 @@ const STORAGE = "mars.desktop.v1";
 const paths: Record<string, string> = {
   home: "⌂",
   bots: "▦",
+  dashboard: "◈",
   sessions: "☷",
   needs: "✓",
   mods: "◇",
@@ -87,6 +100,13 @@ export function createDesktopUI(host: DesktopHost) {
   }
   let page: Page = "home";
   let botId = "mars";
+  let selectedBotId: string | undefined;
+  let folders: SessionFolder[] = [];
+  let foldersReady = false;
+  let dashboardBot = "";
+  let dashboardStatus = "";
+  let dashboardSearch = "";
+  let draggedFolder: string | undefined;
   let sessionId: string | undefined;
   let draft = "";
   let search = "";
@@ -117,7 +137,7 @@ export function createDesktopUI(host: DesktopHost) {
   let workspaceGeneration = 0;
   let connectedScope: string | undefined;
   let detailsNeedRefresh = false;
-  let modelChoice: "default" | "paid" = "default";
+  let modelChoice: "default" | "paid" | "saved" = "default";
   let paidModelId = "";
   let paidModelConsent = false;
   let paidConsentTerms: string | undefined;
@@ -158,9 +178,13 @@ export function createDesktopUI(host: DesktopHost) {
     return node;
   }
   function icon(name: string) {
+    const textIcon = name === "dashboard" || name === "↑" || name === "↓";
     return el(
       "span",
-      { class: `icon icon-${name}`, "aria-hidden": "true" },
+      {
+        class: textIcon ? "text-icon" : `icon icon-${name}`,
+        "aria-hidden": "true",
+      },
       paths[name] ?? name,
     );
   }
@@ -249,10 +273,11 @@ export function createDesktopUI(host: DesktopHost) {
     search = "";
     render();
   }
-  function newSession(id = botId) {
+  function newSession(id = selectedBotId === undefined ? botId : "mars") {
     if (busy) return;
     stash();
     botId = id;
+    selectedBotId = undefined;
     sessionId = undefined;
     artifactView = undefined;
     draft = "";
@@ -277,7 +302,10 @@ export function createDesktopUI(host: DesktopHost) {
     sessionId = id;
     artifactView = undefined;
     const s = localSession();
-    botId = s?.botId ?? "mars";
+    const owned = task();
+    const previousScope = selectedBotId;
+    selectedBotId = owned ? botOwner(owned) : undefined;
+    botId = selectedBotId ?? s?.botId ?? "mars";
     mode = chat() ? "chat" : (s?.mode ?? "task");
     draft = s?.draft ?? "";
     page = "home";
@@ -285,7 +313,17 @@ export function createDesktopUI(host: DesktopHost) {
     detailTab = "overview";
     events = [];
     payloadCache.clear();
-    modelChoice = "default";
+    const requestedPaid =
+      owned?.status === "pending" &&
+      description?.paid_models?.find(
+        (model) => model.model_id === owned.requested_model_id,
+      );
+    modelChoice = requestedPaid
+      ? "paid"
+      : owned?.status === "pending" && owned.requested_model_id
+        ? "saved"
+        : "default";
+    if (requestedPaid) paidModelId = requestedPaid.model_id;
     paidModelConsent = false;
     steerDraft = "";
     verification = undefined;
@@ -294,14 +332,52 @@ export function createDesktopUI(host: DesktopHost) {
     approvals.execute = false;
     chatConsent = false;
     render();
+    if (previousScope !== selectedBotId) void refresh();
     void loadDetails();
   }
+  function selectBot(id: string) {
+    if (busy) return;
+    stash();
+    selectedBotId = id;
+    sessionId = undefined;
+    artifactView = undefined;
+    draft = "";
+    search = "";
+    notice = "";
+    page = "sessions";
+    render();
+    void refresh();
+  }
+  function personalSessions() {
+    if (busy) return;
+    selectedBotId = undefined;
+    navigate("sessions");
+  }
+  function sessionTitle(t: Task) {
+    return t.title ?? t.request.slice(0, 80);
+  }
   function currentSessions() {
+    if (selectedBotId !== undefined)
+      return scopedTasks(tasks, selectedBotId)
+        .map((t) => ({
+          id: t.task_id,
+          title: sessionTitle(t),
+          status: t.status,
+          bot: selectedBotId,
+          time: Date.parse(t.updated_at ?? "") || 0,
+        }))
+        .sort((a, b) => b.time - a.time)
+        .filter((s) => s.title.toLowerCase().includes(search.toLowerCase()));
     const map = new Map<
       string,
       { id: string; title: string; status: string; bot: string; time: number }
     >();
     for (const s of data.sessions) {
+      if (
+        s.taskId &&
+        tasks.some((t) => t.task_id === s.taskId && t.created_by_kind === "bot")
+      )
+        continue;
       if (native && s.workspace && s.workspace !== workspaceKey()) continue;
       if (native && s.taskId && !tasks.some((t) => t.task_id === s.taskId))
         continue;
@@ -315,11 +391,11 @@ export function createDesktopUI(host: DesktopHost) {
         time: s.updatedAt,
       });
     }
-    for (const t of tasks)
+    for (const t of scopedTasks(tasks))
       if (!data.sessions.some((s) => s.taskId === t.task_id))
         map.set(t.task_id, {
           id: t.task_id,
-          title: t.request.slice(0, 80),
+          title: sessionTitle(t),
           status: t.status,
           bot: "mars",
           time: 0,
@@ -346,15 +422,25 @@ export function createDesktopUI(host: DesktopHost) {
       chats,
       configured,
       notice,
+      folders,
+      foldersReady,
     ]);
     try {
       const bridge = host.marsWorkbench;
       if (bridge) {
-        const [d, t] = await Promise.all([
+        const [d, t, f] = await Promise.all([
           bridge["workbench.describe"]({ include_paid_models: true }).then(
             (result) => (result.ok ? result : bridge["workbench.describe"]({})),
           ),
-          bridge["tasks.list"]({}),
+          bridge["tasks.list"]({ include_session_metadata: true }).then(
+            (result) =>
+              !result.ok &&
+              (result.error.kind === "protocol" ||
+                result.error.kind === "unavailable")
+                ? bridge["tasks.list"]({})
+                : result,
+          ),
+          bridge["folders.list"]?.({}).catch(() => undefined),
         ]);
         if (disposed || generation !== workspaceGeneration) return;
         if (d.ok) {
@@ -369,11 +455,15 @@ export function createDesktopUI(host: DesktopHost) {
             modelChoice = "default";
             paidModelConsent = false;
             payloadCache.clear();
+            folders = [];
+            tasks = [];
           }
           connectedScope = scope;
           description = d.result;
         }
         if (t.ok) tasks = t.result;
+        foldersReady = f?.ok === true;
+        if (f?.ok) folders = f.result;
         if (!d.ok) notice = d.error.message;
         else if (!t.ok) notice = t.error.message;
       }
@@ -397,7 +487,15 @@ export function createDesktopUI(host: DesktopHost) {
       } else {
         const changed =
           before !==
-          JSON.stringify([description, tasks, chats, configured, notice]);
+          JSON.stringify([
+            description,
+            tasks,
+            chats,
+            configured,
+            notice,
+            folders,
+            foldersReady,
+          ]);
         const wasInitial = initialLoad;
         initialLoad = false;
         if (
@@ -715,7 +813,9 @@ export function createDesktopUI(host: DesktopHost) {
       approvals: { ...approvals },
       ...(modelChoice === "paid" && pricing
         ? { model_id: paidModelId.trim(), approved_model_pricing: pricing }
-        : {}),
+        : modelChoice === "default" && t.requested_model_id
+          ? { model_id: null }
+          : {}),
       required_checks: approvals.execute
         ? selectedCheckIds.map((id) => ({
             kind: "host_test" as const,
@@ -779,7 +879,12 @@ export function createDesktopUI(host: DesktopHost) {
       action();
     });
   }
-  function modal(title: string, body: HTMLElement, action: HTMLButtonElement) {
+  function modal(
+    title: string,
+    body: HTMLElement,
+    action: HTMLButtonElement,
+    cancelLabel = "Keep local copy",
+  ) {
     const previousFocus = doc.activeElement;
     const overlay = el("div", { class: "modal-overlay" });
     const panel = el("section", {
@@ -792,7 +897,7 @@ export function createDesktopUI(host: DesktopHost) {
       overlay.remove();
       if (previousFocus instanceof HTMLElement) previousFocus.focus();
     };
-    const cancel = button("Keep local copy", close, "button");
+    const cancel = button(cancelLabel, close, "button");
     panel.append(
       el(
         "header",
@@ -816,8 +921,10 @@ export function createDesktopUI(host: DesktopHost) {
       }
       if (e.key === "Tab") {
         const buttons = Array.from(
-          panel.querySelectorAll<HTMLButtonElement>("button"),
-        );
+          panel.querySelectorAll<HTMLElement>(
+            "button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary",
+          ),
+        ).filter((node) => node.getClientRects().length > 0);
         const first = buttons[0],
           last = buttons.at(-1);
         if (e.shiftKey && doc.activeElement === first) {
@@ -836,7 +943,7 @@ export function createDesktopUI(host: DesktopHost) {
     const previousFocus = doc.activeElement;
     const overlay = el("div", { class: "modal-overlay" });
     const panel = el("section", {
-      class: "modal",
+      class: "modal bot-editor",
       role: "dialog",
       "aria-modal": "true",
       "aria-labelledby": "bot-dialog-title",
@@ -882,16 +989,57 @@ export function createDesktopUI(host: DesktopHost) {
       ),
     );
     color.value = edit?.color ?? "blue";
+    if (edit?.id === "mars") {
+      name.node.hidden = desc.node.hidden = instructions.node.hidden = true;
+    }
+    const skillStatus = el(
+      "p",
+      { class: "muted", role: "status" },
+      "Loading skills…",
+    );
+    const skillFields = el("div", {}, skillStatus);
+    let skillSelection: (() => string[]) | undefined;
+    const generation = workspaceGeneration;
+    void rpcValue(host.marsWorkbench?.["skills.list"]?.({}))
+      .then((skills) => {
+        if (!overlay.isConnected || generation !== workspaceGeneration) return;
+        const configured = new Set(edit?.skillIds ?? []);
+        const ids = availableSkillIds(skills);
+        const picker = skillPicker(ids, configured);
+        for (const id of configured)
+          if (!picker.inputs.has(id)) picker.add(id, `${id} (unavailable)`);
+        if (!picker.inputs.size)
+          skillStatus.textContent = "No available skills.";
+        else skillFields.replaceChildren(picker.node, skillStatus);
+        if (picker.inputs.size) skillStatus.textContent = "";
+        skillSelection = picker.selected;
+      })
+      .catch(() => {
+        skillStatus.textContent =
+          "The skills catalog is unavailable. Saved skills are unchanged.";
+      });
     const form = el(
       "form",
       { class: "stack" },
-      name.node,
-      desc.node,
-      instructions.node,
-      el("label", { class: "field" }, el("span", {}, "Color"), color),
+      ...(edit?.id === "mars"
+        ? []
+        : [
+            name.node,
+            desc.node,
+            instructions.node,
+            el("label", { class: "field" }, el("span", {}, "Color"), color),
+          ]),
+      skillFields,
     );
     formSubmit(form, edit ? "Save changes" : "Create bot", () => {
       if (!name.input.value.trim()) return;
+      const ids = skillSelection?.();
+      const checked =
+        ids === undefined ? undefined : SessionSkillIdsSchema.safeParse(ids);
+      if (checked && !checked.success) {
+        skillStatus.textContent = "Choose at most 32 skills.";
+        return;
+      }
       if (!edit && data.bots.length >= 100) {
         notice = "Your bot library is full.";
         close();
@@ -904,6 +1052,11 @@ export function createDesktopUI(host: DesktopHost) {
         description: desc.input.value.trim(),
         instructions: instructions.input.value.trim(),
         color: color.value as Bot["color"],
+        ...(checked?.success
+          ? { skillIds: checked.data }
+          : edit?.skillIds
+            ? { skillIds: edit.skillIds }
+            : {}),
       };
       data.bots = edit
         ? data.bots.map((v) => (v.id === edit.id ? b : v))
@@ -917,7 +1070,8 @@ export function createDesktopUI(host: DesktopHost) {
     panel.append(form);
     overlay.append(panel);
     doc.body.append(overlay);
-    name.input.focus();
+    if (edit?.id === "mars") panel.querySelector("button")?.focus();
+    else name.input.focus();
     overlay.addEventListener("click", (event) => {
       if (event.target === overlay) close();
     });
@@ -929,7 +1083,7 @@ export function createDesktopUI(host: DesktopHost) {
       if (event.key === "Tab") {
         const nodes = Array.from(
           panel.querySelectorAll<HTMLElement>("button,input,textarea,select"),
-        );
+        ).filter((node) => node.getClientRects().length > 0);
         const first = nodes[0],
           last = nodes.at(-1);
         if (event.shiftKey && doc.activeElement === first) {
@@ -962,6 +1116,7 @@ export function createDesktopUI(host: DesktopHost) {
         { class: "rail-main" },
         nav("home", "New session", "home"),
         nav("bots", "Bots", "bots"),
+        nav("dashboard", "Dashboard", "dashboard"),
         nav("needs", "Needs you", "needs"),
         nav("sessions", "Sessions", "sessions"),
         nav("mods", "Mods", "mods"),
@@ -984,9 +1139,11 @@ export function createDesktopUI(host: DesktopHost) {
     );
   }
   function sidebar() {
+    const scoped = scopedTasks(tasks, selectedBotId);
+    const showSetup = !configured && selectedBotId === undefined;
     const needs =
-      tasks.filter((t) => t.status === "paused" || t.status === "failed")
-        .length + (!configured ? 1 : 0);
+      scoped.filter((t) => t.status === "paused" || t.status === "failed")
+        .length + Number(showSetup);
     const list = currentSessions();
     const input = el("input", {
       class: "search-input",
@@ -1032,11 +1189,17 @@ export function createDesktopUI(host: DesktopHost) {
         el(
           "div",
           { class: "bot-list" },
+          button(
+            "My Sessions",
+            personalSessions,
+            `bot-row ${selectedBotId === undefined ? "active" : ""}`,
+            "sessions",
+          ),
           ...data.bots.map((b) => {
             const row = button(
               "",
-              () => newSession(b.id),
-              `bot-row ${botId === b.id && page === "home" ? "active" : ""}`,
+              () => selectBot(b.id),
+              `bot-row ${selectedBotId === b.id ? "active" : ""}`,
             );
             row.append(
               badge(b),
@@ -1057,7 +1220,7 @@ export function createDesktopUI(host: DesktopHost) {
           "Needs you",
           el("span", { class: "count" }, String(needs)),
         ),
-        !configured
+        showSetup
           ? button(
               "Connect your model",
               () => navigate("settings"),
@@ -1065,16 +1228,17 @@ export function createDesktopUI(host: DesktopHost) {
               "plus",
             )
           : null,
-        ...tasks
+        ...scoped
           .filter((t) => t.status === "paused" || t.status === "failed")
           .slice(0, 3)
           .map((t) =>
             button(
-              t.request.slice(0, 50),
+              sessionTitle(t).slice(0, 50),
               () =>
                 openSession(
-                  data.sessions.find((s) => s.taskId === t.task_id)?.id ??
-                    t.task_id,
+                  (selectedBotId === undefined
+                    ? data.sessions.find((s) => s.taskId === t.task_id)?.id
+                    : undefined) ?? t.task_id,
                 ),
               "sidebar-task",
               "needs",
@@ -1087,32 +1251,38 @@ export function createDesktopUI(host: DesktopHost) {
           "div",
           { class: "section-label spaced" },
           "Sessions",
-          iconButton("New session", "plus", () => newSession()),
+          iconButton(
+            selectedBotId ? "New bot session" : "New session",
+            "plus",
+            () => newScopedSession(),
+          ),
         ),
         input,
-        list.length
-          ? el(
-              "div",
-              { class: "session-list" },
-              ...list.slice(0, 30).map((s) => {
-                const b = button(
-                  "",
-                  () => openSession(s.id),
-                  `session-row ${sessionId === s.id ? "active" : ""}`,
-                );
-                b.setAttribute("data-session-id", s.id);
-                b.append(
-                  el("span", { class: `status-dot ${s.status}` }),
-                  el("span", {}, s.title || "Untitled session"),
-                );
-                return b;
-              }),
-            )
-          : el(
-              "div",
-              { class: "sidebar-empty" },
-              "Your sessions will appear here.",
-            ),
+        selectedBotId
+          ? folderTree(selectedBotId, true)
+          : list.length
+            ? el(
+                "div",
+                { class: "session-list" },
+                ...list.slice(0, 30).map((s) => {
+                  const b = button(
+                    "",
+                    () => openSession(s.id),
+                    `session-row ${sessionId === s.id ? "active" : ""}`,
+                  );
+                  b.setAttribute("data-session-id", s.id);
+                  b.append(
+                    el("span", { class: `status-dot ${s.status}` }),
+                    el("span", {}, s.title || "Untitled session"),
+                  );
+                  return b;
+                }),
+              )
+            : el(
+                "div",
+                { class: "sidebar-empty" },
+                "Your sessions will appear here.",
+              ),
       ),
       el(
         "footer",
@@ -1144,6 +1314,7 @@ export function createDesktopUI(host: DesktopHost) {
     const titles: Record<Page, string> = {
       home: activeBot().name,
       bots: "Bots",
+      dashboard: "Dashboard",
       sessions: "Sessions",
       needs: "Needs you",
       mods: "Mods",
@@ -1175,7 +1346,7 @@ export function createDesktopUI(host: DesktopHost) {
           page === "home"
             ? (localSession()?.title ??
                 chat()?.title ??
-                task()?.request.slice(0, 60) ??
+                (task() ? sessionTitle(task() as Task) : undefined) ??
                 "New session")
             : "Personal workspace",
         ),
@@ -1186,7 +1357,11 @@ export function createDesktopUI(host: DesktopHost) {
         !native
           ? el("span", { class: "preview-label" }, "Desktop preview")
           : el("span", { class: "local-label" }, "Local workspace"),
-        iconButton("New session", "plus", () => newSession()),
+        iconButton(
+          selectedBotId ? "New bot session" : "New session",
+          "plus",
+          () => newScopedSession(),
+        ),
         page === "home"
           ? iconButton("Toggle session details", "split", () => {
               inspectorOpen = !inspectorOpen;
@@ -1308,6 +1483,13 @@ export function createDesktopUI(host: DesktopHost) {
         "data-model-choice": "",
       },
       el("option", { value: "default" }, "Host default model"),
+      task()?.requested_model_id
+        ? el(
+            "option",
+            { value: "saved" },
+            `Saved model (${task()?.requested_model_id})`,
+          )
+        : null,
       el(
         "option",
         {
@@ -1320,7 +1502,10 @@ export function createDesktopUI(host: DesktopHost) {
     select.value = modelChoice;
     select.disabled = busy;
     select.addEventListener("change", () => {
-      modelChoice = select.value === "paid" ? "paid" : "default";
+      modelChoice =
+        select.value === "paid" || select.value === "saved"
+          ? select.value
+          : "default";
       paidModelConsent = false;
       render();
     });
@@ -1720,7 +1905,11 @@ export function createDesktopUI(host: DesktopHost) {
             el("span", { class: `status-dot ${status}` }),
             status,
           ),
-          el("h1", {}, localSession()?.title ?? t.request.slice(0, 100)),
+          el(
+            "h1",
+            {},
+            localSession()?.title ?? t.title ?? t.request.slice(0, 100),
+          ),
         ),
         el(
           "div",
@@ -2065,12 +2254,20 @@ export function createDesktopUI(host: DesktopHost) {
           badge(b, true),
           b.id === "mars"
             ? el("span", { class: "subtle-badge" }, "Built-in")
-            : iconButton(`Edit ${b.name}`, "settings", () => botEditor(b)),
+            : null,
+          iconButton(`Edit ${b.name}`, "settings", () => botEditor(b)),
         );
         const footer = el(
           "div",
           { class: "bot-card-footer" },
-          button("New session", () => newSession(b.id), "button", "plus"),
+          button("View sessions", () => selectBot(b.id), "button"),
+          button(
+            "New bot session",
+            () => void botComposer(b.id),
+            "button",
+            "plus",
+          ),
+          button("Use in My Sessions", () => newSession(b.id), "text-button"),
           b.id !== "mars"
             ? button("Delete", () => confirmDeleteBot(b), "text-button danger")
             : null,
@@ -2108,17 +2305,985 @@ export function createDesktopUI(host: DesktopHost) {
     });
     data.bots = data.bots.filter((v) => v.id !== b.id);
     if (botId === b.id) botId = "mars";
+    if (selectedBotId === b.id) selectedBotId = undefined;
     save();
-    notice = `${b.name} deleted. Existing sessions are kept under MARS.`;
+    notice = `${b.name} deleted. Bot-created sessions remain in Dashboard.`;
     render();
+  }
+  function botName(id: string) {
+    return data.bots.find((bot) => bot.id === id)?.name ?? id;
+  }
+  function availableSkillIds(skills: ResultFor<"skills.list">) {
+    return skills
+      .filter((s) => s.status !== "archived" && !s.outcomes?.quarantined)
+      .map((s) => s.name);
+  }
+  function skillPicker(ids: string[], preset = new Set<string>()) {
+    const node = el(
+      "fieldset",
+      { class: "skill-options" },
+      el("legend", {}, "Skills"),
+    );
+    const inputs = new Map<string, HTMLInputElement>();
+    function add(id: string, label = id) {
+      const input = el("input", { type: "checkbox", value: id });
+      input.checked = preset.has(id);
+      inputs.set(id, input);
+      node.append(el("label", {}, input, label));
+    }
+    for (const id of ids) add(id);
+    return {
+      node,
+      inputs,
+      add,
+      selected: () =>
+        [...inputs].filter(([, input]) => input.checked).map(([id]) => id),
+    };
+  }
+  function dashboardPage() {
+    const { sessions, summaries } = botDashboard(data.bots, tasks, folders);
+    const count = (status: Task["status"]) =>
+      sessions.filter((t) => t.status === status).length;
+    const stats = [
+      ["Total Bots", summaries.length],
+      [
+        "Active Bots",
+        summaries.filter((bot) => bot.status === "running").length,
+      ],
+      ["Total Bot Sessions", sessions.length],
+      ["Running", count("running")],
+      ["Needs Attention", count("paused")],
+      ["Completed", count("completed")],
+      ["Failed", count("failed")],
+    ] as const;
+    const readable = (status: string) =>
+      status === "needs_attention"
+        ? "Needs attention"
+        : status.charAt(0).toUpperCase() + status.slice(1);
+    const pill = (status: string) =>
+      el("span", { class: `dashboard-pill ${status}` }, readable(status));
+    const time = (value?: string) =>
+      value
+        ? el("time", { datetime: value }, new Date(value).toLocaleString())
+        : el("span", { class: "muted" }, "—");
+    const botFilter = el(
+      "select",
+      {
+        class: "field-input",
+        "aria-label": "Filter dashboard by bot",
+        "data-focus": "dashboard-bot",
+      },
+      el("option", { value: "" }, "All bots"),
+      ...summaries.map((bot) => el("option", { value: bot.id }, bot.name)),
+    );
+    botFilter.value = dashboardBot;
+    botFilter.addEventListener("change", () => {
+      dashboardBot = botFilter.value;
+      render();
+    });
+    const query = el("input", {
+      type: "search",
+      class: "search-input",
+      "aria-label": "Search bot sessions on dashboard",
+      placeholder: "Search bot sessions…",
+      "data-focus": "dashboard-search",
+    });
+    query.value = dashboardSearch;
+    query.addEventListener("input", () => {
+      dashboardSearch = query.value;
+      render();
+    });
+    const filters = [
+      "",
+      "running",
+      "paused",
+      "completed",
+      "failed",
+      "pending",
+      "cancelled",
+    ];
+    const rows = sessions
+      .filter(
+        (t) =>
+          (!dashboardBot || botOwner(t) === dashboardBot) &&
+          (!dashboardStatus || t.status === dashboardStatus) &&
+          sessionTitle(t)
+            .toLowerCase()
+            .includes(dashboardSearch.trim().toLowerCase()),
+      )
+      .sort((a, b) => (b.updated_at ?? "").localeCompare(a.updated_at ?? ""));
+    return el(
+      "div",
+      { class: "page-content dashboard" },
+      pageHeader(
+        "Dashboard",
+        "Live status for every bot and the sessions they create.",
+      ),
+      el(
+        "div",
+        { class: "dashboard-kpis", "aria-label": "Bot status summary" },
+        ...stats.map(([label, value]) =>
+          el(
+            "div",
+            { class: "dashboard-kpi" },
+            el("strong", {}, String(value)),
+            el("span", {}, label),
+          ),
+        ),
+      ),
+      el(
+        "section",
+        { class: "dashboard-panel" },
+        el("h2", {}, "All Bots Status"),
+        el(
+          "div",
+          { class: "bot-grid" },
+          ...summaries.map((bot) => {
+            const profile = data.bots.find((item) => item.id === bot.id);
+            const open = button(
+              "",
+              () => selectBot(bot.id),
+              "dashboard-bot-open",
+            );
+            open.setAttribute("aria-label", `View ${bot.name} sessions`);
+            open.append(
+              profile ? badge(profile) : icon("bots"),
+              el("strong", {}, bot.name),
+              pill(bot.status),
+            );
+            return el(
+              "article",
+              { class: "dashboard-bot-card" },
+              open,
+              el("p", {}, `${bot.total} sessions · ${bot.folderCount} folders`),
+              el(
+                "div",
+                { class: "dashboard-chips" },
+                ...Object.entries(bot.counts).map(([status, total]) =>
+                  el(
+                    "span",
+                    { class: "subtle-badge" },
+                    `${readable(status)} ${total}`,
+                  ),
+                ),
+              ),
+              el(
+                "p",
+                { class: "muted" },
+                "Last activity: ",
+                time(bot.lastActivity),
+              ),
+              button(
+                "New bot session",
+                () => void botComposer(bot.id),
+                "button",
+                "plus",
+              ),
+            );
+          }),
+        ),
+      ),
+      el(
+        "section",
+        { class: "dashboard-panel" },
+        el("h2", {}, "All Bot Sessions"),
+        el("div", { class: "dashboard-filters" }, botFilter, query),
+        el(
+          "div",
+          {
+            class: "dashboard-chips",
+            "aria-label": "Filter by session status",
+          },
+          ...filters.map((status) => {
+            const filter = button(
+              status ? readable(status) : "All statuses",
+              () => {
+                dashboardStatus = status;
+                render();
+              },
+              "button dashboard-filter",
+            );
+            filter.setAttribute(
+              "aria-pressed",
+              String(status === dashboardStatus),
+            );
+            filter.setAttribute("data-focus", `dashboard-status:${status}`);
+            return filter;
+          }),
+        ),
+        el(
+          "div",
+          { class: "dashboard-table-wrap" },
+          el(
+            "table",
+            { class: "dashboard-table", "aria-label": "All bot sessions" },
+            el(
+              "thead",
+              {},
+              el(
+                "tr",
+                {},
+                ...[
+                  "Session",
+                  "Bot",
+                  "Folder",
+                  "Status",
+                  "Model",
+                  "Skills",
+                  "Updated",
+                ].map((label) => el("th", { scope: "col" }, label)),
+              ),
+            ),
+            el(
+              "tbody",
+              {},
+              ...rows.map((t) => {
+                const owner = botOwner(t) ?? "";
+                const folder = folders.find(
+                  (f) => f.bot_id === owner && f.folder_id === t.folder_id,
+                );
+                return el(
+                  "tr",
+                  {},
+                  el(
+                    "td",
+                    {},
+                    button(
+                      sessionTitle(t),
+                      () => openSession(t.task_id),
+                      "text-button dashboard-session",
+                    ),
+                  ),
+                  el(
+                    "td",
+                    {},
+                    el("span", { class: "subtle-badge" }, botName(owner)),
+                  ),
+                  el(
+                    "td",
+                    {},
+                    el(
+                      "span",
+                      { class: "dashboard-folder-badge" },
+                      folderIcon(doc, folder?.icon ?? "folder"),
+                      folder?.name ?? "Unfiled",
+                    ),
+                  ),
+                  el("td", {}, pill(t.status)),
+                  el(
+                    "td",
+                    {},
+                    el(
+                      "span",
+                      { class: "subtle-badge" },
+                      t.requested_model_id ?? "Default",
+                    ),
+                  ),
+                  el(
+                    "td",
+                    {},
+                    el(
+                      "div",
+                      { class: "dashboard-chips" },
+                      ...(t.requested_skill_ids ?? []).map((skill) =>
+                        el("span", { class: "subtle-badge" }, skill),
+                      ),
+                      !t.requested_skill_ids?.length ? "—" : null,
+                    ),
+                  ),
+                  el("td", {}, time(t.updated_at)),
+                );
+              }),
+            ),
+          ),
+          !rows.length
+            ? el(
+                "p",
+                { class: "muted" },
+                "No bot sessions match these filters.",
+              )
+            : null,
+        ),
+      ),
+    );
+  }
+  function botFolders(id: string) {
+    return folders
+      .filter((folder) => folder.bot_id === id)
+      .sort(
+        (a, b) =>
+          a.sort_order - b.sort_order ||
+          a.created_at.localeCompare(b.created_at) ||
+          a.folder_id.localeCompare(b.folder_id),
+      );
+  }
+  function newScopedSession() {
+    if (selectedBotId) void botComposer(selectedBotId);
+    else newSession();
+  }
+  function folderSelect(id: string, label: string, value = "") {
+    const select = el(
+      "select",
+      { class: "field-input", "aria-label": label },
+      el("option", { value: "" }, "Unfiled"),
+      ...botFolders(id).map((f) =>
+        el("option", { value: f.folder_id }, f.name),
+      ),
+    );
+    select.value = value;
+    return select;
+  }
+  function folderFields(folder?: SessionFolder) {
+    const name = el("input", {
+      class: "field-input",
+      "aria-label": "Folder name",
+      maxlength: "100",
+      placeholder: "Folder name",
+    });
+    name.value = folder?.name ?? "";
+    const custom = el("input", {
+      class: "field-input",
+      "aria-label": "Custom folder icon",
+      placeholder: "Emoji or short glyph",
+    });
+    const options = el("div", {
+      class: "folder-icon-options",
+      role: "group",
+      "aria-label": "Folder icon",
+    });
+    const keys: readonly string[] = CURATED_FOLDER_ICONS;
+    let selected =
+      folder?.icon && !keys.includes(folder.icon)
+        ? "custom"
+        : (folder?.icon ?? "folder");
+    if (selected === "custom") custom.value = folder?.icon ?? "";
+    const controls = [...keys, "custom"].map((key) => {
+      const control = button(
+        key === "custom" ? "Custom" : "",
+        () => {
+          selected = key;
+          sync();
+          if (key === "custom") custom.focus();
+        },
+        "button folder-icon-choice",
+      );
+      control.title = key;
+      control.setAttribute("aria-label", `Folder icon: ${key}`);
+      if (key !== "custom") control.append(folderIcon(doc, key));
+      return { key, control };
+    });
+    function sync() {
+      for (const { key, control } of controls)
+        control.setAttribute("aria-pressed", String(key === selected));
+      custom.hidden = selected !== "custom";
+    }
+    options.append(...controls.map(({ control }) => control));
+    sync();
+    return {
+      node: el(
+        "div",
+        { class: "folder-fields" },
+        el("label", {}, "Folder name", name),
+        options,
+        custom,
+      ),
+      read() {
+        const clean = name.value.trim();
+        if (!clean || clean.length > 100 || containsModelKey(clean))
+          throw new Error("Enter a valid folder name (1–100 characters).");
+        const result = SessionFolderIconSchema.safeParse(
+          selected === "custom" ? custom.value : selected,
+        );
+        if (!result.success)
+          throw new Error(
+            "Use an emoji or a short glyph of up to eight characters.",
+          );
+        return { name: clean, icon: result.data };
+      },
+    };
+  }
+  async function rpcValue<T>(
+    promise?: Promise<
+      { ok: true; result: T } | { ok: false; error: { message: string } }
+    >,
+  ) {
+    if (!promise)
+      throw new Error("This workbench does not support this action.");
+    const response = await promise;
+    if (!response.ok) throw new Error(response.error.message);
+    return response.result;
+  }
+  function reportError(error: unknown) {
+    return error instanceof Error
+      ? error.message
+      : "The workbench could not complete the action.";
+  }
+  async function folderAction(
+    action: () => Promise<void>,
+    errorNode?: HTMLElement,
+  ) {
+    if (busy) return;
+    busy = true;
+    const generation = workspaceGeneration;
+    try {
+      await action();
+    } catch (error) {
+      if (generation !== workspaceGeneration || disposed) return;
+      if (errorNode) errorNode.textContent = reportError(error);
+      else notice = reportError(error);
+    } finally {
+      busy = false;
+      if (generation === workspaceGeneration && !disposed) {
+        render();
+        await refresh();
+      }
+    }
+  }
+  function editFolder(bot: string, folder?: SessionFolder) {
+    const fields = folderFields(folder);
+    const error = el("p", { class: "muted", role: "alert" });
+    const saveButton = button(
+      "Save folder",
+      () =>
+        void folderAction(async () => {
+          const values = fields.read();
+          const result = folder
+            ? await rpcValue(
+                host.marsWorkbench?.["folders.update"]?.({
+                  folder_id: folder.folder_id,
+                  ...values,
+                }),
+              )
+            : await rpcValue(
+                host.marsWorkbench?.["folders.create"]?.({
+                  bot_id: bot,
+                  ...values,
+                }),
+              );
+          if (!error.isConnected) return;
+          folders = [
+            ...folders.filter((f) => f.folder_id !== result.folder_id),
+            result,
+          ];
+          close();
+        }, error),
+      "button primary",
+    );
+    const close = modal(
+      folder ? "Edit folder" : "Create folder",
+      el("div", { class: "folder-dialog" }, fields.node, error),
+      saveButton,
+      "Cancel",
+    );
+  }
+  function deleteFolder(folder: SessionFolder) {
+    const error = el("p", { role: "alert" });
+    const remove = button(
+      "Delete folder",
+      () =>
+        void folderAction(async () => {
+          await rpcValue(
+            host.marsWorkbench?.["folders.delete"]?.({
+              folder_id: folder.folder_id,
+            }),
+          );
+          if (!error.isConnected) return;
+          folders = folders.filter((f) => f.folder_id !== folder.folder_id);
+          tasks = tasks.map((t) =>
+            t.folder_id === folder.folder_id ? { ...t, folder_id: null } : t,
+          );
+          close();
+        }, error),
+      "button danger",
+    );
+    const close = modal(
+      "Delete folder?",
+      el(
+        "div",
+        { class: "folder-dialog" },
+        el("p", {}, `Sessions in “${folder.name}” will move to Unfiled.`),
+        error,
+      ),
+      remove,
+      "Cancel",
+    );
+  }
+  function reorderFolder(bot: string, source: string, target: number) {
+    const order = botFolders(bot).map((f) => f.folder_id);
+    const from = order.indexOf(source);
+    if (from < 0 || target < 0 || target >= order.length || target === from)
+      return;
+    order.splice(from, 1);
+    order.splice(target, 0, source);
+    const generation = workspaceGeneration;
+    void folderAction(async () => {
+      const result = await rpcValue(
+        host.marsWorkbench?.["folders.reorder"]?.({
+          bot_id: bot,
+          folder_ids: order,
+        }),
+      );
+      if (generation === workspaceGeneration)
+        folders = [...folders.filter((f) => f.bot_id !== bot), ...result];
+    });
+  }
+  function assignSession(t: Task, folderId: string) {
+    const generation = workspaceGeneration;
+    void folderAction(async () => {
+      const result = await rpcValue(
+        host.marsWorkbench?.["folders.assign_session"]?.({
+          task_id: t.task_id,
+          folder_id: folderId || null,
+        }),
+      );
+      if (generation === workspaceGeneration)
+        tasks = tasks.map((old) =>
+          old.task_id === result.task_id ? { ...old, ...result } : old,
+        );
+    });
+  }
+  function folderTree(bot: string, compact: boolean) {
+    const ordered = botFolders(bot);
+    const matching = new Set(currentSessions().map((s) => s.id));
+    const visible = scopedTasks(tasks, bot).filter((t) =>
+      matching.has(t.task_id),
+    );
+    const groups = [...ordered, null].map((folder, index) => {
+      const name = folder?.name ?? "Unfiled";
+      const rows = visible
+        .filter((t) =>
+          folder
+            ? t.folder_id === folder.folder_id
+            : !ordered.some((f) => f.folder_id === t.folder_id),
+        )
+        .sort((a, b) => (b.updated_at ?? "").localeCompare(a.updated_at ?? ""));
+      const heading = el(
+        "div",
+        { class: "folder-heading" },
+        folderIcon(doc, folder?.icon ?? "folder"),
+        el("strong", {}, name),
+        el("span", { class: "count" }, String(rows.length)),
+      );
+      if (folder && !compact && foldersReady) {
+        heading.setAttribute("draggable", "true");
+        heading.addEventListener("dragstart", (event) => {
+          draggedFolder = folder.folder_id;
+          event.dataTransfer?.setData("text/plain", folder.folder_id);
+        });
+        heading.addEventListener("dragend", () => {
+          draggedFolder = undefined;
+        });
+        heading.addEventListener("dragover", (event) => {
+          if (draggedFolder) event.preventDefault();
+        });
+        heading.addEventListener("drop", (event) => {
+          if (!draggedFolder) return;
+          event.preventDefault();
+          reorderFolder(bot, draggedFolder, index);
+          draggedFolder = undefined;
+        });
+        const up = iconButton(`Move ${name} up`, "↑", () =>
+          reorderFolder(bot, folder.folder_id, index - 1),
+        );
+        const down = iconButton(`Move ${name} down`, "↓", () =>
+          reorderFolder(bot, folder.folder_id, index + 1),
+        );
+        up.disabled = index === 0;
+        down.disabled = index === ordered.length - 1;
+        heading.append(
+          up,
+          down,
+          iconButton(`Edit ${name}`, "settings", () => editFolder(bot, folder)),
+          iconButton(`Delete ${name}`, "close", () => deleteFolder(folder)),
+        );
+      }
+      return el(
+        "section",
+        { class: "folder-group", "aria-label": name },
+        heading,
+        ...rows.map((t) => {
+          const row = button(
+            "",
+            () => openSession(t.task_id),
+            `session-row ${sessionId === t.task_id ? "active" : ""}`,
+          );
+          row.setAttribute("data-session-id", t.task_id);
+          row.append(
+            el("span", { class: `status-dot ${t.status}` }),
+            el("span", {}, sessionTitle(t)),
+          );
+          if (compact) return row;
+          const select = folderSelect(
+            bot,
+            `Move ${sessionTitle(t)} to folder`,
+            folder?.folder_id ?? "",
+          );
+          select.disabled = !foldersReady;
+          select.addEventListener("change", () =>
+            assignSession(t, select.value),
+          );
+          return el(
+            "div",
+            { class: "folder-session-row" },
+            row,
+            el("span", { class: "subtle-badge" }, t.status),
+            select,
+          );
+        }),
+        !compact && !rows.length
+          ? el("p", { class: "muted folder-empty" }, "No sessions")
+          : null,
+      );
+    });
+    return el(
+      "div",
+      { class: compact ? "folder-tree compact-tree" : "folder-tree" },
+      !compact
+        ? button(
+            "Create folder",
+            () => editFolder(bot),
+            "button",
+            "plus",
+            !foldersReady,
+          )
+        : null,
+      !compact && !foldersReady
+        ? el(
+            "p",
+            { class: "muted" },
+            "Folder editing is unavailable until the workbench connects.",
+          )
+        : null,
+      ...groups,
+    );
+  }
+  async function botComposer(id: string) {
+    if (busy || doc.querySelector(".modal-overlay")) return;
+    const scope = description?.scope;
+    const bridge = host.marsWorkbench;
+    if (!scope || !bridge) {
+      notice = "Connect to a workbench to create a bot session.";
+      render();
+      return;
+    }
+    const generation = workspaceGeneration;
+    const botApprovals = { read: true, write: false, execute: false };
+    const title = el("input", {
+      class: "field-input",
+      "aria-label": "Session title",
+      maxlength: "100",
+    });
+    const prompt = el("textarea", {
+      class: "field-input",
+      "aria-label": "Session prompt",
+      maxlength: "8000",
+      rows: "4",
+    });
+    const status = el(
+      "p",
+      { class: "muted", role: "status" },
+      "Loading models, skills, and folders…",
+    );
+    const body = el(
+      "div",
+      { class: "bot-composer" },
+      el("label", {}, "Title", title),
+      el("label", {}, "Prompt", prompt),
+      status,
+    );
+    const action = button(
+      "Create and start",
+      () => void launch(scope),
+      "button primary",
+      undefined,
+      true,
+    );
+    const close = modal(
+      `New bot session · ${botName(id)}`,
+      body,
+      action,
+      "Cancel",
+    );
+    async function catalogs() {
+      return Promise.all([
+        rpcValue(bridge?.["models.list"]?.({})),
+        rpcValue(bridge?.["skills.list"]?.({})),
+        rpcValue(bridge?.["folders.list"]?.({ bot_id: id })),
+      ]);
+    }
+    async function launch(launchScope: Task["scope"]) {
+      if (action.disabled || !launchSelection) return;
+      await folderAction(async () => {
+        action.disabled = true;
+        try {
+          const selection = launchSelection?.();
+          if (!selection || generation !== workspaceGeneration)
+            throw new Error(
+              "The workspace changed. Reopen the session composer.",
+            );
+          const bot = data.bots.find((b) => b.id === id);
+          const request = bot
+            ? taskPrompt(bot, prompt.value)
+            : prompt.value.trim();
+          const clean = title.value.trim();
+          if (
+            !clean ||
+            !prompt.value.trim() ||
+            request.length > 8000 ||
+            containsModelKey(`${clean}\n${request}`)
+          )
+            throw new Error(
+              "Enter a title and prompt under 8,000 characters without model keys.",
+            );
+          const skillSelection = selection.skillIds.length
+            ? { skill_ids: selection.skillIds }
+            : {};
+          let folderId = selection.folderId;
+          if (selection.newFolder)
+            folderId = (
+              await rpcValue(
+                bridge?.["folders.create"]?.({
+                  bot_id: id,
+                  ...selection.newFolder,
+                }),
+              )
+            ).folder_id;
+          if (generation !== workspaceGeneration) return;
+          const taskId = globalThis.crypto.randomUUID();
+          const created = await rpcValue(
+            bridge?.["tasks.create"]({
+              task: {
+                schema_version: 1,
+                task_id: taskId,
+                session_id: taskId,
+                scope: launchScope,
+                title: clean,
+                request,
+                acceptance_criteria: [clean],
+                budget: {
+                  max_tokens: 120000,
+                  max_usd: 5,
+                  max_duration_ms: 600000,
+                  max_depth: 3,
+                  max_concurrency: 2,
+                },
+                status: "pending",
+                revision: 0,
+                specialist_revision: null,
+                artifacts: [],
+              },
+              launch_key: taskId,
+              created_by_kind: "bot",
+              created_by_bot_id: id,
+              folder_id: folderId,
+              model_id: selection.modelId,
+              ...skillSelection,
+            }),
+          );
+          if (generation !== workspaceGeneration) return;
+          tasks = [created, ...tasks.filter((t) => t.task_id !== taskId)];
+          let error: string | undefined;
+          try {
+            const started = await rpcValue(
+              bridge?.["tasks.start"]({
+                task_id: created.task_id,
+                expected_revision: created.revision,
+                approvals: { ...botApprovals },
+                model_id: selection.modelId,
+                ...skillSelection,
+                ...(selection.pricing
+                  ? { approved_model_pricing: selection.pricing }
+                  : {}),
+              }),
+            );
+            if (generation === workspaceGeneration)
+              tasks = tasks.map((t) =>
+                t.task_id === started.task_id ? started : t,
+              );
+          } catch (cause) {
+            error = reportError(cause);
+          }
+          if (generation !== workspaceGeneration) return;
+          close();
+          busy = false;
+          openSession(created.task_id);
+          notice = error
+            ? `Session saved but could not start: ${error}`
+            : "Bot session started in your local workbench.";
+        } finally {
+          action.disabled = false;
+        }
+      }, status);
+    }
+    let launchSelection:
+      | (() => {
+          modelId: string;
+          pricing?: NonNullable<
+            ParamsFor<"tasks.start">["approved_model_pricing"]
+          >;
+          skillIds: string[];
+          folderId: string | null;
+          newFolder?: ReturnType<ReturnType<typeof folderFields>["read"]>;
+        })
+      | undefined;
+    try {
+      const [catalog, skills, ownedFolders] = await catalogs();
+      if (!status.isConnected || generation !== workspaceGeneration) return;
+      folders = [...folders.filter((f) => f.bot_id !== id), ...ownedFolders];
+      const model = el(
+        "select",
+        { class: "field-input", "aria-label": "Session model" },
+        el("option", { value: "" }, "Choose a model"),
+        ...catalog.models.map((m) => {
+          const option = el(
+            "option",
+            { value: m.model_id },
+            `${m.label} · ${m.is_paid ? "Paid" : m.tier === "local" ? "Local" : "Free"} · ${m.model_id}${m.eligible ? "" : " (unavailable)"}`,
+          );
+          option.disabled = !m.eligible;
+          return option;
+        }),
+      );
+      model.value = catalog.default_model_id ?? "";
+      const consent = el("input", {
+        type: "checkbox",
+        "aria-label": "Approve paid model usage",
+      });
+      const terms = el("span");
+      const consentRow = el("label", { class: "paid-terms" }, consent, terms);
+      const pickedModel = () =>
+        catalog.models.find((m) => m.model_id === model.value && m.eligible);
+      const syncModel = () => {
+        consent.checked = false;
+        const picked = pickedModel();
+        consentRow.hidden = !picked?.is_paid;
+        terms.textContent = picked?.is_paid
+          ? `Approve ${picked.model_id}: $${picked.pricing.input_per_million_usd} input / $${picked.pricing.output_per_million_usd} output per million tokens; session limit $5.`
+          : "";
+        action.disabled = !picked;
+      };
+      model.addEventListener("change", syncModel);
+      syncModel();
+      const available = availableSkillIds(skills);
+      const picker = skillPicker(available);
+      const configured = data.bots.find((b) => b.id === id)?.skillIds;
+      const parentIds = configured ?? available;
+      const parentInputs = parentIds.flatMap((skillId) => {
+        const input = picker.inputs.get(skillId);
+        return input ? [input] : [];
+      });
+      const all = el("input", { type: "checkbox" });
+      all.disabled = parentInputs.length === 0;
+      all.addEventListener("change", () => {
+        for (const input of parentInputs) input.checked = all.checked;
+        all.indeterminate = false;
+      });
+      for (const input of parentInputs)
+        input.addEventListener("change", () => {
+          all.checked = parentInputs.every((skill) => skill.checked);
+          all.indeterminate =
+            !all.checked && parentInputs.some((skill) => skill.checked);
+        });
+      picker.node
+        .querySelector("legend")
+        ?.after(
+          el(
+            "label",
+            { class: "parent-skills" },
+            all,
+            `All skills from parent bot (${parentInputs.length})`,
+          ),
+        );
+      if (!available.length)
+        picker.node.append(el("p", { class: "muted" }, "No available skills."));
+      const folder = folderSelect(id, "Session folder");
+      const add = el("input", { type: "checkbox" });
+      const fields = folderFields();
+      fields.node.hidden = true;
+      add.addEventListener("change", () => {
+        fields.node.hidden = !add.checked;
+        folder.disabled = add.checked;
+      });
+      status.textContent = "";
+      body.insertBefore(
+        el(
+          "div",
+          { class: "bot-composer-options" },
+          el("label", {}, "Model", model),
+          consentRow,
+          picker.node,
+          el(
+            "fieldset",
+            { class: "skill-options" },
+            el("legend", {}, "Permissions"),
+            checkbox("Edit files", false, (value) => {
+              botApprovals.write = value;
+            }),
+            checkbox(
+              "Run commands",
+              false,
+              (value) => {
+                botApprovals.execute = value;
+              },
+              !description?.capabilities.execute,
+            ),
+          ),
+          el("label", {}, "Folder", folder),
+          el("label", { class: "inline-check" }, add, "Create a new folder"),
+          fields.node,
+        ),
+        status,
+      );
+      launchSelection = () => {
+        const selected = SessionSkillIdsSchema.safeParse(picker.selected());
+        if (!selected.success) throw new Error("Choose at most 32 skills.");
+        const picked = pickedModel();
+        if (!picked) throw new Error("Choose an available model.");
+        const { input_per_million_usd, output_per_million_usd } =
+          picked.pricing;
+        if (
+          picked.is_paid &&
+          (!consent.checked ||
+            input_per_million_usd === null ||
+            output_per_million_usd === null)
+        )
+          throw new Error(
+            "Approve the paid model and its configured rates before starting.",
+          );
+        return {
+          modelId: picked.model_id,
+          ...(picked.is_paid &&
+          input_per_million_usd !== null &&
+          output_per_million_usd !== null
+            ? {
+                pricing: {
+                  model_id: picked.model_id,
+                  provider_id: picked.provider,
+                  input_per_million_usd,
+                  output_per_million_usd,
+                },
+              }
+            : {}),
+          skillIds: selected.data,
+          folderId: folder.value || null,
+          ...(add.checked ? { newFolder: fields.read() } : {}),
+        };
+      };
+    } catch (error) {
+      if (status.isConnected) status.textContent = reportError(error);
+    }
   }
   function sessionsPage() {
     const list = currentSessions();
     const input = el("input", {
       type: "search",
       class: "search-input page-search",
-      placeholder: "Search all sessions…",
-      "aria-label": "Search all sessions",
+      placeholder: selectedBotId
+        ? "Search bot sessions…"
+        : "Search all sessions…",
+      "aria-label": selectedBotId
+        ? "Search bot sessions"
+        : "Search all sessions",
       "data-focus": "page-search",
     });
     input.value = search;
@@ -2130,93 +3295,102 @@ export function createDesktopUI(host: DesktopHost) {
       "div",
       { class: "page-content" },
       pageHeader(
-        "Sessions",
-        "Every idea, investigation, and piece of work in one place.",
-        button("New session", () => newSession(), "button primary", "plus"),
+        selectedBotId ? `${botName(selectedBotId)} sessions` : "My Sessions",
+        selectedBotId
+          ? "Sessions created by this bot."
+          : "Your drafts, chats, and workbench tasks.",
+        button(
+          selectedBotId ? "New bot session" : "New session",
+          () => newScopedSession(),
+          "button primary",
+          "plus",
+        ),
       ),
       input,
-      list.length
-        ? el(
-            "div",
-            { class: "session-table" },
-            el(
+      selectedBotId
+        ? folderTree(selectedBotId, false)
+        : list.length
+          ? el(
               "div",
-              { class: "table-heading" },
-              el("span", {}, "Session"),
-              el("span", {}, "Bot"),
-              el("span", {}, "Status"),
+              { class: "session-table" },
+              el(
+                "div",
+                { class: "table-heading" },
+                el("span", {}, "Session"),
+                el("span", {}, "Bot"),
+                el("span", {}, "Status"),
+              ),
+              ...list.map((s) => {
+                const b = button(
+                  "",
+                  () => openSession(s.id),
+                  "session-table-row",
+                );
+                b.append(
+                  el(
+                    "span",
+                    { class: "session-table-title" },
+                    icon("sessions"),
+                    s.title,
+                  ),
+                  el(
+                    "span",
+                    { class: "muted" },
+                    data.bots.find((v) => v.id === s.bot)?.name ?? "MARS",
+                  ),
+                  el(
+                    "span",
+                    { class: "table-status" },
+                    el("span", { class: `status-dot ${s.status}` }),
+                    s.status,
+                  ),
+                );
+                const local = data.sessions.find((local) => local.id === s.id);
+                return local
+                  ? el(
+                      "div",
+                      { class: "local-session-row" },
+                      b,
+                      iconButton("Remove local copy", "close", () => {
+                        const close = modal(
+                          "Remove local session copy?",
+                          el(
+                            "p",
+                            {},
+                            local.taskId || chat()?.id === s.id
+                              ? "This removes only the local draft and bot association. Workbench tasks and chat history are kept."
+                              : "This deletes the saved draft from this device.",
+                          ),
+                          button(
+                            "Remove local copy",
+                            () => {
+                              data.sessions = data.sessions.filter(
+                                (row) => row.id !== s.id,
+                              );
+                              if (sessionId === s.id) {
+                                sessionId = undefined;
+                                draft = "";
+                              }
+                              save();
+                              close();
+                              render();
+                            },
+                            "button danger",
+                          ),
+                        );
+                      }),
+                    )
+                  : b;
+              }),
+            )
+          : empty(
+              "sessions",
+              search ? "No matching sessions" : "A fresh start",
+              search
+                ? "Try a different search."
+                : "Start a session with any bot. Your work will be waiting right here.",
+              button("Start a session", () => newSession(), "button"),
             ),
-            ...list.map((s) => {
-              const b = button(
-                "",
-                () => openSession(s.id),
-                "session-table-row",
-              );
-              b.append(
-                el(
-                  "span",
-                  { class: "session-table-title" },
-                  icon("sessions"),
-                  s.title,
-                ),
-                el(
-                  "span",
-                  { class: "muted" },
-                  data.bots.find((v) => v.id === s.bot)?.name ?? "MARS",
-                ),
-                el(
-                  "span",
-                  { class: "table-status" },
-                  el("span", { class: `status-dot ${s.status}` }),
-                  s.status,
-                ),
-              );
-              const local = data.sessions.find((local) => local.id === s.id);
-              return local
-                ? el(
-                    "div",
-                    { class: "local-session-row" },
-                    b,
-                    iconButton("Remove local copy", "close", () => {
-                      const close = modal(
-                        "Remove local session copy?",
-                        el(
-                          "p",
-                          {},
-                          local.taskId || chat()?.id === s.id
-                            ? "This removes only the local draft and bot association. Workbench tasks and chat history are kept."
-                            : "This deletes the saved draft from this device.",
-                        ),
-                        button(
-                          "Remove local copy",
-                          () => {
-                            data.sessions = data.sessions.filter(
-                              (row) => row.id !== s.id,
-                            );
-                            if (sessionId === s.id) {
-                              sessionId = undefined;
-                              draft = "";
-                            }
-                            save();
-                            close();
-                            render();
-                          },
-                          "button danger",
-                        ),
-                      );
-                    }),
-                  )
-                : b;
-            }),
-          )
-        : empty(
-            "sessions",
-            search ? "No matching sessions" : "A fresh start",
-            search
-              ? "Try a different search."
-              : "Start a session with any bot. Your work will be waiting right here.",
-            button("Start a session", () => newSession(), "button"),
-          ),
     );
   }
   function empty(
@@ -2235,7 +3409,7 @@ export function createDesktopUI(host: DesktopHost) {
     );
   }
   function needsPage() {
-    const needs = tasks.filter(
+    const needs = scopedTasks(tasks, selectedBotId).filter(
       (t) => t.status === "paused" || t.status === "failed",
     );
     return el(
@@ -2245,7 +3419,7 @@ export function createDesktopUI(host: DesktopHost) {
         "Needs you",
         "The things that need a human, all in one place.",
       ),
-      !configured
+      !configured && selectedBotId === undefined
         ? el(
             "article",
             { class: "inbox-card" },
@@ -2271,7 +3445,7 @@ export function createDesktopUI(host: DesktopHost) {
           el(
             "div",
             { class: "inbox-copy" },
-            el("h3", {}, t.request.slice(0, 100)),
+            el("h3", {}, sessionTitle(t)),
             el(
               "p",
               {},
@@ -2751,19 +3925,21 @@ export function createDesktopUI(host: DesktopHost) {
         ? sessionView()
         : page === "bots"
           ? botsPage()
-          : page === "sessions"
-            ? sessionsPage()
-            : page === "needs"
-              ? needsPage()
-              : page === "mods"
-                ? modsPage()
-                : page === "settings"
-                  ? settingsPage()
-                  : page === "customize"
-                    ? customizePage()
-                    : page === "profile"
-                      ? profilePage()
-                      : helpPage();
+          : page === "dashboard"
+            ? dashboardPage()
+            : page === "sessions"
+              ? sessionsPage()
+              : page === "needs"
+                ? needsPage()
+                : page === "mods"
+                  ? modsPage()
+                  : page === "settings"
+                    ? settingsPage()
+                    : page === "customize"
+                      ? customizePage()
+                      : page === "profile"
+                        ? profilePage()
+                        : helpPage();
     root?.replaceChildren(
       rail(),
       sidebar(),
@@ -2854,6 +4030,9 @@ export function createDesktopUI(host: DesktopHost) {
   host.marsAssistant?.onWorkbenchChanged?.(() => {
     stash();
     workspaceGeneration++;
+    doc
+      .querySelector(".modal-overlay:has(.bot-composer, .folder-dialog)")
+      ?.remove();
     pendingChat = undefined;
     chatConsent = false;
     cardDrafts.clear();
@@ -2866,6 +4045,8 @@ export function createDesktopUI(host: DesktopHost) {
     detailGeneration++;
     description = undefined;
     tasks = [];
+    folders = [];
+    foldersReady = false;
     chats = [];
     configured = false;
     chatWorkspace = undefined;

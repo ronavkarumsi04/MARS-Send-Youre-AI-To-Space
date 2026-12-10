@@ -82,6 +82,7 @@ import {
 } from "@mars/watch";
 import type { LocalWorkspaceProvider } from "@mars/workspaces";
 import { z } from "zod";
+import { botSessionTools } from "./bot-sessions";
 import {
   browserTools,
   staleTaskBrowser,
@@ -152,6 +153,7 @@ import {
   CheckpointRefSchema,
   type DiffResult,
   type EvidenceRecord,
+  type SelectableModels,
   type StartParams,
   WorkspaceRefSchema,
 } from "./protocol";
@@ -174,6 +176,7 @@ import {
 import {
   type FrozenSkills,
   freezeCurrentSkills,
+  UnknownRequestedSkill,
   type WorkbenchSkillOutcomes,
   type WorkbenchSkills,
   withFrozenSkills,
@@ -333,6 +336,13 @@ export type WorkbenchHostApi = WorkbenchOperations &
       | "acceptSkillProposal"
       | "rejectSkillProposal"
       | "undoSkillReview"
+      | "listModels"
+      | "listFolders"
+      | "createFolder"
+      | "updateFolder"
+      | "reorderFolders"
+      | "deleteFolder"
+      | "assignTaskFolder"
     >
   > & {
     close(): Promise<void>;
@@ -628,6 +638,40 @@ export async function createWorkbenchHost(
           ? ("free" as const)
           : ("paid" as const);
     return { tier, free: model.pricing.free };
+  };
+  const modelCatalog = (): SelectableModels => {
+    const eligible = (id?: string) => {
+      try {
+        return selectModel(id, true).id;
+      } catch {
+        return null;
+      }
+    };
+    const defaultId = eligible();
+    const models = options.registry.models
+      .filter(
+        (model) => model.id.length <= 256 && model.providerId.length <= 256,
+      )
+      .sort((a, b) => Number(b.id === defaultId) - Number(a.id === defaultId));
+    return {
+      default_model_id: models.some(({ id }) => id === defaultId)
+        ? defaultId
+        : null,
+      models: models.slice(0, 1000).map((model) => ({
+        model_id: model.id,
+        provider: model.providerId,
+        label: model.model,
+        tier:
+          classifyModel(model.id)?.tier ??
+          (model.pricing.free ? "free" : "paid"),
+        is_paid: !model.pricing.free,
+        eligible: eligible(model.id) !== null,
+        pricing: {
+          input_per_million_usd: model.pricing.inputPerMTokUsd ?? null,
+          output_per_million_usd: model.pricing.outputPerMTokUsd ?? null,
+        },
+      })),
+    };
   };
   const privatePatterns = async (
     context: RequestContext,
@@ -2138,6 +2182,7 @@ export async function createWorkbenchHost(
     recall: Boolean(options.memory),
     collaboration: Boolean(options.collaboration),
     delegation: Boolean(delegation),
+    botSessions: true,
     research: Boolean(options.research),
     browser: Boolean(options.browser),
     proposals: Boolean(options.optimization),
@@ -2160,18 +2205,27 @@ export async function createWorkbenchHost(
           ),
         }
       : budget;
+  const requestedLaunchModel = (task: Task, params: StartParams) =>
+    params.model_id === null
+      ? undefined
+      : (params.model_id ?? task.requested_model_id);
   const resolveLaunchRouting = async (
     context: RequestContext,
     task: Task,
     params: StartParams,
     baseInstruction: string,
   ): Promise<FrozenRouting | undefined> => {
-    if (!options.specialists || params.model_id !== undefined) return undefined;
+    if (
+      !options.specialists ||
+      requestedLaunchModel(task, params) !== undefined
+    )
+      return undefined;
     try {
       return await routeLaunch(
         context,
         task,
-        toolsRequired(params.approvals, Boolean(options.collaboration)),
+        task.created_by_kind === "bot" ||
+          toolsRequired(params.approvals, Boolean(options.collaboration)),
         options.specialists,
         initialRequestAllowance(
           launchSurface(params.approvals, baseInstruction),
@@ -2212,10 +2266,9 @@ export async function createWorkbenchHost(
     if (!specialists || !steps || launch.routing?.outcome !== "specialist")
       return launch;
     const pinned = launch.routing;
-    const needsTools = toolsRequired(
-      launch.approvals,
-      Boolean(launch.collaboration),
-    );
+    const needsTools =
+      task.created_by_kind === "bot" ||
+      toolsRequired(launch.approvals, Boolean(launch.collaboration));
     let routed: RoutedTaskStep;
     let outcome: ResumeRoutingOutcome;
     let rebound: Launch | undefined;
@@ -2476,12 +2529,20 @@ export async function createWorkbenchHost(
     approvals: Approvals,
     prompt: LaunchPrompt,
     query: string,
+    requestedIds?: readonly string[],
   ): Promise<LaunchStage<FrozenSkills>> => {
     const source = repositorySkillsSource(
       options.skills,
       options.conventions?.repositorySkills,
     );
-    if (!source || !approvals.read) return { frozen: undefined, prompt };
+    if (!approvals.read) {
+      if (requestedIds?.length) throw new WorkbenchError("forbidden");
+      return { frozen: undefined, prompt };
+    }
+    if (!source) {
+      if (requestedIds?.length) throw new WorkbenchError("invalid_request");
+      return { frozen: undefined, prompt };
+    }
     let skills: FrozenSkills | undefined;
     try {
       // Outcome evidence only reorders skills; without it ranking is relevance-only.
@@ -2492,9 +2553,15 @@ export async function createWorkbenchHost(
         source,
         prompt.instruction,
         prompt.remainingCapacity,
-        { query, ...(stats ? { stats } : {}) },
+        {
+          query,
+          ...(stats ? { stats } : {}),
+          ...(requestedIds ? { requestedIds } : {}),
+        },
       );
-    } catch {
+    } catch (error) {
+      if (error instanceof UnknownRequestedSkill)
+        throw new WorkbenchError("invalid_request");
       throw new WorkbenchError("unavailable");
     }
     return {
@@ -2703,6 +2770,25 @@ export async function createWorkbenchHost(
   };
   // Observations emitted before the upstream session is bound are buffered
   // and persisted by `release`.
+  const sessionTools = (
+    parent: Task,
+    approvals: Approvals,
+    deadline: () => number,
+  ) =>
+    botSessionTools({
+      parent,
+      approvals,
+      deadline,
+      store: options.store,
+      modelCatalog,
+      skills: repositorySkillsSource(
+        options.skills,
+        options.conventions?.repositorySkills,
+      ),
+      skillOutcomes: options.skillOutcomes,
+      start: (context, params) => startSession(context, params),
+      completion: (taskId) => jobs.get(taskId),
+    });
   const openLaunchRuntime = async (launch: {
     context: RequestContext;
     running: Task;
@@ -2733,6 +2819,7 @@ export async function createWorkbenchHost(
       registry: options.registry,
       modelId: launch.modelId,
       approvals,
+      botSessions: sessionTools(running, approvals, () => deadline),
       tools: toolsFor(
         workspace,
         approvals,
@@ -2844,6 +2931,8 @@ export async function createWorkbenchHost(
       actor: actor ?? context.scope.owner_id,
       source: "operator",
     }),
+    options.conventions?.repositorySkills,
+    () => options.skillOperator,
   );
   const checked =
     <A extends unknown[], R>(
@@ -2868,9 +2957,35 @@ export async function createWorkbenchHost(
         | "acceptSkillProposal"
         | "rejectSkillProposal"
         | "undoSkillReview"
+        | "listModels"
+        | "listFolders"
+        | "createFolder"
+        | "updateFolder"
+        | "reorderFolders"
+        | "deleteFolder"
+        | "assignTaskFolder"
       >
     > = {
     scope: options.scope,
+    listModels: checked(async () => modelCatalog()),
+    listFolders: checked((context, botId) =>
+      options.store.listFolders(context, botId),
+    ),
+    createFolder: checked((context, input) =>
+      options.store.createFolder(context, input),
+    ),
+    updateFolder: checked((context, id, patch) =>
+      options.store.updateFolder(context, id, patch),
+    ),
+    reorderFolders: checked((context, botId, ids) =>
+      options.store.reorderFolders(context, botId, ids),
+    ),
+    deleteFolder: checked((context, id) =>
+      options.store.deleteFolder(context, id),
+    ),
+    assignTaskFolder: checked((context, taskId, folderId) =>
+      options.store.assignTaskFolder(context, taskId, folderId),
+    ),
     skills: checked(skillOperations.skills),
     skillProposals: checked(skillOperations.skillProposals),
     acceptSkillProposal: checked(skillOperations.acceptSkillProposal),
@@ -3129,11 +3244,11 @@ export async function createWorkbenchHost(
         params,
         baseInstruction,
       );
-      const modelId = params.model_id ?? routing?.model_id ?? undefined;
-      const needsTools = toolsRequired(
-        params.approvals,
-        Boolean(options.collaboration),
-      );
+      const modelId =
+        requestedLaunchModel(task, params) ?? routing?.model_id ?? undefined;
+      const needsTools =
+        task.created_by_kind === "bot" ||
+        toolsRequired(params.approvals, Boolean(options.collaboration));
       const approved = params.approved_model_pricing;
       if (approved) {
         // Compare configuration before eligibility can hide removed rates.
@@ -3150,10 +3265,18 @@ export async function createWorkbenchHost(
           throw new WorkbenchError("conflict");
       }
       const model = selectModel(modelId, needsTools);
+      if (
+        (task.created_by_kind === "bot" ||
+          task.requested_model_id !== undefined) &&
+        !model.pricing.free &&
+        !approved
+      )
+        throw new WorkbenchError("forbidden");
       const capacity = optionalInstructionCapacity({
         model,
         budget: coordinatorBudget,
         ...launchSurface(params.approvals, baseInstruction),
+        botSessions: model.capabilities.tools,
       });
       const memory = await freezeLaunchMemory(context, params.approvals, {
         instruction: baseInstruction,
@@ -3163,6 +3286,7 @@ export async function createWorkbenchHost(
         params.approvals,
         memory.prompt,
         baseInstruction,
+        params.skill_ids ?? task.requested_skill_ids,
       );
       const foundInstructions = options.conventions?.instructions;
       const instructions = freezeLaunchInstructions(
@@ -3348,7 +3472,8 @@ export async function createWorkbenchHost(
         : task.specialist_revision;
       selectModel(
         launch.model_id,
-        toolsRequired(launch.approvals, Boolean(launch.collaboration)),
+        task.created_by_kind === "bot" ||
+          toolsRequired(launch.approvals, Boolean(launch.collaboration)),
       );
       const workspace = await options.workspace.reopen(context, taskId);
       if (
@@ -3407,6 +3532,11 @@ export async function createWorkbenchHost(
               }
             : {}),
           approvals: launch.approvals,
+          botSessions: sessionTools(
+            running,
+            launch.approvals,
+            () => launch.deadline ?? Date.now(),
+          ),
           tools: toolsFor(
             workspace,
             launch.approvals,
@@ -3811,13 +3941,21 @@ export async function createWorkbenchHost(
       void promise.then(remove, remove);
       return promise;
     });
+  const startSession = serialize((_, params) => params.task_id, api.start);
   return {
     scope: api.scope,
     describe: track(api.describe),
     create: track(api.create),
     list: track(api.list),
+    listModels: track(api.listModels),
+    listFolders: track(api.listFolders),
+    createFolder: track(api.createFolder),
+    updateFolder: track(api.updateFolder),
+    reorderFolders: track(api.reorderFolders),
+    deleteFolder: track(api.deleteFolder),
+    assignTaskFolder: track(api.assignTaskFolder),
     inspect: track(api.inspect),
-    start: serialize((_, params) => params.task_id, api.start),
+    start: startSession,
     resume: serialize((_, taskId) => taskId, api.resume),
     steer: serialize((_, taskId) => taskId, api.steer),
     cancel: serialize((_, taskId) => taskId, api.cancel),

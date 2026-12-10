@@ -32,7 +32,7 @@ test("renderer sources and built bundle have no unsafe DOM, code, or network pri
       /\beval\s*\(/,
       /\bnew\s+Function\b/,
       /\bsetTimeout\s*\(\s*["'`]/,
-      /\bhttps?:\/\//i,
+      /\bhttps?:\/\/(?!www\.w3\.org\/2000\/svg(?=["']))/i,
       /\bwss?:\/\//i,
     ];
     for (const path of paths) {
@@ -49,7 +49,11 @@ test("renderer sources and built bundle have no unsafe DOM, code, or network pri
         const declaration = content.slice(importStart, match.index);
         const typeOnly = /^\s*import\s+type\b/.test(declaration);
         if (typeOnly || specifier.startsWith(".")) continue;
-        expect(["@mars/ui-core", "@mars/output-format"]).toContain(specifier);
+        expect([
+          "@mars/ui-core",
+          "@mars/output-format",
+          "@mars/contracts",
+        ]).toContain(specifier);
       }
     }
 

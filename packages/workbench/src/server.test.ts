@@ -241,6 +241,141 @@ function fixture(overrides: Partial<WorkbenchOperations> = {}) {
   return { server, api, calls, url, send };
 }
 
+test("bot session RPC strictly dispatches catalogs, folder changes, and launch selections", async () => {
+  const now = "2026-11-01T12:00:00.000Z";
+  const folder = {
+    folder_id: "folder",
+    bot_id: "bot",
+    name: "Work",
+    icon: "folder",
+    sort_order: 0,
+    created_at: now,
+    updated_at: now,
+  };
+  const { send } = fixture({
+    async listModels() {
+      return { default_model_id: null, models: [] };
+    },
+    async list() {
+      return [
+        {
+          ...task,
+          created_by_kind: "bot",
+          created_by_bot_id: "bot",
+          folder_id: "folder",
+          requested_model_id: "model",
+          requested_skill_ids: ["skill"],
+          title: "Bot task",
+          updated_at: now,
+        },
+      ];
+    },
+    async listFolders(_, bot) {
+      return bot === "bot" ? [folder] : [];
+    },
+    async createFolder(_, input) {
+      const {
+        name,
+        bot_id,
+        icon = folder.icon,
+        sort_order = folder.sort_order,
+      } = input;
+      return { ...folder, name, bot_id, icon, sort_order };
+    },
+    async updateFolder(_, _id, patch) {
+      const {
+        name = folder.name,
+        icon = folder.icon,
+        sort_order = folder.sort_order,
+      } = patch;
+      return { ...folder, name, icon, sort_order };
+    },
+    async reorderFolders(_, _bot, ids) {
+      return ids.includes(folder.folder_id) ? [folder] : [];
+    },
+    async deleteFolder() {},
+    async assignTaskFolder(_, _id, folder_id) {
+      return { ...task, folder_id };
+    },
+    async create(_, input) {
+      return input;
+    },
+    async start(_, input) {
+      expect(input.skill_ids).toEqual(["selected"]);
+      return { ...task, status: "running", revision: 1 };
+    },
+  });
+  const call = async (method: string, params: unknown) => {
+    const response = await send({ method, context, params });
+    expect(response.status).toBe(200);
+    return (await response.json()).result;
+  };
+  expect(await call("models.list", {})).toEqual({
+    default_model_id: null,
+    models: [],
+  });
+  expect(await call("tasks.list", {})).toEqual([task]);
+  expect(
+    await call("tasks.list", { include_session_metadata: true }),
+  ).toMatchObject([
+    {
+      created_by_kind: "bot",
+      created_by_bot_id: "bot",
+      title: "Bot task",
+      updated_at: now,
+    },
+  ]);
+  expect(await call("folders.list", { bot_id: "bot" })).toEqual([folder]);
+  expect(
+    await call("folders.create", { bot_id: "bot", name: " Work " }),
+  ).toEqual(folder);
+  expect(
+    await call("folders.update", { folder_id: "folder", icon: "🚀" }),
+  ).toMatchObject({ icon: "🚀" });
+  expect(
+    await call("folders.reorder", { bot_id: "bot", folder_ids: ["folder"] }),
+  ).toEqual([folder]);
+  expect(
+    await call("folders.assign_session", { task_id: "task", folder_id: null }),
+  ).toMatchObject({ folder_id: null });
+  expect(await call("folders.delete", { folder_id: "folder" })).toEqual({
+    deleted: true,
+  });
+  expect(
+    await call("tasks.create", {
+      task,
+      created_by_kind: "bot",
+      created_by_bot_id: "bot",
+      folder_id: "folder",
+      model_id: "model",
+      skill_ids: ["skill"],
+    }),
+  ).toMatchObject({
+    created_by_kind: "bot",
+    created_by_bot_id: "bot",
+    folder_id: "folder",
+    requested_model_id: "model",
+    requested_skill_ids: ["skill"],
+  });
+  expect(
+    await call("tasks.start", {
+      task_id: "task",
+      expected_revision: 0,
+      approvals: { read: true, write: false, execute: false },
+      skill_ids: ["selected"],
+    }),
+  ).toMatchObject({ status: "running" });
+  expect(
+    (
+      await send({
+        method: "folders.update",
+        context,
+        params: { folder_id: "folder", icon: "<script>" },
+      })
+    ).status,
+  ).toBe(400);
+});
+
 test("loopback RPC requires authentication even for describe and never reflects tokens", async () => {
   const { send, calls, server } = fixture();
   expect(server.hostname).toBe("127.0.0.1");
