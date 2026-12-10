@@ -578,22 +578,39 @@ test("a run interrupted by shutdown is requeued and finished by the next process
 });
 
 test("deadlines expire running jobs and abort the worker", async () => {
-  let reason: unknown;
-  const { service } = await setup({
-    run: async (_input, context) =>
-      new Promise((_, reject) =>
-        context.signal.addEventListener("abort", () => {
-          reason = context.signal.reason;
-          reject(new Error("aborted"));
-        }),
-      ),
+  // The service clock only moves once the worker is running, so a slow claim
+  // under load cannot expire the job while it is still queued.
+  let clock = Date.now();
+  let started!: () => void;
+  const running = new Promise<void>((resolve) => {
+    started = resolve;
   });
+  let aborted!: (reason: unknown) => void;
+  const abortReason = new Promise<unknown>((resolve) => {
+    aborted = resolve;
+  });
+  const { service } = await setup({
+    service: { now: () => clock },
+    run: async (_input, context) =>
+      new Promise((_, reject) => {
+        context.signal.addEventListener("abort", () => {
+          aborted(context.signal.reason);
+          reject(new Error("aborted"));
+        });
+        started();
+      }),
+  });
+  const deadline = clock + 150;
   const job = await service.submit(
     ctx(),
-    request({ deadline: new Date(Date.now() + 150).toISOString() }),
+    request({ deadline: new Date(deadline).toISOString() }),
   );
+  await running;
+  expect((await service.inspect(ctx(), job.request_id)).status).toBe("running");
+  clock = deadline;
   expect((await settled(service, job.request_id)).status).toBe("expired");
-  expect(reason).toBe("deadline_exceeded");
+  // The row can expire before the run notices; the abort follows on its next check.
+  expect(await abortReason).toBe("deadline_exceeded");
 });
 
 test("a zero retry backoff is accepted, as research accepts it; negative limits are not", async () => {

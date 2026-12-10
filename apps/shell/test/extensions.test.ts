@@ -201,15 +201,25 @@ test("a stalled catalog releases callers without killing the task service or sen
     await Bun.write(join(root, "finish-task"), "finish");
     for (
       let i = 0;
-      i < 100 && !(await Bun.file(join(root, "command-count")).exists());
+      i < 500 && !(await Bun.file(join(root, "command-count")).exists());
       i++
     )
       await Bun.sleep(10);
     expect(await Bun.file(join(root, "task-completed")).text()).toBe("yes");
     expect(await Bun.file(join(root, "command-count")).text()).toBe("1");
-    expect((await host.extensionAction({ action: "list" })).installed).toEqual([
-      skill,
-    ]);
+    // The host reads the late reply asynchronously and keeps its token fence
+    // (refusing new commands without sending them) until it does.
+    let listed: { installed: string[] } | undefined;
+    for (let i = 0; i < 500 && !listed; i++)
+      listed = await host.extensionAction({ action: "list" }).catch((error) => {
+        if (
+          !(error instanceof Error) ||
+          error.message !== "Extensions are unavailable."
+        )
+          throw error;
+        return Bun.sleep(10).then(() => undefined);
+      });
+    expect(listed?.installed).toEqual([skill]);
   } finally {
     await host.stop();
   }

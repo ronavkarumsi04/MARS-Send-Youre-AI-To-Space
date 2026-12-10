@@ -172,6 +172,12 @@ export async function makeFixture(
         "user.name=Test",
         "-c",
         "user.email=test@example.invalid",
+        // Auto maintenance after a commit can run detached and add or remove
+        // lock files while the fixture hashes the tree.
+        "-c",
+        "maintenance.auto=false",
+        "-c",
+        "gc.auto=0",
         "commit",
         "--quiet",
         "-m",

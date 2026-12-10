@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import {
   mkdir,
   mkdtemp,
@@ -32,6 +32,10 @@ import {
   sanitizeToolOutput,
   stripSteeringFields,
 } from "./index";
+
+// Most tests here spawn real stdio MCP servers, which the default 5s cannot fit
+// under parallel full-suite load.
+setDefaultTimeout(30_000);
 
 const STDIO_FIXTURE = resolve(import.meta.dir, "__fixtures__/stdio-server.ts");
 const BUN_BIN = process.execPath;

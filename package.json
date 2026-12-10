@@ -15,7 +15,7 @@
     "lint": "biome check .",
     "format": "biome check --write .",
     "typecheck": "tsc --noEmit",
-    "test": "bun test apps packages scripts",
+    "test": "bun test --parallel apps packages scripts",
     "audit:sources": "bun scripts/check-sources.ts",
     "audit:sources:remote": "bun scripts/check-remote-sources.ts",
     "omniroute:catalog": "bun packages/providers-omniroute/src/import-cli.ts",

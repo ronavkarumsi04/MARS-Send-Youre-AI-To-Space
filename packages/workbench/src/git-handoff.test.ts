@@ -151,14 +151,25 @@ test("Git handoff does not execute a configured clean filter", async () => {
     await writeFile(join(source, ".gitattributes"), "sum.txt filter=mars\n");
     git("add", ".gitattributes");
     git("commit", "--no-gpg-sign", "-m", "attributes");
-    git("config", "filter.mars.clean", "echo ran > filter-ran; cat");
+    // Only processes that inherit this marker (the handoff's own Git children)
+    // count: an unrelated host tool running `git status` here must not.
+    git(
+      "config",
+      "filter.mars.clean",
+      'if [ -n "$MARS_FILTER_PROBE" ]; then echo ran > filter-ran; fi; cat',
+    );
     await utimes(join(source, "sum.txt"), 1, 1);
-    expect(
-      await createGitHandoff(source)("branch", async () => patch()),
-    ).toMatchObject({
-      status: "blocked",
-      reason: expect.stringContaining("content filters"),
-    });
+    process.env.MARS_FILTER_PROBE = "1";
+    try {
+      expect(
+        await createGitHandoff(source)("branch", async () => patch()),
+      ).toMatchObject({
+        status: "blocked",
+        reason: expect.stringContaining("content filters"),
+      });
+    } finally {
+      delete process.env.MARS_FILTER_PROBE;
+    }
     expect(await Bun.file(join(source, "filter-ran")).exists()).toBe(false);
   });
 });

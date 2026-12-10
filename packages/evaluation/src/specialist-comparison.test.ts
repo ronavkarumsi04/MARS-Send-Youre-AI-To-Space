@@ -614,8 +614,10 @@ function standaloneService(
 }
 
 test("a verdict the registry sink did not record is never returned", async () => {
-  const { memory, registry } = await setup();
+  const { memory, registry, service: owner } = await setup();
   const job = await registry.requestEvaluation(context, "specialist-1", "1");
+  // Settle the registry's own job so it cannot outlive this test's state dir.
+  await owner.settled(context, job.job_id);
   const service = standaloneService(memory, registry, {
     verdicts: {
       record: async () => {
@@ -635,8 +637,9 @@ test("a verdict the registry sink did not record is never returned", async () =>
 });
 
 test("cancelling during the last arm records no verdict", async () => {
-  const { memory, registry } = await setup();
+  const { memory, registry, service: owner } = await setup();
   const job = await registry.requestEvaluation(context, "specialist-1", "1");
+  await owner.settled(context, job.job_id);
   const fixture = createFixtureArmEvaluator({ evaluator_id: "eval-1" });
   let reached!: () => void;
   const atCandidate = new Promise<void>((resolve) => {
