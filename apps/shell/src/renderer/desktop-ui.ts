@@ -145,6 +145,7 @@ export function createDesktopUI(host: DesktopHost) {
   let draggedFolder: string | undefined;
   let sessionId: string | undefined;
   let draft = "";
+  const composerDrafts = new Map<string, string>();
   let search = "";
   let mode: "task" | "chat" = "task";
   let configured = false;
@@ -357,6 +358,10 @@ export function createDesktopUI(host: DesktopHost) {
     if (s) {
       s.draft = draft;
       save();
+    } else if (sessionId === undefined) {
+      // The new-session composer has no local session yet; keep its draft per bot.
+      if (draft) composerDrafts.set(botId, draft);
+      else composerDrafts.delete(botId);
     }
   }
   function navigate(next: Page) {
@@ -374,14 +379,14 @@ export function createDesktopUI(host: DesktopHost) {
       if (selected) void inspectContext(selected.task_id);
     }
   }
-  function newSession(id = selectedBotId === undefined ? botId : "mars") {
+  function newSession(id = "mars") {
     if (busy) return;
     if (page === "team") team.close();
     stash();
     botId = id;
     selectedBotId = undefined;
     sessionId = undefined;
-    draft = "";
+    draft = composerDrafts.get(id) ?? "";
     events = [];
     payloadCache.clear();
     modelChoice = "default";
@@ -3448,12 +3453,17 @@ export function createDesktopUI(host: DesktopHost) {
       undefined,
       true,
     );
-    const close = modal(
+    let aborted = false;
+    const dismiss = modal(
       `New bot session · ${botName(id)}`,
       body,
       action,
       "Cancel",
     );
+    const close = () => {
+      aborted = true;
+      dismiss();
+    };
     async function catalogs() {
       return Promise.all([
         rpcValue(bridge?.["models.list"]?.({})),
@@ -3532,6 +3542,7 @@ export function createDesktopUI(host: DesktopHost) {
           );
           if (generation !== workspaceGeneration) return;
           tasks = [created, ...tasks.filter((t) => t.task_id !== taskId)];
+          if (aborted) return;
           let error: string | undefined;
           try {
             const started = await rpcValue(
@@ -3553,7 +3564,7 @@ export function createDesktopUI(host: DesktopHost) {
           } catch (cause) {
             error = reportError(cause);
           }
-          if (generation !== workspaceGeneration) return;
+          if (generation !== workspaceGeneration || aborted) return;
           close();
           busy = false;
           openSession(created.task_id);
