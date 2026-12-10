@@ -501,7 +501,9 @@ async function runMars(
       },
     },
     ...(input.readSummary ? { readSummary: input.readSummary } : {}),
-    ...(input.simpleEdits ? { workspaceOutputBytes: 3072 } : {}),
+    ...(input.simpleEdits
+      ? { workspaceOutputBytes: 3072, workspaceSearchAliases: true }
+      : {}),
     ...driver.bind(files),
     seed: input.seed,
     fetch(url, init) {

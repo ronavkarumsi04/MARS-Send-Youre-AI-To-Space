@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { mkdir, realpath, stat } from "node:fs/promises";
-import { resolve } from "node:path";
+import { isAbsolute, relative, resolve } from "node:path";
 import {
   type Budget,
   exceedsUsd,
@@ -796,6 +796,7 @@ export interface RuntimeCollaboration {
 export interface RuntimeSessionOptions {
   readSummary?: ReadSummaryOptions;
   workspaceOutputBytes?: number;
+  workspaceSearchAliases?: boolean;
   grepFormatter?: GrepFormatter;
   task: Task;
   cwd: string;
@@ -1119,6 +1120,7 @@ export async function openRuntimeSession(options: RuntimeSessionOptions) {
             options.tools.grep,
             options.grepFormatter,
             options.workspaceOutputBytes,
+            options.workspaceSearchAliases ? cwd : undefined,
           ),
         ]
       : []),
@@ -1717,17 +1719,75 @@ export const DEFAULT_GREP_FORMATTER: GrepFormatter = {
     `${path}:${anchorOf(lineNumber, line)}|${line}`,
 };
 
+const searchAliases = {
+  query: "pattern",
+  directory: "path",
+  ignoreCase: "ignore_case",
+  maxMatches: "max_matches",
+  max_results: "max_matches",
+} as const;
+
+function workspaceSearchRequest(params: unknown, root: string) {
+  const args = { ...(params as Record<string, unknown>) };
+  for (const [alias, key] of Object.entries(searchAliases)) {
+    if (args[key] === undefined) args[key] = args[alias];
+    delete args[alias];
+  }
+  if (typeof args.path === "string") {
+    const path = args.path.trim();
+    if (!path || path === "." || path === "./") delete args.path;
+    else if (isAbsolute(path)) {
+      if (path === root || path === `${root}/`) delete args.path;
+      else if (isStrictlyInside(root, resolve(path)))
+        args.path = relative(root, resolve(path));
+      else
+        throw new Error(
+          "Invalid mars_grep path: omit path to search the workspace, or pass a workspace-relative file or directory.",
+        );
+    } else args.path = path.replace(/^\.\//, "");
+  }
+  if (typeof args.glob === "string" && !args.glob.trim()) delete args.glob;
+  const request = SearchRequestSchema.safeParse(args);
+  if (!request.success)
+    throw new Error(
+      `Invalid mars_grep arguments: ${request.error.issues.map(({ path, message }) => `${path.join(".") || "arguments"}: ${message}`).join("; ")}. Pass a non-empty pattern (or query); omit path and glob to search the whole workspace.`,
+    );
+  return request.data;
+}
+
 function grepTool(
   { checkTool }: ToolDeps,
   search: NonNullable<RuntimeTools["grep"]>,
   formatter: GrepFormatter = DEFAULT_GREP_FORMATTER,
   outputBytes = 64 * 1024,
+  root?: string,
 ): CustomTool {
   return {
     ...TOOLS.mars_grep,
+    ...(root
+      ? {
+          description: `${TOOLS.mars_grep.description} Pass pattern (or query). Omit path and glob to search the whole workspace.`,
+          parameters: defineSchema({
+            "pattern?": "string",
+            "query?": "string",
+            "literal?": "boolean",
+            "path?": "string",
+            "directory?": "string",
+            "glob?": "string",
+            "ignore_case?": "boolean",
+            "ignoreCase?": "boolean",
+            "context?": "number",
+            "max_matches?": "number",
+            "maxMatches?": "number",
+            "max_results?": "number",
+          }),
+        }
+      : {}),
     async execute(_id, params, _update, _ctx, signal) {
       await checkTool("read", signal);
-      const request = SearchRequestSchema.parse(params);
+      const request = root
+        ? workspaceSearchRequest(params, root)
+        : SearchRequestSchema.parse(params);
       const result = await search({
         ...request,
         ...(signal ? { signal } : {}),

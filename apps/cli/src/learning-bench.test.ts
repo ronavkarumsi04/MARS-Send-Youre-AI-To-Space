@@ -283,19 +283,26 @@ test("simple learning edits cap reads, retry rejected fences, and verify both fa
           ]),
         );
         ++turn;
-        if (turn <= 2)
+        if (turn === 2)
+          expect(JSON.stringify(messages)).toContain(
+            "Invalid mars_grep arguments: pattern:",
+          );
+        if (turn <= 3)
           return stream(
             {
               tool_calls: [
                 {
                   index: 0,
-                  id: turn === 1 ? "search" : "read",
+                  id: `lookup-${turn}`,
                   type: "function",
                   function:
-                    turn === 1
+                    turn <= 2
                       ? {
                           name: "mars_grep",
-                          arguments: '{"pattern":"Bounded tool reply fixture"}',
+                          arguments:
+                            turn === 1
+                              ? '{"glob":""}'
+                              : '{"query":"Bounded tool reply fixture","directory":"/__mars_workspace__","glob":"","ignoreCase":true,"maxMatches":200}',
                         }
                       : {
                           name: "mars_read",
@@ -309,9 +316,9 @@ test("simple learning edits cap reads, retry rejected fences, and verify both fa
         const replies = messages.filter(
           (m: { role: string }) => m.role === "tool",
         );
-        const [search, page] = replies.map(
-          (m: { content: string }) => m.content,
-        );
+        const [search, page] = replies
+          .slice(1)
+          .map((m: { content: string }) => m.content);
         expect(Buffer.byteLength(search)).toBeLessThanOrEqual(3072);
         expect(search).toContain("[search output truncated / limit reached]");
         expect(Buffer.byteLength(page)).toBeLessThanOrEqual(3072);
@@ -320,12 +327,12 @@ test("simple learning edits cap reads, retry rejected fences, and verify both fa
           return stream({
             content: `\`\`\`whole-file\nexport const count = 1;\n${padding}\`\`\``,
           });
-        if (turn === 4)
+        if (turn === 5)
           expect(JSON.stringify(messages)).toContain(
             "SEARCH did not match exactly",
           );
         return stream({
-          content: `\`\`\`ts path=a.ts\n<<<< search\nexport const count = ${turn === 3 ? 2 : 0};\n====\nexport const count = 1;\n>>>> replace\n\`\`\``,
+          content: `\`\`\`ts path=a.ts\n<<<< search\nexport const count = ${turn === 4 ? 2 : 0};\n====\nexport const count = 1;\n>>>> replace\n\`\`\``,
         });
       },
     };
@@ -355,8 +362,8 @@ test("simple learning edits cap reads, retry rejected fences, and verify both fa
   });
   expect(report.policy.edit_format).toBe("replace");
   expect(report.tasks[0]?.outcomes).toMatchObject({
-    baseline: { solved: true, turns: 4, edit_failures: 1 },
-    specialist: { solved: true, turns: 3, edit_failures: 0 },
+    baseline: { solved: true, turns: 5, edit_failures: 1 },
+    specialist: { solved: true, turns: 4, edit_failures: 0 },
   });
 }, 60_000);
 
