@@ -358,11 +358,12 @@ export function createDesktopUI(host: DesktopHost) {
     if (s) {
       s.draft = draft;
       save();
-    } else if (sessionId === undefined) {
-      // The new-session composer has no local session yet; keep its draft per bot.
-      // Entries are cleared when the prompt is sent, not here: selectBot empties
-      // `draft` after stashing, and newSession stashes again before restoring.
+    } else if (sessionId === undefined && page === "home") {
+      // The live new-session composer has no local session yet; keep its draft
+      // per bot. Only touch the cache while the composer is on screen: after
+      // selectBot clears `draft` the cache already holds the stashed text.
       if (draft) composerDrafts.set(botId, draft);
+      else composerDrafts.delete(botId);
     }
   }
   function navigate(next: Page) {
@@ -951,6 +952,7 @@ export function createDesktopUI(host: DesktopHost) {
     render();
     try {
       if (mode === "task") validateModel();
+      const fresh = localSession() === undefined;
       const s = makeLocal();
       if (mode === "chat" && host.marsAssistant && chatWorkspace) {
         const prompt = taskPrompt(activeBot(), text);
@@ -978,7 +980,7 @@ export function createDesktopUI(host: DesktopHost) {
         chatWorkspace = r.workspace;
         draft = "";
         s.draft = "";
-        composerDrafts.delete(botId);
+        if (fresh) composerDrafts.delete(botId);
         chatConsent = false;
       } else if (host.marsWorkbench && description) {
         if (!s.taskId) {
@@ -1012,7 +1014,7 @@ export function createDesktopUI(host: DesktopHost) {
           tasks.unshift(r.result);
           s.draft = "";
           draft = "";
-          composerDrafts.delete(botId);
+          if (fresh) composerDrafts.delete(botId);
           save();
         }
         await startTask();
