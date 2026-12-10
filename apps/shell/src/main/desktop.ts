@@ -828,13 +828,17 @@ export async function createDesktop(
       if (key !== null && !validateProviderKey(providerId, key))
         return "invalid";
       const persist = key !== null && canStoreKey(safeStorage);
+      const lockedEncryptedStore =
+        key === null &&
+        !canStoreKey(safeStorage) &&
+        (await hasRemovableKey(keysFile));
       if (key === null && !providerKeys[providerId]) {
         // An unreadable legacy OpenRouter credential from an earlier login may still exist.
         // Never delete the multi-provider keysFile when secure storage is unavailable, as it
-        // may hold encrypted keys for other providers.
+        // may hold encrypted keys for other providers; report unavailable if it exists on disk.
         try {
           if (providerId === "openrouter") await rm(keyFile, { force: true });
-          return "cleared";
+          return lockedEncryptedStore ? "unavailable" : "cleared";
         } catch {
           return "unavailable";
         }
@@ -881,7 +885,9 @@ export async function createDesktop(
       return !saved
         ? "unavailable"
         : key === null
-          ? "cleared"
+          ? lockedEncryptedStore
+            ? "unavailable"
+            : "cleared"
           : persist
             ? "saved"
             : "session";
