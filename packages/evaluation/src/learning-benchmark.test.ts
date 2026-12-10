@@ -42,7 +42,7 @@ test("whole-file fences preserve existing EOF and CRLF conventions", async () =>
     ["old\n", "new\n  text\n"],
     ["old\r\n", "new\r\n  text\r\n"],
     ["old\r\ntext", "new\r\n  text"],
-  ]) {
+  ] as const) {
     let written: Uint8Array | undefined;
     expect(
       await applySimpleEdit("```text path=a.txt\nnew\n  text\n```", new Set(), {
