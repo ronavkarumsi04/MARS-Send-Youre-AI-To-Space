@@ -24,6 +24,7 @@ import {
   selectExecutionModel,
 } from "@mars/execution";
 import type { ModelProviderRegistry } from "@mars/providers";
+import { searchWorkspaceTree } from "@mars/workspaces";
 import { createAssistantMessageEventStream } from "@oh-my-pi/pi-ai";
 import {
   AuthStorage,
@@ -33,6 +34,7 @@ import {
   Settings,
 } from "@oh-my-pi/pi-coding-agent";
 import { resolveEditMode } from "@oh-my-pi/pi-coding-agent/utils/edit-mode";
+import { applySimpleEdit } from "./simple-edits";
 import { type EditBenchmarkTask, verifyWorkspace } from "./tasks";
 
 export const OMP_STOCK_ARM = "omp-stock";
@@ -129,6 +131,7 @@ export interface TrialInput {
   readSummary?: RuntimeSessionOptions["readSummary"];
   retryWithoutEdit?: boolean;
   requireToolOnRetry?: boolean;
+  simpleEdits?: boolean;
   /** Model transport; the only network path either arm has. */
   fetch: (input: string, init?: RequestInit) => Promise<Response>;
   env?: Record<string, string | undefined>;
@@ -466,6 +469,7 @@ async function runMars(
   let editFailures = 0;
   let wroteFile = false;
   let requireTool = false;
+  const readPaths = new Set<string>();
   const session = await openRuntimeSession({
     task: benchmarkTask(input),
     cwd: workspace,
@@ -475,12 +479,24 @@ async function runMars(
     approvals: { read: true, write: true, execute: false },
     tools: {
       ...tools,
+      ...(input.simpleEdits
+        ? {
+            async read(path: string, toolName?: "mars_edit" | "mars_replace") {
+              const content = await tools.read(path, toolName);
+              if (!toolName) readPaths.add(path);
+              return content;
+            },
+            grep: (request: Parameters<NonNullable<RuntimeTools["grep"]>>[0]) =>
+              searchWorkspaceTree(workspace, request),
+          }
+        : {}),
       async write(path, content) {
         await tools.write(path, content);
         wroteFile = true;
       },
     },
     ...(input.readSummary ? { readSummary: input.readSummary } : {}),
+    ...(input.simpleEdits ? { workspaceOutputBytes: 3072 } : {}),
     ...driver.bind(files),
     seed: input.seed,
     fetch(url, init) {
@@ -504,30 +520,58 @@ async function runMars(
   });
   const journal = session.journalPath;
   try {
+    const failedToolEdits = () =>
+      session.journalSnapshot().entries.filter((entry) => {
+        const message = (entry as { message?: Record<string, unknown> })
+          .message;
+        return (
+          message?.role === "toolResult" &&
+          (editTools.has(String(message.toolName)) ||
+            (input.simpleEdits && message.toolName === "mars_write")) &&
+          message.isError === true
+        );
+      }).length;
     let outcome = await session.run(input.task.instruction);
+    const tryReplyEdit = async () => {
+      if (
+        outcome.status !== "completed" ||
+        wroteFile ||
+        outcome.usage.deadline <= Date.now()
+      )
+        return undefined;
+      try {
+        if (await applySimpleEdit(outcome.content, readPaths, tools)) {
+          wroteFile = true;
+          editCalls++;
+        }
+      } catch (error) {
+        editCalls++;
+        editFailures++;
+        return error instanceof Error
+          ? error.message
+          : "Edit could not be applied.";
+      }
+      return undefined;
+    };
+    const replyError = input.simpleEdits ? await tryReplyEdit() : undefined;
     if (
       input.retryWithoutEdit &&
       (outcome.status === "completed" ||
         (input.requireToolOnRetry && outcome.status === "paused")) &&
       outcome.content.trim() &&
-      editCalls === 0 &&
+      (input.simpleEdits || editCalls === 0) &&
       !wroteFile &&
       outcome.usage.deadline > Date.now() + 1000
     ) {
-      requireTool = input.requireToolOnRetry === true;
+      requireTool = !input.simpleEdits && input.requireToolOnRetry === true;
       outcome = await session.run(
-        "No edit tool was used. Use the available tools to apply the requested fix directly in the workspace. A code listing or explanation alone does not change the files.",
+        !input.simpleEdits
+          ? "No edit tool was used. Use the available tools to apply the requested fix directly in the workspace. A code listing or explanation alone does not change the files."
+          : `${replyError ? `Your edit was rejected: ${replyError}` : failedToolEdits() ? "The edit tool rejected your change. Read its error above and correct the old text or path." : "No file was changed."} Apply the fix with mars_replace or return one fenced SEARCH/REPLACE edit with path= in its header.`,
       );
+      if (input.simpleEdits) await tryReplyEdit();
     }
-    for (const entry of session.journalSnapshot().entries) {
-      const message = (entry as { message?: Record<string, unknown> }).message;
-      if (
-        message?.role === "toolResult" &&
-        editTools.has(String(message.toolName)) &&
-        message.isError === true
-      )
-        editFailures += 1;
-    }
+    editFailures += failedToolEdits();
     return {
       status: outcome.status,
       failure: outcome.failure_code ?? null,

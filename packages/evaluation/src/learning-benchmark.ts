@@ -42,6 +42,7 @@ export const LearningPlanSchema = z
     read_summary_threshold_bytes: PositiveInt.max(24 * 1024).optional(),
     retry_without_edit: z.boolean().optional(),
     require_tool_on_retry: z.boolean().optional(),
+    simple_edits: z.boolean().optional(),
     budget_per_task: z
       .object({
         max_tokens: PositiveInt,
@@ -301,6 +302,8 @@ export async function runLearningBenchmark(
   ),
 ) {
   const plan: Plan = LearningPlanSchema.parse(options.plan);
+  if (plan.simple_edits && plan.require_tool_on_retry)
+    throw new Error("Simple edits must allow a prose reply on retry.");
   const { suite } = options;
   if (plan.suite_sha256 !== suite.sha256)
     throw new Error("Held-out suite digest mismatch.");
@@ -474,15 +477,15 @@ export async function runLearningBenchmark(
       const binding = bindingFor(arm);
       let lastStatus: number | undefined;
       const http_errors: Outcome["http_errors"] = {};
+      const request = plan.simple_edits
+        ? task.instruction.replace(/ Limit the change to [^\n]+\.$/, "")
+        : task.instruction;
+      const instruction = plan.task_preamble
+        ? `${plan.task_preamble}\n\n${request}`
+        : request;
       const result = await runEditTrial({
-        arm: "mars:apply_patch",
-        task:
-          plan.task_preamble === undefined
-            ? task
-            : {
-                ...task,
-                instruction: `${plan.task_preamble}\n\n${task.instruction}`,
-              },
+        arm: plan.simple_edits ? "mars:replace" : "mars:apply_patch",
+        task: { ...task, instruction },
         repeat: 0,
         registry: binding.registry,
         modelId: plan.arms[arm].model,
@@ -497,6 +500,7 @@ export async function runLearningBenchmark(
             }),
         ...(plan.retry_without_edit ? { retryWithoutEdit: true } : {}),
         ...(plan.require_tool_on_retry ? { requireToolOnRetry: true } : {}),
+        ...(plan.simple_edits ? { simpleEdits: true } : {}),
         ...(binding.env ? { env: binding.env } : {}),
         workRoot,
         transcriptRoot: join(transcriptRoot, arm),
@@ -563,7 +567,7 @@ export async function runLearningBenchmark(
     policy: {
       runtime: "mars",
       runtime_revision: EXECUTION_PACKAGE_VERSION,
-      edit_format: "apply_patch",
+      edit_format: plan.simple_edits ? "replace" : "apply_patch",
       execute: false,
       check: "exact-pinned-tree",
       repeats: 1,

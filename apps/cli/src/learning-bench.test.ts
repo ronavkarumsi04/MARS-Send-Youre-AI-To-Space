@@ -21,7 +21,7 @@ afterAll(async () => {
   for (const root of roots) await rm(root, { recursive: true, force: true });
 });
 
-async function setup(fileChanges = false, fixDate?: string) {
+async function setup(fileChanges = false, fixDate?: string, padding = "") {
   const repo = await mkdtemp(join(tmpdir(), "mars-learning-"));
   roots.push(repo);
   const git = (...args: string[]) => {
@@ -47,7 +47,7 @@ async function setup(fileChanges = false, fixDate?: string) {
   };
   git("init", "-q");
   const paths = ["a.ts"];
-  await Bun.write(join(repo, "a.ts"), "export const count = 0;\n");
+  await Bun.write(join(repo, "a.ts"), `export const count = 0;\n${padding}`);
   git("add", "a.ts");
   if (fileChanges) {
     await Bun.write(join(repo, "gone.ts"), "");
@@ -56,7 +56,7 @@ async function setup(fileChanges = false, fixDate?: string) {
   }
   git("commit", "-qm", "initial");
   const parent = git("rev-parse", "HEAD");
-  await Bun.write(join(repo, "a.ts"), "export const count = 1;\n");
+  await Bun.write(join(repo, "a.ts"), `export const count = 1;\n${padding}`);
   if (fileChanges) {
     git("rm", "gone.ts");
     await Bun.write(join(repo, "new.ts"), "\uFEFFexport const newCount = 1;");
@@ -68,7 +68,9 @@ async function setup(fileChanges = false, fixDate?: string) {
     task_id: "correct-count",
     domain: "code/backend",
     complexity: "light",
-    request: "Change the exported count in a.ts to 1.",
+    request: padding
+      ? "Change the exported count to 1. Limit the change to a.ts."
+      : "Change the exported count in a.ts to 1.",
     paths,
     parent,
     fix,
@@ -170,6 +172,104 @@ test("learning offline specialist verifies added and deleted files byte for byte
     mismatched: [],
   });
 });
+
+test("simple learning edits cap reads, retry rejected fences, and verify both fallback formats", async () => {
+  const padding = Array.from(
+    { length: 200 },
+    (_, i) => `// Bounded tool reply fixture, line ${i}\n`,
+  ).join("");
+  const { repo, suite } = await setup(false, undefined, padding);
+  const binding = await scriptedModelRegistry(join(repo, "binding"));
+  const stream = (delta: object, finish = "stop") =>
+    new Response(
+      `data: ${JSON.stringify({ choices: [{ delta, finish_reason: finish }] })}\n\ndata: [DONE]\n\n`,
+      { headers: { "content-type": "text/event-stream" } },
+    );
+  const trial = (whole: boolean) => {
+    let turn = 0;
+    return {
+      ...binding,
+      fetch: async (_url: string, init?: RequestInit) => {
+        const { messages, tools } = JSON.parse(String(init?.body));
+        expect(
+          messages.filter((m: { role: string }) => m.role === "user")[0]
+            ?.content,
+        ).not.toContain("a.ts");
+        expect(
+          tools.map((t: { function: { name: string } }) => t.function.name),
+        ).toEqual(
+          expect.arrayContaining([
+            "mars_read",
+            "mars_grep",
+            "mars_replace",
+            "mars_write",
+          ]),
+        );
+        if (++turn === 1)
+          return stream(
+            {
+              tool_calls: [
+                {
+                  index: 0,
+                  id: "read",
+                  type: "function",
+                  function: {
+                    name: "mars_read",
+                    arguments: '{"path":"a.ts","offset":1}',
+                  },
+                },
+              ],
+            },
+            "tool_calls",
+          );
+        const page = messages.find(
+          (m: { role: string }) => m.role === "tool",
+        )?.content;
+        expect(Buffer.byteLength(page)).toBeLessThanOrEqual(3072);
+        expect(page).toContain("continue with offset=");
+        if (whole)
+          return stream({
+            content: `\`\`\`whole-file\nexport const count = 1;\n${padding}\`\`\``,
+          });
+        if (turn === 3)
+          expect(JSON.stringify(messages)).toContain(
+            "SEARCH did not match exactly",
+          );
+        return stream({
+          content: `\`\`\`ts path=a.ts\n<<<< search\nexport const count = ${turn === 2 ? 2 : 0};\n====\nexport const count = 1;\n>>>> replace\n\`\`\``,
+        });
+      },
+    };
+  };
+  const report = await runLearningBenchmark({
+    suite,
+    outDir: join(repo, "out"),
+    mode: "offline",
+    plan: {
+      schema: "mars.learning-plan/v1",
+      suite_sha256: suite.sha256,
+      seed: "test",
+      simple_edits: true,
+      retry_without_edit: true,
+      budget_per_task: {
+        max_tokens: 100_000,
+        max_usd: 1,
+        max_duration_ms: 30_000,
+      },
+      max_total_usd: 2,
+      arms: {
+        baseline: { model: binding.modelId },
+        specialist: { model: binding.modelId, lineage_sha256: "0".repeat(64) },
+      },
+    },
+    bindings: { baseline: trial(false), specialist: trial(true) },
+  });
+  expect(report.policy.edit_format).toBe("replace");
+  expect(report.tasks[0]?.outcomes).toMatchObject({
+    baseline: { solved: true, turns: 3, edit_failures: 1 },
+    specialist: { solved: true, turns: 2, edit_failures: 0 },
+  });
+}, 60_000);
 
 test("learning live CLI dispatches both pinned checkpoints through one registry after validating lineage", async () => {
   const { repo, file, suite } = await setup(false, "2020-01-02T01:00:00+02:00");

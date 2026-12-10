@@ -786,6 +786,7 @@ export interface RuntimeCollaboration {
 
 export interface RuntimeSessionOptions {
   readSummary?: ReadSummaryOptions;
+  workspaceOutputBytes?: number;
   grepFormatter?: GrepFormatter;
   task: Task;
   cwd: string;
@@ -1092,10 +1093,25 @@ export async function openRuntimeSession(options: RuntimeSessionOptions) {
   const { research, browser, watch, knowledgeGraph, teamContext } = options;
   const customTools: CustomTool[] = [
     ...(approvals.read
-      ? [readTool(deps, options.tools, editFormat.format, readSummary)]
+      ? [
+          readTool(
+            deps,
+            options.tools,
+            editFormat.format,
+            readSummary,
+            options.workspaceOutputBytes,
+          ),
+        ]
       : []),
     ...(approvals.read && options.tools.grep
-      ? [grepTool(deps, options.tools.grep, options.grepFormatter)]
+      ? [
+          grepTool(
+            deps,
+            options.tools.grep,
+            options.grepFormatter,
+            options.workspaceOutputBytes,
+          ),
+        ]
       : []),
     ...(approvals.read && recall ? [historyTool(deps, recall)] : []),
     ...(collaboration ? collaborationTools(deps, collaboration) : []),
@@ -1693,6 +1709,7 @@ function grepTool(
   { checkTool }: ToolDeps,
   search: NonNullable<RuntimeTools["grep"]>,
   formatter: GrepFormatter = DEFAULT_GREP_FORMATTER,
+  outputBytes = 64 * 1024,
 ): CustomTool {
   return {
     ...TOOLS.mars_grep,
@@ -1718,7 +1735,7 @@ function grepTool(
         ];
         for (const line of rendered) {
           const size = Buffer.byteLength(line, "utf8") + 1;
-          if (bytes + size > 64 * 1024 - 64) {
+          if (bytes + size > outputBytes - 64) {
             truncated = true;
             break outer;
           }
@@ -1738,6 +1755,7 @@ function readTool(
   tools: RuntimeTools,
   format: EditFormat,
   summary: ReadSummaryOptions,
+  outputBytes?: number,
 ): CustomTool {
   return {
     ...TOOLS.mars_read,
@@ -1754,19 +1772,26 @@ function readTool(
       const content = await tools.read(path);
       const ranged = offset !== undefined || limit !== undefined;
       if (
+        outputBytes === undefined &&
         !ranged &&
         content.byteLength >
           ReadSummaryOptionsSchema.parse(summary).thresholdBytes
       )
         return toolResult(renderRead(path, content, {}, summary));
       const text = new TextDecoder("utf-8", { fatal: true }).decode(content);
-      if (format !== "hashline" && !ranged)
+      if (
+        format !== "hashline" &&
+        !ranged &&
+        (outputBytes === undefined || content.byteLength <= outputBytes)
+      )
         return {
           ...toolResult(text),
           details: { meta: { pagedSource: true } },
         };
       return {
-        ...toolResult(readRows(path, text, format, offset ?? 1, limit)),
+        ...toolResult(
+          readRows(path, text, format, offset ?? 1, limit, outputBytes),
+        ),
         details: { meta: { pagedSource: true } },
       };
     },
@@ -1782,6 +1807,7 @@ function readRows(
   format: EditFormat,
   offset: number,
   limit?: number,
+  outputBytes = MAX_TOOL_OUTPUT_CHARS,
 ): string {
   const hashed = format === "hashline";
   const { lines } = parseText(text);
@@ -1791,7 +1817,7 @@ function readRows(
     lines.length,
     limit === undefined ? lines.length : offset + limit - 1,
   );
-  const header = `${path} · lines ${Math.min(offset, lines.length + 1)}-${Math.max(offset - 1, end)} of ${lines.length}`;
+  const header = `${boundPatchSummary(path, Math.floor(outputBytes / 2))} · lines ${Math.min(offset, lines.length + 1)}-${Math.max(offset - 1, end)} of ${lines.length}`;
   const rows = [header];
   let bytes = Buffer.byteLength(header, "utf8");
   let last = offset - 1;
@@ -1799,10 +1825,7 @@ function readRows(
     const row = hashed ? formatAnchored(lines, n, n) : (lines[n - 1] ?? "");
     const notice = `[truncated at line ${n - 1} of ${lines.length}; continue with offset=${n}]`;
     const size = Buffer.byteLength(row, "utf8") + 1;
-    if (
-      bytes + size + Buffer.byteLength(notice, "utf8") + 1 >
-      MAX_TOOL_OUTPUT_CHARS
-    ) {
+    if (bytes + size + Buffer.byteLength(notice, "utf8") + 1 > outputBytes) {
       if (n === offset) {
         const editHint = hashed
           ? "mars_edit range replacement"
@@ -1813,10 +1836,7 @@ function readRows(
         const encoded = Buffer.from(row, "utf8");
         let end = Math.max(
           0,
-          MAX_TOOL_OUTPUT_CHARS -
-            bytes -
-            Buffer.byteLength(truncated, "utf8") -
-            2,
+          outputBytes - bytes - Buffer.byteLength(truncated, "utf8") - 2,
         );
         while (end > 0 && ((encoded[end] ?? 0) & 0xc0) === 0x80) end--;
         rows.push(encoded.subarray(0, end).toString("utf8"), truncated);
