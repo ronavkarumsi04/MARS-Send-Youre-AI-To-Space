@@ -82,18 +82,20 @@ function parsePermissionFlag(raw: string): Permission {
 }
 
 const CLI_CREDENTIAL_REF_RE = /^[a-z0-9][a-z0-9_]*$/;
+const CLI_CREDENTIAL_REF_RULE =
+  "CLI credential refs must use lowercase letters, digits, and underscores only (matching /^[a-z0-9][a-z0-9_]*$/) so they map 1-to-1 to MARS_MCP_CREDENTIAL_<UPPER>.";
 
 function parseCredentialFlag(raw: string): CredentialBinding {
   const at = raw.indexOf("@");
   if (at <= 0 || at === raw.length - 1) {
     throw new CliUsageError(
-      `Invalid --credential "${raw}". Expected <ref_id>@<origin> (e.g. api_key@https://mcp.example.com).`,
+      "Invalid --credential. Expected <ref_id>@<origin> (e.g. api_key@https://mcp.example.com).",
     );
   }
   const ref_id = raw.slice(0, at);
   if (!CLI_CREDENTIAL_REF_RE.test(ref_id)) {
     throw new CliUsageError(
-      `Invalid credential ref "${ref_id}". CLI credential refs must use lowercase letters, digits, and underscores only (matching /^[a-z0-9][a-z0-9_]*$/) so they map 1-to-1 to MARS_MCP_CREDENTIAL_<UPPER>.`,
+      `Invalid credential ref. ${CLI_CREDENTIAL_REF_RULE}`,
     );
   }
   const allowed_origin = normalizeOrigin(raw.slice(at + 1));
@@ -724,7 +726,7 @@ async function handleTest(
     !CLI_CREDENTIAL_REF_RE.test(values["credential-ref"])
   ) {
     throw new CliUsageError(
-      `Invalid --credential-ref "${values["credential-ref"]}". CLI credential refs must use lowercase letters, digits, and underscores only (matching /^[a-z0-9][a-z0-9_]*$/) so they map 1-to-1 to MARS_MCP_CREDENTIAL_<UPPER>.`,
+      `Invalid --credential-ref. ${CLI_CREDENTIAL_REF_RULE}`,
     );
   }
 

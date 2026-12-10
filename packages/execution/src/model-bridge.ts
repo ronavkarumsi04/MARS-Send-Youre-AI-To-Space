@@ -346,10 +346,14 @@ export function createModelBridge(options: ModelBridgeOptions) {
           maxTokens,
           ...(options.seed !== undefined ? { seed: options.seed } : {}),
         };
-        for await (const event of router.stream(routed, {
-          model: selected.id,
-          require: { tools: !!context.tools?.length },
-        })) {
+        for await (const event of router.stream(
+          routed,
+          {
+            model: selected.id,
+            require: { tools: !!context.tools?.length },
+          },
+          signal,
+        )) {
           signal.throwIfAborted();
           if (event.type === "text-delta") {
             if (textIndex < 0) {
