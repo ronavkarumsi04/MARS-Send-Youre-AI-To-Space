@@ -2940,7 +2940,7 @@ export function createDesktopUI(host: DesktopHost) {
         el(
           "p",
           { class: "muted" },
-          "Connect OpenRouter, OpenAI, Anthropic, Grok (xAI), DeepSeek, or other providers for paid Chat and agent sessions. Providers bill Chat usage separately from task budgets. Keys stay in the native desktop app, never in browser storage.",
+          "Connect OpenRouter, OpenAI, Anthropic, Grok (xAI), DeepSeek, or other providers for paid Chat and agent sessions. OpenRouter bills Chat usage separately from task budgets. Direct providers bill Chat to your provider account. Keys stay in the native desktop app, never in browser storage.",
         ),
         el(
           "div",
