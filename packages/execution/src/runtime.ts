@@ -22,14 +22,7 @@ import {
   type WorkspaceSearchResult,
 } from "@mars/workspaces";
 import { type AssistantMessage, type as defineSchema } from "@oh-my-pi/pi-ai";
-import {
-  AuthStorage,
-  type CustomTool,
-  createAgentSession,
-  ModelRegistry,
-  SessionManager,
-  Settings,
-} from "@oh-my-pi/pi-coding-agent";
+import type { CustomTool, SessionManager } from "@oh-my-pi/pi-coding-agent";
 import { z } from "zod";
 import {
   anchorOf,
@@ -867,6 +860,13 @@ export interface RuntimeOutcome {
 }
 
 export async function openRuntimeSession(options: RuntimeSessionOptions) {
+  const {
+    AuthStorage,
+    createAgentSession,
+    ModelRegistry,
+    SessionManager,
+    Settings,
+  } = await import("@oh-my-pi/pi-coding-agent");
   const task = TaskSchema.parse(options.task);
   const readSummary = ReadSummaryOptionsSchema.parse(options.readSummary ?? {});
   const systemPrompt = resolveSystemPrompt(options.systemPromptOverride);

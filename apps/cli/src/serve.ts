@@ -26,7 +26,6 @@ import {
   type WorkbenchResearchOptions,
 } from "@mars/workbench";
 import { remoteWorkspaceFromFlags } from "@mars/workspaces-remote";
-import { loadEditFormatEvidence } from "./bench";
 import { ServeUsageError } from "./cli-errors";
 import { openRuntimeMcp } from "./mcp";
 import { omnirouteFromFlags } from "./omniroute";
@@ -474,6 +473,7 @@ export async function runServer(
         if (keyEnv && !secret)
           throw new ServeUsageError("--edit-format-key-env: variable unset");
         try {
+          const { loadEditFormatEvidence } = await import("./bench");
           return {
             repository: values["edit-format-repository"] ?? basename(source),
             evidence: await loadEditFormatEvidence(

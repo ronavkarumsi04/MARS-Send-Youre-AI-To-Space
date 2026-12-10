@@ -19,7 +19,7 @@ import {
   selectExecutionModel,
 } from "@mars/execution";
 import type { ModelProviderRegistry } from "@mars/providers";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent";
+import type { SessionManager } from "@oh-my-pi/pi-coding-agent";
 import { z } from "zod";
 import { CollaborationError } from "./errors";
 import type {
@@ -235,6 +235,7 @@ async function usageFromJournal(
     const file = await realpath(sessionRef);
     const root = await realpath(stateRoot);
     if (!isStrictlyInside(root, file)) return null;
+    const { SessionManager } = await import("@oh-my-pi/pi-coding-agent");
     manager = await SessionManager.open(file, dirname(file));
     const entries = manager.getEntries();
     const budgetEntry = entries

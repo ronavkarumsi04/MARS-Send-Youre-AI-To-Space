@@ -1,34 +1,11 @@
 import { parseArgs } from "node:util";
 import type { ModelConfig, ProviderConfig } from "@mars/contracts";
 import {
-  DEFAULT_MODEL_REQUEST_TIMEOUT_MS,
-  probeExecution,
-} from "@mars/execution";
-import {
   discoverModels,
   loadModelRegistry,
   ModelRouter,
 } from "@mars/providers";
-import { remoteWorkspaceDoctor } from "@mars/workspaces-remote";
-import { runBench } from "./bench";
 import { cliErrorMessage } from "./cli-errors";
-import { runCommands } from "./commands";
-import { runDatasets } from "./datasets";
-import { runEvolution } from "./evolution";
-import { runMcp } from "./mcp";
-import { runMemory } from "./memory";
-import { omnirouteDoctorReport } from "./omniroute";
-import { runRender } from "./render";
-import { RESEARCH_SEARCH_PROVIDERS, runServer } from "./serve";
-import { runSession } from "./session/app";
-import { runSkills } from "./skills";
-import {
-  runSpecialistsEvaluate,
-  SPECIALISTS_EVAL_USAGE,
-} from "./specialists-eval";
-import { runTeam, teamDoctorReport } from "./team";
-import { runVault } from "./vault";
-import { splitVllmServeArgs, vllmDoctorReport } from "./vllm";
 
 function requiredString(value: unknown, name: string): string {
   if (typeof value !== "string" || value.length === 0) {
@@ -218,6 +195,9 @@ async function runModels(args: string[]): Promise<void> {
     const modelId = positionals[0];
     if (!modelId)
       throw new Error("Usage: mars models test <modelId> [--prompt].");
+    const { DEFAULT_MODEL_REQUEST_TIMEOUT_MS } = await import(
+      "@mars/execution"
+    );
     const response = await new ModelRouter(registry, {
       adapterOptions: {
         timeoutMs:
@@ -267,6 +247,21 @@ const REDACTED_FAILURES = new Map<string | undefined, string>([
 const command = process.argv[2];
 try {
   if (command === "doctor") {
+    const [
+      { remoteWorkspaceDoctor },
+      { omnirouteDoctorReport },
+      { RESEARCH_SEARCH_PROVIDERS },
+      { teamDoctorReport },
+      { vllmDoctorReport },
+      { probeExecution },
+    ] = await Promise.all([
+      import("@mars/workspaces-remote"),
+      import("./omniroute"),
+      import("./serve"),
+      import("./team"),
+      import("./vllm"),
+      import("@mars/execution"),
+    ]);
     const doctorArgs = parseArgs({
       args: process.argv.slice(3),
       strict: true,
@@ -358,35 +353,54 @@ try {
     };
     console.log(JSON.stringify(report, null, 2));
   } else if (command === "smoke") {
+    const { probeExecution } = await import("@mars/execution");
     console.log(JSON.stringify(await probeExecution(), null, 2));
   } else if (command === "models") {
     await runModels(process.argv.slice(3));
   } else if (command === "session") {
+    const { runSession } = await import("./session/app");
     await runSession(process.argv.slice(3));
   } else if (command === "render") {
+    const { runRender } = await import("./render");
     await runRender(process.argv.slice(3));
   } else if (command === "commands") {
+    const { runCommands } = await import("./commands");
     await runCommands(process.argv.slice(3));
   } else if (command === "serve") {
+    const [{ runServer }, { splitVllmServeArgs }] = await Promise.all([
+      import("./serve"),
+      import("./vllm"),
+    ]);
     const serve = splitVllmServeArgs(process.argv.slice(3));
     await runServer(serve.args, serve.vllm ? { vllm: serve.vllm } : {});
   } else if (command === "vault") {
+    const { runVault } = await import("./vault");
     await runVault(process.argv.slice(3));
   } else if (command === "mcp") {
+    const { runMcp } = await import("./mcp");
     await runMcp(process.argv.slice(3));
   } else if (command === "memory") {
+    const { runMemory } = await import("./memory");
     await runMemory(process.argv.slice(3));
   } else if (command === "skills") {
+    const { runSkills } = await import("./skills");
     await runSkills(process.argv.slice(3));
   } else if (command === "team") {
+    const { runTeam } = await import("./team");
     await runTeam(process.argv.slice(3));
   } else if (command === "evolution") {
+    const { runEvolution } = await import("./evolution");
     await runEvolution(process.argv.slice(3));
   } else if (command === "datasets") {
+    const { runDatasets } = await import("./datasets");
     await runDatasets(process.argv.slice(3));
   } else if (command === "bench") {
+    const { runBench } = await import("./bench");
     await runBench(process.argv.slice(3));
   } else if (command === "specialists") {
+    const { runSpecialistsEvaluate, SPECIALISTS_EVAL_USAGE } = await import(
+      "./specialists-eval"
+    );
     if (process.argv[3] === "evaluate") {
       await runSpecialistsEvaluate(process.argv.slice(4));
     } else {
