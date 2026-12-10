@@ -398,6 +398,7 @@ export async function createRemoteWorkspaceProvider(
         }
         pageId = page.next_page_id ?? undefined;
       } while (pageId && exitCode === null);
+      if (stopReason) break;
       if (exitCode === null)
         await new Promise<void>((resolve) => {
           const timer = setTimeout(resolve, pollMs);
