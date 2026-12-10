@@ -977,6 +977,7 @@ export function createDesktopUI(host: DesktopHost) {
         chatWorkspace = r.workspace;
         draft = "";
         s.draft = "";
+        composerDrafts.delete(botId);
         chatConsent = false;
       } else if (host.marsWorkbench && description) {
         if (!s.taskId) {
@@ -1010,6 +1011,7 @@ export function createDesktopUI(host: DesktopHost) {
           tasks.unshift(r.result);
           s.draft = "";
           draft = "";
+          composerDrafts.delete(botId);
           save();
         }
         await startTask();
