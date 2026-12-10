@@ -265,6 +265,20 @@ const headers = {
   "X-Content-Type-Options": "nosniff",
 };
 const taskList = z.array(TaskSchema).max(10_000);
+/** Session metadata is opt-in so legacy strict-schema clients keep working. */
+function stripSessionMetadata<T extends Task>(task: T) {
+  const {
+    created_by_kind: _kind,
+    created_by_bot_id: _bot,
+    folder_id: _folder,
+    requested_model_id: _model,
+    requested_skill_ids: _skills,
+    title: _title,
+    updated_at: _updated,
+    ...legacy
+  } = task;
+  return legacy;
+}
 const eventList = z.array(EventEnvelopeSchema).max(10_000);
 const digest = (value: string) => createHash("sha256").update(value).digest();
 
@@ -407,27 +421,19 @@ async function dispatch(
     case "tasks.list": {
       const tasks = taskList.parse(await api.list(context));
       if (request.params.include_session_metadata) return tasks;
-      return tasks.map(
-        ({
-          created_by_kind: _kind,
-          created_by_bot_id: _bot,
-          folder_id: _folder,
-          requested_model_id: _model,
-          requested_skill_ids: _skills,
-          title: _title,
-          updated_at: _updated,
-          ...legacy
-        }) => legacy,
-      );
+      return tasks.map(stripSessionMetadata);
     }
-    case "tasks.inspect":
-      return InspectResultSchema.parse(
+    case "tasks.inspect": {
+      const inspected = InspectResultSchema.parse(
         await api.inspect(
           context,
           request.params.task_id,
           request.params.include_context_map,
         ),
       );
+      if (request.params.include_session_metadata) return inspected;
+      return stripSessionMetadata(inspected);
+    }
     case "tasks.journal":
       if (!api.journal) throw new WorkbenchError("unavailable");
       return JournalResultSchema.parse(

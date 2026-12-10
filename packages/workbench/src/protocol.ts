@@ -515,7 +515,10 @@ export const RpcRequestSchema = z.discriminatedUnion("method", [
   ),
   method(
     "tasks.inspect",
-    taskId.extend({ include_context_map: z.boolean().optional() }),
+    taskId.extend({
+      include_context_map: z.boolean().optional(),
+      include_session_metadata: z.boolean().optional(),
+    }),
   ),
   method(
     "tasks.journal",
