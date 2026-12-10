@@ -41,6 +41,7 @@ export const LearningPlanSchema = z
     task_preamble: z.string().trim().min(1).max(2000).optional(),
     read_summary_threshold_bytes: PositiveInt.max(24 * 1024).optional(),
     retry_without_edit: z.boolean().optional(),
+    require_tool_on_retry: z.boolean().optional(),
     budget_per_task: z
       .object({
         max_tokens: PositiveInt,
@@ -337,6 +338,19 @@ export async function runLearningBenchmark(
     ReturnType<typeof selectExecutionModel>,
   ];
   if (
+    plan.require_tool_on_retry &&
+    (!plan.retry_without_edit ||
+      Arms.some(
+        (arm) =>
+          bindingFor(arm).registry.getProvider(
+            arm === "baseline" ? baseline.providerId : specialist.providerId,
+          )?.kind !== "openai-compatible",
+      ))
+  )
+    throw new Error(
+      "Required retry tools need retry_without_edit and OpenAI-compatible providers.",
+    );
+  if (
     options.mode === "live" &&
     (baseline.model === specialist.model ||
       baseline.providerId !== specialist.providerId ||
@@ -482,6 +496,7 @@ export async function runLearningBenchmark(
               },
             }),
         ...(plan.retry_without_edit ? { retryWithoutEdit: true } : {}),
+        ...(plan.require_tool_on_retry ? { requireToolOnRetry: true } : {}),
         ...(binding.env ? { env: binding.env } : {}),
         workRoot,
         transcriptRoot: join(transcriptRoot, arm),

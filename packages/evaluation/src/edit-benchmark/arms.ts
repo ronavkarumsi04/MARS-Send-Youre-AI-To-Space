@@ -128,6 +128,7 @@ export interface TrialInput {
   budget: TrialBudget;
   readSummary?: RuntimeSessionOptions["readSummary"];
   retryWithoutEdit?: boolean;
+  requireToolOnRetry?: boolean;
   /** Model transport; the only network path either arm has. */
   fetch: (input: string, init?: RequestInit) => Promise<Response>;
   env?: Record<string, string | undefined>;
@@ -463,6 +464,7 @@ async function runMars(
   const editTools = new Set(driver.editTools);
   let editCalls = 0;
   let editFailures = 0;
+  let requireTool = false;
   const session = await openRuntimeSession({
     task: benchmarkTask(input),
     cwd: workspace,
@@ -474,7 +476,15 @@ async function runMars(
     ...(input.readSummary ? { readSummary: input.readSummary } : {}),
     ...driver.bind(files),
     seed: input.seed,
-    fetch,
+    fetch(url, init) {
+      if (!requireTool) return fetch(url, init);
+      requireTool = false;
+      const body = JSON.parse(String(init?.body));
+      return fetch(url, {
+        ...init,
+        body: JSON.stringify({ ...body, tool_choice: "required" }),
+      });
+    },
     ...(input.env ? { env: input.env } : {}),
     onEvent: async (event) => {
       if (
@@ -490,11 +500,13 @@ async function runMars(
     let outcome = await session.run(input.task.instruction);
     if (
       input.retryWithoutEdit &&
-      outcome.status === "completed" &&
+      (outcome.status === "completed" ||
+        (input.requireToolOnRetry && outcome.status === "paused")) &&
       outcome.content.trim() &&
       editCalls === 0 &&
       outcome.usage.deadline > Date.now() + 1000
     ) {
+      requireTool = input.requireToolOnRetry === true;
       outcome = await session.run(
         "No edit tool was used. Use the available tools to apply the requested fix directly in the workspace. A code listing or explanation alone does not change the files.",
       );

@@ -319,6 +319,7 @@ test("learning live CLI dispatches both pinned checkpoints through one registry 
         task_preamble: "Apply the fix directly in the workspace.",
         read_summary_threshold_bytes: 1,
         retry_without_edit: true,
+        require_tool_on_retry: true,
         budget_per_task: {
           max_tokens: 30_000,
           max_usd: 0,
@@ -353,13 +354,20 @@ test("learning live CLI dispatches both pinned checkpoints through one registry 
       const messages = JSON.stringify(body.messages);
       expect(messages).toContain("Apply the fix directly in the workspace.");
       if (!prompted.has(body.model)) {
+        expect(body.tool_choice).toBeUndefined();
         prompted.add(body.model);
         return new Response(
-          'data: {"choices":[{"delta":{"content":"Here is how to fix it."},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+          'data: {"choices":[{"delta":{"content":"Here is how to fix it."},"finish_reason":"length"}]}\n\ndata: [DONE]\n\n',
           { headers: { "content-type": "text/event-stream" } },
         );
       }
-      if (messages.includes("No edit tool was used.")) nudged.add(body.model);
+      if (!nudged.has(body.model)) {
+        expect(messages).toContain("No edit tool was used.");
+        expect(body.tool_choice).toBe("required");
+        nudged.add(body.model);
+      } else {
+        expect(body.tool_choice).toBeUndefined();
+      }
       if (messages.includes("Heuristic outline")) outlined.add(body.model);
       return mock.fetch(url, init);
     },

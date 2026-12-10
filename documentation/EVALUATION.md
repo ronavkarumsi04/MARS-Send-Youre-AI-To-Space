@@ -664,6 +664,9 @@ run. Set `read_summary_threshold_bytes` to give both arms an outline for
 unpaginated reads above that byte threshold; use ranged reads for source lines.
 Set `retry_without_edit` to give either arm one follow-up in the same trial
 budget if it finishes with a text response without using an edit tool.
+For OpenAI-compatible providers, `require_tool_on_retry` also retries
+output-capped text responses and requires a tool call on the first request of
+the follow-up; subsequent requests can finish naturally.
 Each pair shares a sampling seed (best effort
 at the serving endpoint); task order and within-pair arm order are seeded.
 The worst-case committed per-task dollar caps must fit under the plan's
