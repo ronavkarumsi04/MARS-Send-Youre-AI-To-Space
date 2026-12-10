@@ -50,6 +50,45 @@ export async function readJournalFile(
   requested: string[],
 ): Promise<unknown[]> {
   const wanted = new Set(JournalEntryIdsSchema.parse(requested));
+  const entries: unknown[] = [];
+  let retainedBytes = 0;
+  await scanJournalFile(root, path, sessionId, (entry, bytes) => {
+    if (
+      typeof entry === "object" &&
+      entry !== null &&
+      "id" in entry &&
+      typeof entry.id === "string" &&
+      wanted.has(entry.id)
+    ) {
+      retainedBytes += bytes;
+      if (retainedBytes > MAX_RECORD_BYTES)
+        throw new WorkbenchError("too_large");
+      entries.push(entry);
+    }
+    return false;
+  });
+  return entries;
+}
+
+export async function journalHasUserTurn(
+  root: string,
+  path: string,
+  sessionId: string,
+): Promise<boolean> {
+  return scanJournalFile(root, path, sessionId, (entry) => {
+    const record = entrySchema.safeParse(entry);
+    if (!record.success || record.data.type !== "message") return false;
+    const message = messageSchema.safeParse(record.data.message);
+    return message.success && message.data.role === "user";
+  });
+}
+
+async function scanJournalFile(
+  root: string,
+  path: string,
+  sessionId: string,
+  stopAt: (entry: unknown, bytes: number) => boolean,
+): Promise<boolean> {
   const canonicalRoot = await realpath(root);
   if (
     canonicalRoot !== root ||
@@ -78,10 +117,8 @@ export async function readJournalFile(
         !(await hasPrivateStateAccess(path, info)))
     )
       throw new WorkbenchError("not_found");
-    const entries: unknown[] = [];
     let headerSeen = false;
     let titleSeen = false;
-    let retainedBytes = 0;
     let lineBytes = 0;
     let parts: Buffer[] = [];
     const consume = (complete: boolean) => {
@@ -89,13 +126,13 @@ export async function readJournalFile(
       const line = Buffer.concat(parts, bytes).toString("utf8");
       parts = [];
       lineBytes = 0;
-      if (!line.trim()) return;
+      if (!line.trim()) return false;
       let entry: unknown;
       try {
         entry = JSON.parse(line);
       } catch {
         if (complete) throw new WorkbenchError("unavailable");
-        return;
+        return false;
       }
       if (!headerSeen) {
         if (
@@ -106,7 +143,7 @@ export async function readJournalFile(
             .safeParse(entry).success
         ) {
           titleSeen = true;
-          return;
+          return false;
         }
         if (
           !z
@@ -116,20 +153,9 @@ export async function readJournalFile(
         )
           throw new WorkbenchError("not_found");
         headerSeen = true;
-        return;
+        return false;
       }
-      if (
-        typeof entry === "object" &&
-        entry !== null &&
-        "id" in entry &&
-        typeof entry.id === "string" &&
-        wanted.has(entry.id)
-      ) {
-        retainedBytes += bytes;
-        if (retainedBytes > MAX_RECORD_BYTES)
-          throw new WorkbenchError("too_large");
-        entries.push(entry);
-      }
+      return stopAt(entry, bytes);
     };
     const buffer = Buffer.alloc(64 * 1024);
     let position = 0;
@@ -151,13 +177,13 @@ export async function readJournalFile(
         lineBytes += end - start;
         if (lineBytes > MAX_RECORD_BYTES) throw new WorkbenchError("too_large");
         parts.push(Buffer.from(buffer.subarray(start, end)));
-        if (end < bytesRead) consume(true);
+        if (end < bytesRead && consume(true)) return true;
         start = end + 1;
       }
     }
-    if (lineBytes) consume(false);
+    if (lineBytes && consume(false)) return true;
     if (!headerSeen) throw new WorkbenchError("not_found");
-    return entries;
+    return false;
   } finally {
     await file.close();
   }

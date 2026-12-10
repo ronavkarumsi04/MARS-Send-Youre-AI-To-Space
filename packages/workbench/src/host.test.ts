@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { createHash, randomUUID } from "node:crypto";
+import { writeFileSync } from "node:fs";
 import {
   chmod,
   mkdir,
@@ -541,6 +542,8 @@ async function fixture(editFormat?: "hashline" | "replace" | "apply_patch") {
           instructions,
           steering,
         });
+        const journalPath =
+          options.sessionFile ?? join(options.stateDir, "session.jsonl");
         return {
           sessionId: "upstream",
           toolNames: [],
@@ -555,14 +558,26 @@ async function fixture(editFormat?: "hashline" | "replace" | "apply_patch") {
             },
             { patchAvailable: Boolean(options.patch) },
           ),
-          journalPath:
-            options.sessionFile ?? join(options.stateDir, "session.jsonl"),
+          journalPath,
           run: (instruction: string) => {
             if (
               !instruction.trim() ||
               instruction.length > MAX_RUNTIME_INSTRUCTION_LENGTH
             )
               throw new Error("Invalid task instruction.");
+            if (!options.sessionFile) {
+              writeFileSync(
+                journalPath,
+                `${JSON.stringify({ type: "session", id: "upstream" })}\n${JSON.stringify(
+                  {
+                    type: "message",
+                    id: "initial",
+                    message: { role: "user", content: instruction },
+                  },
+                )}\n`,
+                { mode: 0o600 },
+              );
+            }
             instructions.push(instruction);
             return outcome.promise;
           },

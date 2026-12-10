@@ -3,7 +3,7 @@ import { mkdtemp, open, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { JournalEntryIdsSchema } from "@mars/contracts";
-import { projectJournal, readJournalFile } from "./journal";
+import { journalHasUserTurn, projectJournal, readJournalFile } from "./journal";
 
 test("journal separates reasoning, preserves untrusted text, hides private metadata and bounds ids", () => {
   expect(
@@ -101,6 +101,34 @@ test("journal streams files larger than 32 MiB and retains only requested record
     const after = await stat(path);
     expect(after.size).toBe(before.size);
     expect(after.mtimeMs).toBe(before.mtimeMs);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("initial turn lookup only accepts user messages from the bound journal", async () => {
+  const root = await mkdtemp(join(tmpdir(), "mars-journal-instruction-"));
+  try {
+    const path = join(root, "session.jsonl");
+    const found = (id = "owned") => journalHasUserTurn(root, path, id);
+    const header = JSON.stringify({ type: "session", id: "owned" });
+    const message = (role: string, text: string) =>
+      JSON.stringify({
+        type: "message",
+        id: role,
+        message: { role, content: [{ type: "text", text }] },
+      });
+    await writeFile(
+      path,
+      `${header}\n${message("assistant", "Not a user turn")}\n`,
+    );
+    expect(await found()).toBe(false);
+    await writeFile(
+      path,
+      `${header}\n${message("user", "Expanded instruction")}\n`,
+    );
+    expect(await found()).toBe(true);
+    await expect(found("foreign")).rejects.toMatchObject({ code: "not_found" });
   } finally {
     await rm(root, { recursive: true, force: true });
   }

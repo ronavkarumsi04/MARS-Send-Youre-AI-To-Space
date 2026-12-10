@@ -175,7 +175,7 @@ export interface DurableTaskStore extends TaskService {
   ): Promise<UpstreamSessionBinding | null>;
   recoverInterrupted(
     context: RequestContext,
-    options: { reason: string },
+    options: { reason: string; failUnbound?: boolean },
   ): Promise<Task[]>;
   /**
    * Shared per-task budget ledger. Each spender (foreground run, research,
@@ -2406,16 +2406,6 @@ export async function createTaskStore(
           }
         };
         if (!shouldRecover(runner)) continue;
-        const payload = {
-          change: "recovered",
-          previous_status: "running",
-          status: "paused",
-          reason: optionsInput.reason,
-          interrupted_instance_id: runner?.instance_id ?? null,
-          from_revision: candidate.revision,
-          to_revision: candidate.revision + 1,
-        };
-        const prepared = preparePayloadArtifact(candidate.scope, payload);
         const transaction = db.transaction(() => {
           const current = readTask(key, candidate.task_id);
           if (
@@ -2431,10 +2421,23 @@ export async function createTaskStore(
           ) {
             return null;
           }
+          const status =
+            optionsInput.failUnbound && !readBinding(key, current.task_id)
+              ? "failed"
+              : "paused";
           const next = TaskSchema.parse({
             ...current,
-            status: "paused",
+            status,
             revision: current.revision + 1,
+          });
+          const prepared = preparePayloadArtifact(current.scope, {
+            change: "recovered",
+            previous_status: current.status,
+            status,
+            reason: optionsInput.reason,
+            interrupted_instance_id: currentRunner?.instance_id ?? null,
+            from_revision: current.revision,
+            to_revision: next.revision,
           });
           insertArtifactRow(key, prepared.ref);
           saveTaskRecord(key, next);

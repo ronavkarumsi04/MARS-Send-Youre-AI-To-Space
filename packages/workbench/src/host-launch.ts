@@ -10,6 +10,7 @@ import {
 } from "@mars/contracts";
 import { isInsideOrEqual } from "@mars/contracts/path-containment";
 import { hasPrivateStateAccess } from "@mars/contracts/private-state";
+import { MAX_RUNTIME_INSTRUCTION_LENGTH } from "@mars/execution";
 import { z } from "zod";
 import { FrozenCollaborationSchema } from "./collaboration-context";
 import { FrozenInstructionsSchema } from "./conventions-context";
@@ -27,6 +28,10 @@ import {
 import { WorkbenchError } from "./server";
 import { FrozenSkillsSchema, validateFrozenSkills } from "./skills-context";
 import { FrozenRoutingSchema, ModelRebindSchema } from "./specialist-routing";
+
+const MAX_JSON_BYTES_PER_CODE_UNIT = 6;
+const MAX_LAUNCH_BYTES =
+  128 * 1024 + MAX_JSON_BYTES_PER_CODE_UNIT * MAX_RUNTIME_INSTRUCTION_LENGTH;
 
 /** Immutable per-task launch metadata, pinned in the host-private state root. */
 export const launchSchema = z
@@ -49,6 +54,11 @@ export const launchSchema = z
       .optional(),
     deadline: z.number().int().positive().optional(),
     approvals: ApprovalsSchema,
+    initial_instruction: z
+      .string()
+      .min(1)
+      .max(MAX_RUNTIME_INSTRUCTION_LENGTH)
+      .optional(),
     workspace: WorkspaceRefSchema,
     cwd: z.string().min(1).refine(isAbsolute),
     memory: FrozenMemorySchema.optional(),
@@ -113,7 +123,7 @@ export async function readLaunch(
     const info = await file.stat();
     if (
       !info.isFile() ||
-      info.size > 128 * 1024 ||
+      info.size > MAX_LAUNCH_BYTES ||
       !(await hasPrivateStateAccess(path, info))
     )
       throw new WorkbenchError("internal_error");
@@ -246,6 +256,7 @@ export async function rewriteLaunch(
   );
   try {
     await file.writeFile(JSON.stringify(launchSchema.parse(launch)));
+    await file.sync();
   } finally {
     await file.close();
   }

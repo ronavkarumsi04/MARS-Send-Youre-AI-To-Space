@@ -139,7 +139,7 @@ import {
   verificationRecords,
   verifyCandidate,
 } from "./host-verification";
-import { projectJournal, readJournalFile } from "./journal";
+import { journalHasUserTurn, projectJournal, readJournalFile } from "./journal";
 import {
   type FrozenMemorySchema,
   freezeMemory,
@@ -1861,9 +1861,9 @@ export async function createWorkbenchHost(
     };
   };
 
-  // Interrupted tasks come back paused and resumable, so their rooms stay open.
   await options.store.recoverInterrupted(internalContext(options.scope), {
     reason: "Workbench process interrupted.",
+    failUnbound: true,
   });
 
   // Children run under the host's own runner, in private workspaces prepared
@@ -3429,6 +3429,7 @@ export async function createWorkbenchHost(
           model_classification: classifyModel(model.id) ?? undefined,
           deadline: opened.deadline,
           approvals: params.approvals,
+          initial_instruction: graphSummary.prompt.instruction,
           workspace: WorkspaceRefSchema.parse(workspace),
           ...(memory.frozen ? { memory: memory.frozen } : {}),
           ...(skills.frozen ? { skills: skills.frozen } : {}),
@@ -3493,10 +3494,25 @@ export async function createWorkbenchHost(
       if (savedLaunch.approvals.execute && !options.canExecute)
         throw new WorkbenchError("forbidden");
       const { queued } = await runtimeResults(context, taskId);
-      let instruction = "Continue the task from the saved session.";
+      const steeringSeparator = "\n\nQueued steering instructions:\n";
+      const initial = savedLaunch.initial_instruction;
+      // The first user turn is the launch prompt; the SDK may expand its text before journaling.
+      const needsInitial =
+        initial !== undefined &&
+        !(await journalHasUserTurn(
+          taskState(task),
+          binding.session_file,
+          binding.session_id,
+        ).catch((error: unknown) => {
+          if (errorCodeOf(error) === "ENOENT") return false;
+          throw error;
+        }));
+      let instruction = needsInitial
+        ? initial
+        : "Continue the task from the saved session.";
       const steeringEventIds: string[] = [];
       for (const [eventId, text] of queued) {
-        const addition = `${steeringEventIds.length ? "\n\n" : "\n\nQueued steering instructions:\n"}${text}`;
+        const addition = `${steeringEventIds.length ? "\n\n" : steeringSeparator}${text}`;
         if (
           instruction.length + addition.length >
           MAX_RUNTIME_INSTRUCTION_LENGTH
@@ -3505,7 +3521,7 @@ export async function createWorkbenchHost(
         instruction += addition;
         steeringEventIds.push(eventId);
       }
-      if (queued.length && !steeringEventIds.length)
+      if (queued.length && !steeringEventIds.length && !needsInitial)
         throw new WorkbenchError("too_large");
       const launch = await rerouteResume(
         context,
