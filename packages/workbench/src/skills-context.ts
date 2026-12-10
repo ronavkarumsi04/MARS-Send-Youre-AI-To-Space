@@ -65,7 +65,9 @@ export interface WorkbenchSkillOutcomes {
 export interface SkillRankingInput {
   query: string;
   stats?: ReadonlyMap<string, SkillOutcomeStats>;
+  requestedIds?: readonly string[];
 }
+export class UnknownRequestedSkill extends Error {}
 export type FrozenSkills = z.infer<typeof FrozenSkillsSchema>;
 
 const STATUS_ORDER: Record<SkillRecord["status"], number> = {
@@ -116,8 +118,19 @@ export function freezeSkills(
       )
     : undefined;
   const byName = new Map(skills.map((skill) => [skill.name, skill]));
+  if (ranking?.requestedIds?.some((id) => !byName.has(id)))
+    throw new UnknownRequestedSkill("Requested skill does not exist");
+  const rankedByName = new Map(
+    ranked?.ranked.map((entry) => [entry.name, entry]),
+  );
+  const entries = ranking?.requestedIds
+    ? ranking.requestedIds.flatMap((id) => {
+        const entry = rankedByName.get(id);
+        return entry ? [entry] : [];
+      })
+    : ranked?.ranked;
   const candidates = ranked
-    ? ranked.ranked.flatMap((entry) => {
+    ? (entries ?? []).flatMap((entry) => {
         const skill = byName.get(entry.name);
         return skill ? [{ skill, entry }] : [];
       })

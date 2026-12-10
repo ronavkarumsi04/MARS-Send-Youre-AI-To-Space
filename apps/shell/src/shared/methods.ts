@@ -15,6 +15,9 @@ export const READ_METHODS = [
   "tasks.verification",
   "tasks.evidence",
   "tasks.journal",
+  "models.list",
+  "skills.list",
+  "folders.list",
 ] as const;
 
 export const WRITE_METHODS = [
@@ -25,6 +28,11 @@ export const WRITE_METHODS = [
   "tasks.cancel",
   "tasks.export",
   "tasks.gitHandoff",
+  "folders.create",
+  "folders.update",
+  "folders.reorder",
+  "folders.delete",
+  "folders.assign_session",
 ] as const;
 
 export const BRIDGE_METHODS = [...READ_METHODS, ...WRITE_METHODS] as const;
@@ -122,7 +130,7 @@ export function bridgeFailure(kind: BridgeErrorKind): {
   return { ok: false, error: bridgeError(kind) };
 }
 
-export type ShellBridge = {
+type ShellMethods = {
   readonly [M in Exclude<BridgeMethod, "tasks.gitHandoff">]: (
     params: ParamsFor<M>,
   ) => Promise<BridgeResult<ResultFor<M>>>;
@@ -131,3 +139,15 @@ export type ShellBridge = {
     params: ParamsFor<"tasks.gitHandoff">,
   ) => Promise<BridgeResult<ResultFor<"tasks.gitHandoff">>>;
 };
+
+type CatalogMethod =
+  | "models.list"
+  | "skills.list"
+  | "folders.list"
+  | "folders.create"
+  | "folders.update"
+  | "folders.reorder"
+  | "folders.delete"
+  | "folders.assign_session";
+export type ShellBridge = Omit<ShellMethods, CatalogMethod> &
+  Partial<Pick<ShellMethods, CatalogMethod>>;

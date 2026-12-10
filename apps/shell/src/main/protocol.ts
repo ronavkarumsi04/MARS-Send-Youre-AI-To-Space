@@ -3,6 +3,7 @@ import {
   JournalResultSchema,
   PatchExportSchema,
   ReviewVerificationViewSchema,
+  SessionFolderSchema,
   TaskSchema,
 } from "@mars/contracts";
 import { z } from "zod";
@@ -15,6 +16,8 @@ import {
   GitHandoffResultSchema,
   InspectResultSchema,
   RpcRequestSchema,
+  SelectableModelsSchema,
+  SkillViewSchema,
 } from "../../../../packages/workbench/src/protocol";
 import type { BridgeMethod } from "../shared/methods";
 
@@ -57,6 +60,14 @@ export const ParamsSchema = {
   "tasks.cancel": paramsSchema("tasks.cancel"),
   "tasks.export": paramsSchema("tasks.export"),
   "tasks.gitHandoff": paramsSchema("tasks.gitHandoff"),
+  "models.list": paramsSchema("models.list"),
+  "skills.list": paramsSchema("skills.list"),
+  "folders.list": paramsSchema("folders.list"),
+  "folders.create": paramsSchema("folders.create"),
+  "folders.update": paramsSchema("folders.update"),
+  "folders.reorder": paramsSchema("folders.reorder"),
+  "folders.delete": paramsSchema("folders.delete"),
+  "folders.assign_session": paramsSchema("folders.assign_session"),
 } satisfies ParamsByMethod;
 
 export const ResultSchema = {
@@ -76,6 +87,14 @@ export const ResultSchema = {
   "tasks.cancel": z.null(),
   "tasks.export": PatchExportSchema,
   "tasks.gitHandoff": GitHandoffResultSchema,
+  "models.list": SelectableModelsSchema,
+  "skills.list": z.array(SkillViewSchema).max(10_000),
+  "folders.list": z.array(SessionFolderSchema).max(10_000),
+  "folders.create": SessionFolderSchema,
+  "folders.update": SessionFolderSchema,
+  "folders.reorder": z.array(SessionFolderSchema).max(10_000),
+  "folders.delete": z.object({ deleted: z.literal(true) }).strict(),
+  "folders.assign_session": TaskSchema,
 } satisfies Record<BridgeMethod, z.ZodTypeAny>;
 
 export type ParsedParams<M extends BridgeMethod> = z.infer<

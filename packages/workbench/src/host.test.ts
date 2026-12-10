@@ -1068,6 +1068,262 @@ test("a failed start fixes no deadline; without startRun a deadline failure sett
   f.store.fixDeadline = fix;
 });
 
+test("host exposes scoped session tools by default and auto-starts a free session with selected skills", async () => {
+  const f = await fixture();
+  const skills = [
+    {
+      name: "selected",
+      content: "SELECTED_PROCEDURE",
+      status: "active" as const,
+      pinned: false,
+      createdAt: 0,
+      lastActivity: 0,
+      useCount: 0,
+    },
+    {
+      name: "other",
+      content: "OTHER_PROCEDURE",
+      status: "active" as const,
+      pinned: false,
+      createdAt: 0,
+      lastActivity: 0,
+      useCount: 0,
+    },
+  ];
+  const api = await f.makeHost(
+    await f.routedRegistry(true),
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    {
+      skills: { list: async () => skills, getRevision: async () => "rev" },
+    },
+  );
+  try {
+    const parent = task();
+    await api.create(context(), {
+      ...parent,
+      created_by_kind: "bot",
+      created_by_bot_id: "bot",
+      budget: { ...parent.budget, max_duration_ms: 10_000, max_concurrency: 2 },
+    });
+    await api.start(context(), {
+      task_id: parent.task_id,
+      expected_revision: 0,
+      approvals: { read: true, write: true, execute: false },
+    });
+    const tools = required(required(f.sessions[0]).options.botSessions);
+    expect(await tools.catalog()).toMatchObject({
+      default_model_id: "fixture/free",
+      skills: [{ skill_id: "selected" }, { skill_id: "other" }],
+    });
+    await expect(
+      tools.create({
+        bot_id: "other",
+        title: "Spoof ownership",
+        prompt: "Perform work",
+        folder_name: "Spoofed",
+      }),
+    ).rejects.toMatchObject({ code: "forbidden" });
+    expect(await api.listFolders(context(), "other")).toEqual([]);
+    await expect(
+      tools.create({
+        title: "Paid",
+        prompt: "Perform work",
+        model_id: "fixture/paid",
+        start: true,
+      }),
+    ).rejects.toMatchObject({ code: "forbidden" });
+    const result = (await tools.create({
+      title: "Child",
+      prompt: "Perform work",
+      model_id: "fixture/free",
+      skill_ids: ["selected"],
+      folder_name: "Work",
+      start: true,
+    })) as { task_id: string; status: string };
+    expect(result.status).toBe("running");
+    await expect(
+      tools.create({
+        title: "Over the concurrency allowance",
+        prompt: "Perform work",
+        start: true,
+      }),
+    ).resolves.toMatchObject({
+      status: "pending",
+      start_error: "Parent session concurrency unavailable",
+    });
+    const child = await api.inspect(context(), result.task_id);
+    expect(child).toMatchObject({
+      title: "Child",
+      created_by_bot_id: "bot",
+      requested_model_id: "fixture/free",
+      requested_skill_ids: ["selected"],
+    });
+    const session = required(f.sessions[1]);
+    expect(session.options.approvals).toEqual({
+      read: true,
+      write: false,
+      execute: false,
+    });
+    expect(session.instructions.join(" ")).toContain("SELECTED_PROCEDURE");
+    expect(session.instructions.join(" ")).not.toContain("OTHER_PROCEDURE");
+    const folderId = required(child.folder_id ?? undefined);
+    const existing = (await tools.create({
+      title: "Next",
+      prompt: "Continue work",
+      folder_name: "Work",
+      skill_ids: ["other"],
+    })) as { task_id: string; status: string };
+    expect(existing.status).toBe("pending");
+    expect(await api.inspect(context(), existing.task_id)).toMatchObject({
+      folder_id: folderId,
+    });
+    await expect(
+      api.start(context(), {
+        task_id: existing.task_id,
+        expected_revision: 0,
+        approvals: { read: false, write: false, execute: false },
+        skill_ids: ["selected"],
+      }),
+    ).rejects.toMatchObject({ code: "forbidden" });
+    await api.start(context(), {
+      task_id: existing.task_id,
+      expected_revision: 0,
+      approvals: { read: true, write: false, execute: false },
+      skill_ids: ["selected"],
+    });
+    expect(required(f.sessions[2]).instructions.join(" ")).toContain(
+      "SELECTED_PROCEDURE",
+    );
+    expect(required(f.sessions[2]).instructions.join(" ")).not.toContain(
+      "OTHER_PROCEDURE",
+    );
+    const inherited = (await tools.create({
+      title: "Inherit workspace skills",
+      prompt: "Perform work",
+      inherit_parent_skills: true,
+      skill_ids: ["selected"],
+    })) as { task_id: string };
+    expect(await api.inspect(context(), inherited.task_id)).toMatchObject({
+      requested_skill_ids: ["selected", "other"],
+    });
+    const childTools = required(session.options.botSessions);
+    const grandchild = (await childTools.create({
+      title: "Inherit parent selection",
+      prompt: "Perform work",
+      inherit_parent_skills: true,
+    })) as { task_id: string };
+    expect(await api.inspect(context(), grandchild.task_id)).toMatchObject({
+      requested_skill_ids: ["selected"],
+    });
+    skills.push(
+      ...Array.from({ length: 33 }, (_, index) => ({
+        ...required(skills[0]),
+        name: `workspace-${index}`,
+      })),
+    );
+    const automatic = (await tools.create({
+      title: "Keep automatic ranking",
+      prompt: "Perform work",
+      inherit_parent_skills: true,
+    })) as { task_id: string };
+    expect(
+      (await api.inspect(context(), automatic.task_id)).requested_skill_ids,
+    ).toBeUndefined();
+    const bounded = (await tools.create({
+      title: "Prioritize explicit skills",
+      prompt: "Perform work",
+      inherit_parent_skills: true,
+      skill_ids: ["workspace-32", "selected"],
+    })) as { task_id: string };
+    const boundedSkills = required(
+      (await api.inspect(context(), bounded.task_id)).requested_skill_ids,
+    );
+    expect(boundedSkills.slice(0, 2)).toEqual(["workspace-32", "selected"]);
+    expect(boundedSkills).toHaveLength(32);
+    expect(new Set(boundedSkills).size).toBe(32);
+    await expect(
+      tools.folders({ action: "rename", folder_id: folderId, name: "Renamed" }),
+    ).resolves.toMatchObject({ name: "Renamed" });
+    await expect(
+      tools.folders({ action: "set_icon", folder_id: folderId, icon: "🚀" }),
+    ).resolves.toMatchObject({ icon: "🚀" });
+    await expect(
+      tools.folders({ action: "reorder", folder_ids: [folderId] }),
+    ).resolves.toMatchObject([{ folder_id: folderId, sort_order: 0 }]);
+    const foreign = await api.createFolder(context(), {
+      bot_id: "other",
+      name: "Other",
+    });
+    await expect(
+      tools.folders({ action: "delete", folder_id: foreign.folder_id }),
+    ).rejects.toMatchObject({ code: "not_found" });
+  } finally {
+    await api.close();
+  }
+});
+
+test("explicit host default overrides a pending bot session's saved model", async () => {
+  const f = await fixture();
+  const api = await f.makeHost(await f.routedRegistry(true));
+  try {
+    const parent = task();
+    await api.create(context(), {
+      ...parent,
+      created_by_kind: "bot",
+      created_by_bot_id: "bot",
+      requested_model_id: "unavailable/model",
+    });
+    const params = {
+      task_id: parent.task_id,
+      expected_revision: 0,
+      approvals: { read: true, write: false, execute: false },
+    };
+    await expect(api.start(context(), params)).rejects.toMatchObject({
+      code: "model_unavailable",
+    });
+    await expect(
+      api.start(context(), { ...params, model_id: null }),
+    ).resolves.toMatchObject({ status: "running" });
+    expect(required(f.sessions[0]).options.modelId).toBe("fixture/free");
+  } finally {
+    await api.close();
+  }
+});
+
+test("personal sessions cannot claim a bot identity through runtime tools", async () => {
+  const f = await fixture();
+  const api = await f.makeHost();
+  try {
+    const parent = task();
+    await api.create(context(), parent);
+    await api.start(context(), {
+      task_id: parent.task_id,
+      expected_revision: 0,
+      approvals: { read: true, write: false, execute: false },
+    });
+    const tools = required(required(f.sessions[0]).options.botSessions);
+    await expect(
+      tools.create({
+        bot_id: "bot",
+        title: "Claim bot ownership",
+        prompt: "Perform work",
+        folder_name: "Spoofed",
+      }),
+    ).rejects.toMatchObject({ code: "forbidden" });
+    await expect(
+      tools.folders({ action: "create", name: "Spoofed" }),
+    ).rejects.toMatchObject({ code: "forbidden" });
+    expect(await api.listFolders(context(), "bot")).toEqual([]);
+    expect(await api.list(context())).toHaveLength(1);
+  } finally {
+    await api.close();
+  }
+});
+
 test("host persists launch metadata, runs only through the runtime and publishes output", async () => {
   const f = await fixture();
   const api = await f.makeHost();
@@ -1246,7 +1502,7 @@ test("host optional context reserves the grep tool exactly when search is bound"
     const input = task();
     const approvals = { read: true, write: false, execute: false };
     const instruction = `\n\nAcceptance criteria:\n${input.acceptance_criteria.map((criterion) => `- ${criterion}`).join("\n")}`;
-    const surface = { approvals, recall: true, instruction };
+    const surface = { approvals, recall: true, botSessions: true, instruction };
     const base = initialRequestAllowance(surface);
     const grepBytes =
       initialRequestAllowance({ ...surface, grep: true }) - base;
@@ -1270,6 +1526,7 @@ test("host optional context reserves the grep tool exactly when search is bound"
         approvals,
         recall: true,
         grep,
+        botSessions: true,
         instruction: actual,
       }) + MIN_INITIAL_OUTPUT_RESERVE,
     ).toBeLessThanOrEqual(8192);
@@ -3031,8 +3288,12 @@ test("routing aliases free-form task ids and sizes context like the model bridge
     Buffer.byteLength(instruction, "utf8") + 512 + MIN_INITIAL_OUTPUT_RESERVE,
   );
   expect(request.requires.min_context_tokens).toBe(
-    initialRequestAllowance({ approvals, recall: false, instruction }) +
-      MIN_INITIAL_OUTPUT_RESERVE,
+    initialRequestAllowance({
+      approvals,
+      recall: false,
+      botSessions: true,
+      instruction,
+    }) + MIN_INITIAL_OUTPUT_RESERVE,
   );
   session.finish("completed");
   await session.disposed;
@@ -5892,6 +6153,9 @@ test("repository conventions expand slash commands and freeze instruction files 
     repositorySkills: [repoSkill],
   };
   const api = await conventionsHost(f, conventions);
+  expect(await required(api.skills)(context())).toMatchObject([
+    { name: "release-notes", status: "active" },
+  ]);
   await api.create(context(), { ...task(), request: "/review src/app.ts" });
   await api.start(context(), {
     task_id: "task",

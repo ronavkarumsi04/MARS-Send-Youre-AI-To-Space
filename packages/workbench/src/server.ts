@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import {
   type ArtifactRef,
   type CheckpointRef,
+  type CreateSessionFolder,
   type EventEnvelope,
   EventEnvelopeSchema,
   type JournalResult,
@@ -13,8 +14,11 @@ import {
   ReviewVerificationViewSchema,
   type Scope,
   ScopeSchema,
+  type SessionFolder,
+  SessionFolderSchema,
   type Task,
   TaskSchema,
+  type UpdateSessionFolder,
   VerificationViewSchema,
   type WorkspaceRef,
 } from "@mars/contracts";
@@ -45,6 +49,8 @@ import {
   MemoryProposalViewSchema,
   type RpcRequest,
   RpcRequestSchema,
+  type SelectableModels,
+  SelectableModelsSchema,
   type SkillProposalAcceptParams,
   type SkillProposalListParams,
   type SkillProposalRejectParams,
@@ -68,6 +74,31 @@ export interface WorkbenchOperations {
     options?: CreateOptions,
   ): Promise<Task>;
   list(context: RequestContext): Promise<Task[]>;
+  listModels?(context: RequestContext): Promise<SelectableModels>;
+  listFolders?(
+    context: RequestContext,
+    botId?: string,
+  ): Promise<SessionFolder[]>;
+  createFolder?(
+    context: RequestContext,
+    input: CreateSessionFolder,
+  ): Promise<SessionFolder>;
+  updateFolder?(
+    context: RequestContext,
+    folderId: string,
+    patch: UpdateSessionFolder,
+  ): Promise<SessionFolder>;
+  reorderFolders?(
+    context: RequestContext,
+    botId: string,
+    ids: string[],
+  ): Promise<SessionFolder[]>;
+  deleteFolder?(context: RequestContext, folderId: string): Promise<void>;
+  assignTaskFolder?(
+    context: RequestContext,
+    taskId: string,
+    folderId: string | null,
+  ): Promise<Task>;
   inspect(
     context: RequestContext,
     taskId: string,
@@ -305,16 +336,90 @@ async function dispatch(
     return DescribeResultSchema.parse(await api.describe(request.params));
   const context = request.context;
   switch (request.method) {
-    case "tasks.create":
+    case "tasks.create": {
+      const {
+        task,
+        launch_key,
+        created_by_kind,
+        created_by_bot_id,
+        folder_id,
+        model_id,
+        skill_ids,
+      } = request.params;
+      const merged = TaskSchema.parse({
+        ...task,
+        ...(created_by_kind === undefined ? {} : { created_by_kind }),
+        ...(created_by_bot_id === undefined ? {} : { created_by_bot_id }),
+        ...(folder_id === undefined ? {} : { folder_id }),
+        ...(model_id === undefined ? {} : { requested_model_id: model_id }),
+        ...(skill_ids === undefined ? {} : { requested_skill_ids: skill_ids }),
+      });
       return TaskSchema.parse(
-        request.params.launch_key === undefined
-          ? await api.create(context, request.params.task)
-          : await api.create(context, request.params.task, {
-              launch_key: request.params.launch_key,
-            }),
+        launch_key === undefined
+          ? await api.create(context, merged)
+          : await api.create(context, merged, { launch_key }),
       );
-    case "tasks.list":
-      return taskList.parse(await api.list(context));
+    }
+    case "models.list":
+      if (!api.listModels) throw new WorkbenchError("unavailable");
+      return SelectableModelsSchema.parse(await api.listModels(context));
+    case "folders.list":
+      if (!api.listFolders) throw new WorkbenchError("unavailable");
+      return z
+        .array(SessionFolderSchema)
+        .parse(await api.listFolders(context, request.params.bot_id));
+    case "folders.create":
+      if (!api.createFolder) throw new WorkbenchError("unavailable");
+      return SessionFolderSchema.parse(
+        await api.createFolder(context, request.params),
+      );
+    case "folders.update": {
+      if (!api.updateFolder) throw new WorkbenchError("unavailable");
+      const { folder_id, ...patch } = request.params;
+      return SessionFolderSchema.parse(
+        await api.updateFolder(context, folder_id, patch),
+      );
+    }
+    case "folders.reorder":
+      if (!api.reorderFolders) throw new WorkbenchError("unavailable");
+      return z
+        .array(SessionFolderSchema)
+        .parse(
+          await api.reorderFolders(
+            context,
+            request.params.bot_id,
+            request.params.folder_ids,
+          ),
+        );
+    case "folders.delete":
+      if (!api.deleteFolder) throw new WorkbenchError("unavailable");
+      await api.deleteFolder(context, request.params.folder_id);
+      return { deleted: true };
+    case "folders.assign_session":
+      if (!api.assignTaskFolder) throw new WorkbenchError("unavailable");
+      return TaskSchema.parse(
+        await api.assignTaskFolder(
+          context,
+          request.params.task_id,
+          request.params.folder_id,
+        ),
+      );
+    case "tasks.list": {
+      const tasks = taskList.parse(await api.list(context));
+      if (request.params.include_session_metadata) return tasks;
+      return tasks.map(
+        ({
+          created_by_kind: _kind,
+          created_by_bot_id: _bot,
+          folder_id: _folder,
+          requested_model_id: _model,
+          requested_skill_ids: _skills,
+          title: _title,
+          updated_at: _updated,
+          ...legacy
+        }) => legacy,
+      );
+    }
     case "tasks.inspect":
       return InspectResultSchema.parse(
         await api.inspect(
@@ -491,6 +596,7 @@ function validateResult(request: RpcRequest, result: unknown, scope: Scope) {
     }
   } else if (
     request.method === "tasks.create" ||
+    request.method === "folders.assign_session" ||
     request.method === "tasks.inspect" ||
     request.method === "tasks.start" ||
     request.method === "tasks.resume"

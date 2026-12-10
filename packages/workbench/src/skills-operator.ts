@@ -1,4 +1,4 @@
-import type { RequestContext } from "@mars/contracts";
+import type { RequestContext, SkillRecord } from "@mars/contracts";
 import {
   acceptWithGate,
   decidingGate,
@@ -105,6 +105,8 @@ export function skillOperatorApi(
     context: RequestContext,
     actor?: string,
   ) => { actor: string; source: string },
+  repository: readonly SkillRecord[] = [],
+  listOperator: () => WorkbenchSkillOperator | undefined = operator,
 ) {
   const find = async (id: string) => {
     const { store, ledger } = operator();
@@ -114,12 +116,19 @@ export function skillOperatorApi(
   };
   return {
     async skills(_context: RequestContext): Promise<SkillView[]> {
-      const { store, ledger } = operator();
-      const stats = ledger.stats();
-      return (await store.list())
+      const source = listOperator();
+      if (!source && !repository.length)
+        throw new WorkbenchError("unavailable");
+      const stats = source?.ledger.stats();
+      const learned = (await source?.store.list()) ?? [];
+      const names = new Set(learned.map((skill) => skill.name));
+      return [
+        ...learned,
+        ...repository.filter((skill) => !names.has(skill.name)),
+      ]
         .sort((a, b) => a.name.localeCompare(b.name))
         .map((skill) => {
-          const s = stats.get(skill.name);
+          const s = stats?.get(skill.name);
           return {
             name: skill.name,
             status: skill.status,
