@@ -117,6 +117,9 @@ test("detectApiKeyInText catches leaked keys across providers", () => {
     detectApiKeyInText("github_pat_11ABCDEFG0123456789_abcdefghijklmnop"),
   ).toBe("GitHub");
   expect(
+    detectApiKeyInText("-sk-proj-1234567890abcdefghij1234\n+placeholder"),
+  ).toBe("OpenAI");
+  expect(
     detectApiKeyInText("Check task-orchestration-service.ts for the bug"),
   ).toBe(undefined);
   expect(detectApiKeyInText("just a normal question about coding")).toBe(
