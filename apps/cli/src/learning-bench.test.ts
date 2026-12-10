@@ -349,8 +349,20 @@ test("learning live CLI dispatches both pinned checkpoints through one registry 
   const noFetch = async (): Promise<Response> => {
     throw new Error("Completed pair must not call a model");
   };
+  const abandonedWorkspace = join(
+    resumableOut,
+    "work",
+    "abandoned",
+    "workspace",
+    "a.ts",
+  );
+  await mkdir(join(resumableOut, "work", "abandoned", "workspace"), {
+    recursive: true,
+  });
+  await Bun.write(abandonedWorkspace, "incomplete trial");
   await rm(reportPath);
   await runBench(args, () => {}, { env, fetch: noFetch });
+  expect(await Bun.file(abandonedWorkspace).exists()).toBe(false);
   expect(await readFile(reportPath, "utf8")).toBe(originalReport);
   await writePlan("different-seed");
   await expect(

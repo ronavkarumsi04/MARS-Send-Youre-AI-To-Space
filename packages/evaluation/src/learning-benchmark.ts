@@ -1,5 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { canonicalJson, sha256 } from "@mars/contracts/canonical";
 import {
@@ -367,6 +374,7 @@ export async function runLearningBenchmark(
     );
   await mkdir(outDir, { recursive: true, mode: 0o700 });
   const transcriptRoot = join(outDir, "transcripts");
+  const workRoot = join(outDir, "work");
   const checkpointRoot = join(outDir, "checkpoints");
   const identityPath = join(checkpointRoot, "identity");
   const identity = resume
@@ -402,6 +410,8 @@ export async function runLearningBenchmark(
         );
       await mkdir(checkpointRoot, { recursive: true, mode: 0o700 });
       await writeCheckpoint(identityPath, identity);
+    } else {
+      await rm(workRoot, { recursive: true, force: true });
     }
     await mkdir(transcriptRoot, { recursive: true, mode: 0o700 });
   } else {
@@ -456,7 +466,7 @@ export async function runLearningBenchmark(
         seed,
         budget: plan.budget_per_task,
         ...(binding.env ? { env: binding.env } : {}),
-        workRoot: join(outDir, "work"),
+        workRoot,
         transcriptRoot: join(transcriptRoot, arm),
         async fetch(url, init) {
           lastStatus = undefined;
