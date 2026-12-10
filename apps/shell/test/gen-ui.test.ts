@@ -7,6 +7,7 @@ import {
 } from "../src/gen-ui/registry";
 import { StreamRenderer } from "../src/gen-ui/StreamRenderer";
 import { buildGenUISystemPrompt } from "../src/gen-ui/systemPrompt";
+import { renderWorkbenchCard } from "../src/gen-ui/workbenchCards";
 import { findAll, MiniDocument, type MiniElement } from "./mini-dom";
 
 const block = (name: string, id: string, props: unknown) =>
@@ -24,6 +25,63 @@ const diff = block("DiffViewer", "patch", {
 });
 const metrics = block("MetricGrid", "metrics", {
   metrics: [{ label: "Runs", value: 7, trend: "up" }],
+});
+
+test("workbench references render only current local task metadata and navigate explicitly", () => {
+  const doc = new MiniDocument();
+  const opened: string[] = [];
+  const task = {
+    task_id: "task-one",
+    status: "running",
+    revision: 3,
+    request: "Verified deployment review",
+    artifacts: [{ media_type: "text/plain", byte_length: 128 }],
+  } as const;
+  const navigation = {
+    findTask: (id: string) => (id === task.task_id ? task : undefined),
+    openTask: (id: string) => opened.push(id),
+  };
+  const card = renderWorkbenchCard(
+    doc,
+    "WorkbenchTask",
+    task.task_id,
+    navigation,
+  ) as MiniElement;
+  expect(card.textContent).toContain("Verified deployment review");
+  expect(card.textContent).toContain("running");
+  findAll(card, (el) => el.tagName === "BUTTON")[0]?.click();
+  expect(opened).toEqual(["task-one"]);
+  expect(
+    renderWorkbenchCard(doc, "TaskArtifacts", task.task_id, navigation)
+      .textContent,
+  ).toContain("text/plain");
+  const missing = renderWorkbenchCard(
+    doc,
+    "TaskArtifacts",
+    "cross-project",
+    navigation,
+  ) as MiniElement;
+  expect(missing.textContent).toContain("not available in this workspace");
+  expect(findAll(missing, (el) => el.tagName === "BUTTON")).toHaveLength(0);
+  expect(
+    registry.WorkbenchTask.safeParse({
+      taskId: task.task_id,
+      status: "completed",
+    }).success,
+  ).toBe(false);
+});
+
+test("an oversized card fails closed without swallowing a later valid card", () => {
+  const { renderer, root, one } = harness();
+  const large = block("DiffViewer", "large", {
+    file: "long",
+    diff: "x".repeat(21_000),
+  });
+  renderer.append(`${large}\n${metrics}`, true);
+  expect(one("summary", "View Raw Data")).toBeDefined();
+  expect(root.textContent).toContain("Raw data truncated");
+  expect(root.textContent).toContain("Runs");
+  expect(findComponent(large, "large")).toBeUndefined();
 });
 function harness() {
   const doc = new MiniDocument();

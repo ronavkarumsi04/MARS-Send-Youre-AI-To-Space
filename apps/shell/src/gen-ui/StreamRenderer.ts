@@ -75,6 +75,7 @@ const previewControls: Controls = () => ({
 export class StreamRenderer {
   readonly element: ShellElement;
   private text = "";
+  private streamed = false;
   private fragments: readonly TreeFragment[] = [];
   private slots: ShellElement[] = [];
   private parts: {
@@ -91,6 +92,10 @@ export class StreamRenderer {
   }
 
   append(chunk: string, final = false) {
+    if (!final && !this.streamed) {
+      this.streamed = true;
+      this.element.setAttribute("class", "gen-message gen-stream");
+    }
     const start = this.text.length;
     this.text += chunk;
     const tree = chatParser.parse(
@@ -130,7 +135,14 @@ export class StreamRenderer {
           "div",
           { class: "gen-card gen-skeleton", role: "status" },
           "Loading component…",
-          h(this.doc, "span", { "aria-hidden": "true" }),
+          h(
+            this.doc,
+            "div",
+            { class: "gen-skeleton-lines", "aria-hidden": "true" },
+            h(this.doc, "span", {}),
+            h(this.doc, "span", {}),
+            h(this.doc, "span", {}),
+          ),
         );
       else if (card?.kind === "invalid")
         el = h(

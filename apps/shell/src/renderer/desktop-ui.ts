@@ -179,6 +179,18 @@ export function createDesktopUI(host: DesktopHost) {
     | undefined;
   let chatFrame: number | undefined;
   const shellDoc = doc as unknown as ShellDocument;
+  const workbenchNavigation = {
+    findTask: (id: string) => tasks.find((task) => task.task_id === id),
+    openTask: (id: string) => {
+      if (busy || !workbenchNavigation.findTask(id)) return;
+      inspectorOpen = true;
+      openSession(
+        data.sessions.find(
+          (s) => s.taskId === id && s.workspace === workspaceKey(),
+        )?.id ?? id,
+      );
+    },
+  };
   const team = createTeamChatController(
     host.marsTeamChat,
     root as unknown as ShellElement,
@@ -1975,6 +1987,7 @@ export function createDesktopUI(host: DesktopHost) {
                             : undefined,
                       chatCards,
                       (action) => void interact(action),
+                      workbenchNavigation,
                     ),
                   )
                 : undefined;

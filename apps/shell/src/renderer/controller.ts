@@ -254,6 +254,15 @@ export function createController(
       cancelRefresh = scheduleRefresh?.(() => void load(true), refreshDelay);
   };
   const closeTeamChat = teamController.close;
+  const assistantNavigation = {
+    findTask: (id: string) => state.tasks.find((task) => task.task_id === id),
+    openTask: (id: string) => {
+      if (!state.onSelect || !state.tasks.some((task) => task.task_id === id))
+        return;
+      inspectorOpen = true;
+      state.onSelect(id);
+    },
+  };
 
   let extensionAnchorId: string | undefined;
   const libraryScroller = () =>
@@ -381,6 +390,7 @@ export function createController(
                 render();
               },
               onSend: () => void sendAssistant(),
+              navigation: assistantNavigation,
               onInteraction: (interaction) => void sendAssistant(interaction),
               onSettings: () => void assistantSettings(),
               onNew: () => selectChat(globalThis.crypto.randomUUID()),
