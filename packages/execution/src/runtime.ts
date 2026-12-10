@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { mkdir, realpath, stat } from "node:fs/promises";
-import { resolve } from "node:path";
+import { isAbsolute, relative, resolve } from "node:path";
 import {
   type Budget,
   CreateSessionFolderSchema,
@@ -145,6 +145,14 @@ const TOOLS = {
       "Write a UTF-8 file inside the isolated task workspace only. Does not modify the user's source directory.",
     loadMode: "essential" as const,
     parameters: defineSchema({ path: "string", content: "string" }),
+  },
+  mars_delete: {
+    name: "mars_delete",
+    label: "Delete workspace file",
+    description:
+      "Delete one existing file by its relative path inside the isolated task workspace. Cannot delete directories.",
+    loadMode: "essential" as const,
+    parameters: defineSchema({ path: "string" }),
   },
   mars_apply_patch: {
     name: "mars_apply_patch",
@@ -311,6 +319,7 @@ const ledgerSchema = z
   .strict();
 
 export interface RuntimeTools {
+  remove?(path: string): Promise<void>;
   grep?(request: WorkspaceSearchRequest): Promise<WorkspaceSearchResult>;
   read(
     path: string,
@@ -787,6 +796,8 @@ export interface RuntimeCollaboration {
 
 export interface RuntimeSessionOptions {
   readSummary?: ReadSummaryOptions;
+  workspaceOutputBytes?: number;
+  workspaceSearchAliases?: boolean;
   grepFormatter?: GrepFormatter;
   task: Task;
   cwd: string;
@@ -1101,10 +1112,26 @@ export async function openRuntimeSession(options: RuntimeSessionOptions) {
   const { research, browser, watch, knowledgeGraph, teamContext } = options;
   const customTools: CustomTool[] = [
     ...(approvals.read
-      ? [readTool(deps, options.tools, editFormat.format, readSummary)]
+      ? [
+          readTool(
+            deps,
+            options.tools,
+            editFormat.format,
+            readSummary,
+            options.workspaceOutputBytes,
+          ),
+        ]
       : []),
     ...(approvals.read && options.tools.grep
-      ? [grepTool(deps, options.tools.grep, options.grepFormatter)]
+      ? [
+          grepTool(
+            deps,
+            options.tools.grep,
+            options.grepFormatter,
+            options.workspaceOutputBytes,
+            options.workspaceSearchAliases ? cwd : undefined,
+          ),
+        ]
       : []),
     ...(approvals.read && recall ? [historyTool(deps, recall)] : []),
     ...(collaboration ? collaborationTools(deps, collaboration) : []),
@@ -1117,6 +1144,9 @@ export async function openRuntimeSession(options: RuntimeSessionOptions) {
     ...(watch ? watchTools(deps, watch) : []),
     ...(knowledgeGraph ? knowledgeGraphTools(deps, knowledgeGraph) : []),
     ...(approvals.write ? [writeTool(deps, options.tools)] : []),
+    ...(approvals.write && options.tools.remove
+      ? [deleteTool(deps, options.tools.remove)]
+      : []),
     // A patch reads workspace files before writing them, so the tool needs
     // both approvals.
     ...(approvals.write && approvals.read
@@ -1701,16 +1731,75 @@ export const DEFAULT_GREP_FORMATTER: GrepFormatter = {
     `${path}:${anchorOf(lineNumber, line)}|${line}`,
 };
 
+const searchAliases = {
+  query: "pattern",
+  directory: "path",
+  ignoreCase: "ignore_case",
+  maxMatches: "max_matches",
+  max_results: "max_matches",
+} as const;
+
+function workspaceSearchRequest(params: unknown, root: string) {
+  const args = { ...(params as Record<string, unknown>) };
+  for (const [alias, key] of Object.entries(searchAliases)) {
+    if (args[key] === undefined) args[key] = args[alias];
+    delete args[alias];
+  }
+  if (typeof args.path === "string") {
+    const path = args.path.trim();
+    if (!path || path === "." || path === "./") delete args.path;
+    else if (isAbsolute(path)) {
+      if (path === root || path === `${root}/`) delete args.path;
+      else if (isStrictlyInside(root, resolve(path)))
+        args.path = relative(root, resolve(path));
+      else
+        throw new Error(
+          "Invalid mars_grep path: omit path to search the workspace, or pass a workspace-relative file or directory.",
+        );
+    } else args.path = path.replace(/^\.\//, "");
+  }
+  if (typeof args.glob === "string" && !args.glob.trim()) delete args.glob;
+  const request = SearchRequestSchema.safeParse(args);
+  if (!request.success)
+    throw new Error(
+      `Invalid mars_grep arguments: ${request.error.issues.map(({ path, message }) => `${path.join(".") || "arguments"}: ${message}`).join("; ")}. Pass a non-empty pattern (or query); omit path and glob to search the whole workspace.`,
+    );
+  return request.data;
+}
+
 function grepTool(
   { checkTool }: ToolDeps,
   search: NonNullable<RuntimeTools["grep"]>,
   formatter: GrepFormatter = DEFAULT_GREP_FORMATTER,
+  outputBytes = 64 * 1024,
+  root?: string,
 ): CustomTool {
   return {
     ...TOOLS.mars_grep,
+    ...(root
+      ? {
+          description: `${TOOLS.mars_grep.description} Pass pattern (or query). Omit path and glob to search the whole workspace.`,
+          parameters: defineSchema({
+            "pattern?": "string",
+            "query?": "string",
+            "literal?": "boolean",
+            "path?": "string",
+            "directory?": "string",
+            "glob?": "string",
+            "ignore_case?": "boolean",
+            "ignoreCase?": "boolean",
+            "context?": "number",
+            "max_matches?": "number",
+            "maxMatches?": "number",
+            "max_results?": "number",
+          }),
+        }
+      : {}),
     async execute(_id, params, _update, _ctx, signal) {
       await checkTool("read", signal);
-      const request = SearchRequestSchema.parse(params);
+      const request = root
+        ? workspaceSearchRequest(params, root)
+        : SearchRequestSchema.parse(params);
       const result = await search({
         ...request,
         ...(signal ? { signal } : {}),
@@ -1730,7 +1819,7 @@ function grepTool(
         ];
         for (const line of rendered) {
           const size = Buffer.byteLength(line, "utf8") + 1;
-          if (bytes + size > 64 * 1024 - 64) {
+          if (bytes + size > outputBytes - 64) {
             truncated = true;
             break outer;
           }
@@ -1750,6 +1839,7 @@ function readTool(
   tools: RuntimeTools,
   format: EditFormat,
   summary: ReadSummaryOptions,
+  outputBytes?: number,
 ): CustomTool {
   return {
     ...TOOLS.mars_read,
@@ -1766,19 +1856,26 @@ function readTool(
       const content = await tools.read(path);
       const ranged = offset !== undefined || limit !== undefined;
       if (
+        outputBytes === undefined &&
         !ranged &&
         content.byteLength >
           ReadSummaryOptionsSchema.parse(summary).thresholdBytes
       )
         return toolResult(renderRead(path, content, {}, summary));
       const text = new TextDecoder("utf-8", { fatal: true }).decode(content);
-      if (format !== "hashline" && !ranged)
+      if (
+        format !== "hashline" &&
+        !ranged &&
+        (outputBytes === undefined || content.byteLength <= outputBytes)
+      )
         return {
           ...toolResult(text),
           details: { meta: { pagedSource: true } },
         };
       return {
-        ...toolResult(readRows(path, text, format, offset ?? 1, limit)),
+        ...toolResult(
+          readRows(path, text, format, offset ?? 1, limit, outputBytes),
+        ),
         details: { meta: { pagedSource: true } },
       };
     },
@@ -1794,6 +1891,7 @@ function readRows(
   format: EditFormat,
   offset: number,
   limit?: number,
+  outputBytes = MAX_TOOL_OUTPUT_CHARS,
 ): string {
   const hashed = format === "hashline";
   const { lines } = parseText(text);
@@ -1803,7 +1901,7 @@ function readRows(
     lines.length,
     limit === undefined ? lines.length : offset + limit - 1,
   );
-  const header = `${path} · lines ${Math.min(offset, lines.length + 1)}-${Math.max(offset - 1, end)} of ${lines.length}`;
+  const header = `${boundPatchSummary(path, Math.floor(outputBytes / 2))} · lines ${Math.min(offset, lines.length + 1)}-${Math.max(offset - 1, end)} of ${lines.length}`;
   const rows = [header];
   let bytes = Buffer.byteLength(header, "utf8");
   let last = offset - 1;
@@ -1811,10 +1909,7 @@ function readRows(
     const row = hashed ? formatAnchored(lines, n, n) : (lines[n - 1] ?? "");
     const notice = `[truncated at line ${n - 1} of ${lines.length}; continue with offset=${n}]`;
     const size = Buffer.byteLength(row, "utf8") + 1;
-    if (
-      bytes + size + Buffer.byteLength(notice, "utf8") + 1 >
-      MAX_TOOL_OUTPUT_CHARS
-    ) {
+    if (bytes + size + Buffer.byteLength(notice, "utf8") + 1 > outputBytes) {
       if (n === offset) {
         const editHint = hashed
           ? "mars_edit range replacement"
@@ -1825,10 +1920,7 @@ function readRows(
         const encoded = Buffer.from(row, "utf8");
         let end = Math.max(
           0,
-          MAX_TOOL_OUTPUT_CHARS -
-            bytes -
-            Buffer.byteLength(truncated, "utf8") -
-            2,
+          outputBytes - bytes - Buffer.byteLength(truncated, "utf8") - 2,
         );
         while (end > 0 && ((encoded[end] ?? 0) & 0xc0) === 0x80) end--;
         rows.push(encoded.subarray(0, end).toString("utf8"), truncated);
@@ -2572,6 +2664,24 @@ function writeTool({ checkTool }: ToolDeps, tools: RuntimeTools): CustomTool {
       return toolResult(
         `Wrote ${bytes.length} bytes to the isolated workspace.`,
       );
+    },
+  };
+}
+
+function deleteTool(
+  { checkTool }: ToolDeps,
+  remove: NonNullable<RuntimeTools["remove"]>,
+): CustomTool {
+  return {
+    ...TOOLS.mars_delete,
+    async execute(_id, params, _update, _ctx, signal) {
+      await checkTool("write", signal);
+      const { path } = z
+        .object({ path: z.string().min(1).max(4096) })
+        .strict()
+        .parse(params);
+      await remove(path);
+      return toolResult("Deleted file from the isolated workspace.");
     },
   };
 }

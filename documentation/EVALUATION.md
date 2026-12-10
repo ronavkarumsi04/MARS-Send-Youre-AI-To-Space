@@ -667,6 +667,16 @@ budget if it finishes with a text response without using an edit tool.
 For OpenAI-compatible providers, `require_tool_on_retry` also retries
 output-capped text responses and requires a tool call on the first request of
 the follow-up; subsequent requests can finish naturally.
+Set `simple_edits` to use exact-text `mars_replace`, `mars_write`, and file-only
+`mars_delete`, cap read and search replies to 3 KiB, and accept one code fence
+(a whole file or exact SEARCH/REPLACE blocks) when no edit succeeded. An
+unnamed fence can edit only the single distinct file read in the trial.
+Whole-file fences preserve existing final-newline and CRLF conventions; for
+a new file use a blank line before the closing fence to include a final
+newline. Workspace search accepts `query` as an alias for `pattern` and
+treats blank optional path and glob as unscoped. This mode strips generated
+`Limit the change to …` hints from model requests, without altering suite
+pins or verification. Do not combine it with `require_tool_on_retry`.
 Each pair shares a sampling seed (best effort
 at the serving endpoint); task order and within-pair arm order are seeded.
 The worst-case committed per-task dollar caps must fit under the plan's

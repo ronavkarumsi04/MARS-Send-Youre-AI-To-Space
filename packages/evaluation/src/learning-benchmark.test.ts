@@ -7,12 +7,97 @@ import { createHeldOutGuard, HELD_OUT_SPLIT_SCHEMA } from "@mars/datasets";
 import { AgentSession } from "@oh-my-pi/pi-coding-agent";
 import { scriptedModelRegistry } from "./edit-benchmark/fake-models";
 import { MIN_POWERED_TASKS } from "./edit-benchmark/power";
+import { applySimpleEdit } from "./edit-benchmark/simple-edits";
 import { EDIT_BENCHMARK_TASK_SCHEMA } from "./edit-benchmark/tasks";
 import {
   learningRouteEvidence,
   runLearningBenchmark,
 } from "./learning-benchmark";
 import type { LearningSuite } from "./learning-suite";
+
+test("an unnamed fence only edits the single file the model read", async () => {
+  const reply = "```ts\nconst value = 1;\n```";
+  const writes: string[] = [];
+  const tools = {
+    read: async () => new TextEncoder().encode("const value = 0;\n"),
+    write: async (path: string) => {
+      writes.push(path);
+    },
+  };
+  await expect(applySimpleEdit(reply, new Set(), tools)).rejects.toThrow(
+    "0 distinct files were read",
+  );
+  await expect(
+    applySimpleEdit(reply, new Set(["a.ts", "b.ts"]), tools),
+  ).rejects.toThrow("2 distinct files were read");
+  expect(writes).toEqual([]);
+  expect(await applySimpleEdit(reply, new Set(["b.ts"]), tools)).toBe(true);
+  expect(writes).toEqual(["b.ts"]);
+});
+
+test("an unnamed diff never overwrites the one file read", async () => {
+  const write = spyOn({ write: async () => {} }, "write");
+  const tools = {
+    read: async () => new TextEncoder().encode("old\n"),
+    write,
+  };
+  for (const [tag, body] of [
+    ["diff", "-old\n+new"],
+    ["patch", "-old\n+new"],
+    ["", "--- a/a.txt\n+++ b/a.txt\n-old\n+new"],
+    ["whole-file", "@@ -1 +1 @@\n-old\n+new"],
+    ["text", "*** Begin Patch\n*** Delete File: a.txt\n*** End Patch"],
+  ] as const) {
+    const reply = `\`\`\`${tag}\n${body}\n\`\`\``;
+    await expect(
+      applySimpleEdit(reply, new Set(["a.txt"]), tools),
+    ).rejects.toThrow(
+      "Diff and patch fences cannot be used as whole-file edits",
+    );
+  }
+  expect(write).not.toHaveBeenCalled();
+});
+
+test("an unnamed diff-tagged SEARCH/REPLACE block edits the one file read", async () => {
+  const reply =
+    "```diff\n<<<<<<< SEARCH\nold\n=======\nnew\n>>>>>>> REPLACE\n```";
+  const write = spyOn(
+    { write: async (_path: string, _bytes: Uint8Array) => {} },
+    "write",
+  );
+  expect(
+    await applySimpleEdit(reply, new Set(["a.txt"]), {
+      read: async () => new TextEncoder().encode("before\nold\nafter\n"),
+      write,
+    }),
+  ).toBe(true);
+  expect(write).toHaveBeenCalledWith(
+    "a.txt",
+    new TextEncoder().encode("before\nnew\nafter\n"),
+  );
+});
+
+test("whole-file fences preserve existing EOF and CRLF conventions", async () => {
+  const file = "a.txt";
+  for (const [before, expected] of [
+    ["old", "new\n  text"],
+    ["old\n", "new\n  text\n"],
+    ["old\r\n", "new\r\n  text\r\n"],
+    ["old\r\ntext", "new\r\n  text"],
+  ] as const) {
+    let written: Uint8Array | undefined;
+    expect(
+      await applySimpleEdit("```text path=a.txt\nnew\n  text\n```", new Set(), {
+        read: async () => new TextEncoder().encode(before),
+        write: async (path, bytes) => {
+          expect(path).toBe(file);
+          written = bytes;
+        },
+      }),
+    ).toBe(true);
+    expect(new TextDecoder().decode(written)).toBe(expected);
+  }
+});
 
 test("a powered, positive sign test recommends review even when the lift interval includes zero", () => {
   const win = {
