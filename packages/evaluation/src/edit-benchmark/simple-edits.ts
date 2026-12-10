@@ -53,7 +53,7 @@ export async function applySimpleEdit(
   readPaths: ReadonlySet<string>,
   tools: Pick<RuntimeTools, "read" | "write">,
 ): Promise<boolean> {
-  const edits = [];
+  const fences = [];
   for (const match of reply.matchAll(
     /^[ \t]*(`{3,}|~{3,})([^`~\r\n]*)\r?\n([\s\S]*?)^[ \t]*\1[ \t]*\r?$/gm,
   )) {
@@ -68,9 +68,17 @@ export async function applySimpleEdit(
     );
     const path = labeled?.[1] ?? labeled?.[2] ?? labeled?.[3] ?? bare?.[1];
     const isReplace = body.split(/\r?\n/).some((line) => opening.test(line));
-    if (path || /^whole-file$/i.test(info) || isReplace)
-      edits.push({ path: path?.replace(escaped, "$1"), body, isReplace });
+    fences.push({
+      path: path?.replace(escaped, "$1"),
+      body,
+      isReplace,
+      explicit: Boolean(path || /^whole-file$/i.test(info) || isReplace),
+    });
   }
+  const explicit = fences.filter((fence) => fence.explicit);
+  const edits = explicit.length
+    ? explicit
+    : fences.filter((fence) => fence.body.trim());
   if (!edits.length) return false;
   if (edits.length !== 1) throw new Error("Provide one edit fence per reply.");
   const edit = edits[0];
@@ -79,7 +87,7 @@ export async function applySimpleEdit(
     edit.path ?? (readPaths.size === 1 ? [...readPaths][0] : undefined);
   if (!path)
     throw new Error(
-      "Name a workspace-relative file in the fence header, e.g. ```text path=src/example.ts.",
+      `No path was given and ${readPaths.size} distinct files were read. Name a workspace-relative file in the fence header, e.g. \`\`\`text path=src/example.ts.`,
     );
   if (isAbsolute(path) || path.split(/[\\/]/).includes(".."))
     throw new Error("Use a relative file path inside the workspace.");

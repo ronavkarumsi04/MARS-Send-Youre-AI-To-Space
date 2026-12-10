@@ -15,6 +15,26 @@ import {
 } from "./learning-benchmark";
 import type { LearningSuite } from "./learning-suite";
 
+test("an unnamed fence only edits the single file the model read", async () => {
+  const reply = "```ts\nconst value = 1;\n```";
+  const writes: string[] = [];
+  const tools = {
+    read: async () => new TextEncoder().encode("const value = 0;\n"),
+    write: async (path: string) => {
+      writes.push(path);
+    },
+  };
+  await expect(applySimpleEdit(reply, new Set(), tools)).rejects.toThrow(
+    "0 distinct files were read",
+  );
+  await expect(
+    applySimpleEdit(reply, new Set(["a.ts", "b.ts"]), tools),
+  ).rejects.toThrow("2 distinct files were read");
+  expect(writes).toEqual([]);
+  expect(await applySimpleEdit(reply, new Set(["b.ts"]), tools)).toBe(true);
+  expect(writes).toEqual(["b.ts"]);
+});
+
 test("whole-file fences preserve existing EOF and CRLF conventions", async () => {
   const file = "a.txt";
   for (const [before, expected] of [

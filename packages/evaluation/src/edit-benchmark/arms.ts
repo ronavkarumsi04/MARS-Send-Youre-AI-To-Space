@@ -8,7 +8,7 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { applyPatch, type PatchFileSystem } from "@mars/codex-tools";
 import type { ModelConfig, Task } from "@mars/contracts";
 import { isInsideOrEqual } from "@mars/contracts/path-containment";
@@ -488,7 +488,8 @@ async function runMars(
             },
             async read(path: string, toolName?: "mars_edit" | "mars_replace") {
               const content = await tools.read(path, toolName);
-              if (!toolName) readPaths.add(path);
+              if (!toolName)
+                readPaths.add(relative(workspace, resolve(workspace, path)));
               return content;
             },
             grep: (request: Parameters<NonNullable<RuntimeTools["grep"]>>[0]) =>
