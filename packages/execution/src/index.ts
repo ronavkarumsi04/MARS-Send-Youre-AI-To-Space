@@ -1,16 +1,8 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  AuthStorage,
-  createAgentSession,
-  ModelRegistry,
-  SessionManager,
-  Settings,
-  VERSION,
-} from "@oh-my-pi/pi-coding-agent";
 import { grep } from "@oh-my-pi/pi-natives";
-import { postmortem } from "@oh-my-pi/pi-utils";
+import { postmortem, VERSION } from "@oh-my-pi/pi-utils";
 
 export * from "./edit-format";
 export {
@@ -56,6 +48,13 @@ export interface ExecutionProbe {
 }
 
 export async function probeExecution(): Promise<ExecutionProbe> {
+  const {
+    AuthStorage,
+    createAgentSession,
+    ModelRegistry,
+    SessionManager,
+    Settings,
+  } = await import("@oh-my-pi/pi-coding-agent");
   const fixture = await mkdtemp(join(tmpdir(), "mars-runtime-probe-"));
   const authStorage = await AuthStorage.create(":memory:");
   try {

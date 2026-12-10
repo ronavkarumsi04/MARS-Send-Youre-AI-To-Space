@@ -1,16 +1,24 @@
-import ts from "typescript";
+import { createRequire } from "node:module";
+import type ts from "typescript";
 import type { Definition, ExtractedFile, SymbolKind } from "./types";
 
 export const TS_EXTRACTOR_VERSION = "ts-ast-v2";
 
-const scriptKinds: Record<string, ts.ScriptKind> = {
-  ".tsx": ts.ScriptKind.TSX,
-  ".jsx": ts.ScriptKind.JSX,
-  ".js": ts.ScriptKind.JS,
-  ".mjs": ts.ScriptKind.JS,
-  ".cjs": ts.ScriptKind.JS,
-  ".mts": ts.ScriptKind.TS,
-  ".cts": ts.ScriptKind.TS,
+const require = createRequire(import.meta.url);
+let compiler: typeof ts | undefined;
+const typescript = () => {
+  compiler ??= require("typescript") as typeof ts;
+  return compiler;
+};
+
+const scriptKindNames: Record<string, keyof typeof ts.ScriptKind> = {
+  ".tsx": "TSX",
+  ".jsx": "JSX",
+  ".js": "JS",
+  ".mjs": "JS",
+  ".cjs": "JS",
+  ".mts": "TS",
+  ".cts": "TS",
 };
 
 export function extractTypeScript(
@@ -18,13 +26,14 @@ export function extractTypeScript(
   text: string,
   maxSymbols: number,
 ): ExtractedFile {
+  const ts = typescript();
   const extension = path.slice(path.lastIndexOf(".")).toLowerCase();
   const source = ts.createSourceFile(
     path,
     text,
     ts.ScriptTarget.Latest,
     true,
-    scriptKinds[extension] ?? ts.ScriptKind.TS,
+    ts.ScriptKind[scriptKindNames[extension] ?? "TS"],
   );
   const definitions: Array<{ node: ts.Node; definition: Definition }> = [];
   const nameNodes = new Set<ts.Node>();
@@ -204,6 +213,7 @@ function declarationSignature(
   kind: SymbolKind,
   stopAtInitializer: boolean,
 ): string {
+  const ts = typescript();
   const start = node.getStart(source);
   let end = node.end;
   if (bodyNode) end = bodyNode.getStart(source);
