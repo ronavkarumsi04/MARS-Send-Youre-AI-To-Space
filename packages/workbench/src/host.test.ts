@@ -1259,8 +1259,23 @@ test("host exposes scoped session tools by default and auto-starts a free sessio
       name: "Other",
     });
     await expect(
-      tools.folders({ action: "delete", folder_id: foreign.folder_id }),
+      tools.folders({
+        action: "rename",
+        folder_id: foreign.folder_id,
+        name: "x",
+      }),
     ).rejects.toMatchObject({ code: "not_found" });
+    // Folder deletion needs user approval; the tool schema rejects it before
+    // reaching the host, and the host never deletes on an unknown action.
+    await expect(
+      tools.folders({
+        action: "delete",
+        folder_id: folderId,
+      } as never),
+    ).resolves.toBeUndefined();
+    await expect(tools.folders({ action: "list" })).resolves.toMatchObject([
+      { folder_id: folderId },
+    ]);
   } finally {
     await api.close();
   }

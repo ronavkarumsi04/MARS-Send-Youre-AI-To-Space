@@ -233,13 +233,8 @@ export function botSessionTools(options: {
           return { task_id: updated.task_id, folder_id: updated.folder_id };
         }
         case "rename":
-        case "set_icon":
-        case "delete": {
+        case "set_icon": {
           const folder = await ownedFolder(owner, input.folder_id);
-          if (input.action === "delete") {
-            await store.deleteFolder(context(), folder.folder_id);
-            return { deleted: true };
-          }
           return store.updateFolder(
             context(),
             folder.folder_id,

@@ -2078,7 +2078,6 @@ const botFolderActionSchema = z.discriminatedUnion("action", [
       folder_id: SessionMetadataIdSchema.nullable().default(null),
     })
     .strict(),
-  folderIdSchema.extend({ action: z.literal("delete") }).strict(),
 ]);
 
 export interface RuntimeBotSessions {
@@ -2118,7 +2117,7 @@ const BOT_SESSION_TOOLS = {
     name: "mars_manage_session_folder",
     label: "Manage this bot’s folders",
     description:
-      "Actions: list, create, rename, set_icon, reorder, move_session, delete. Only your bot's folders and sessions are accessible. Omit folder_id to unfile a session.",
+      "Actions: list, create, rename, set_icon, reorder, move_session. Only your bot's folders and sessions are accessible. Omit folder_id to unfile a session. Deleting a folder needs the user's approval and is only done by the user.",
     loadMode: "essential" as const,
     parameters: defineSchema({
       action: "string",

@@ -2133,6 +2133,8 @@ test("bot runtime tools advertise and validate session and folder calls", async 
       "mars_manage_session_folder",
       { action: "set_icon", folder_id: "folder", icon: "<script>" },
     ],
+    // Folder deletion needs the user's approval; the schema rejects it.
+    ["mars_manage_session_folder", { action: "delete", folder_id: "folder" }],
   ] as const;
   let count = 0;
   try {
