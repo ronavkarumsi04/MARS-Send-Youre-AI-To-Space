@@ -75,7 +75,7 @@ export async function applySimpleEdit(
       path: path?.replace(escaped, "$1"),
       body,
       isReplace,
-      isPatch: patchTag.test(info) || (!isReplace && patchMarkers.test(body)),
+      isPatch: !isReplace && (patchTag.test(info) || patchMarkers.test(body)),
       explicit: Boolean(path || /^whole-file$/i.test(info) || isReplace),
     });
   }

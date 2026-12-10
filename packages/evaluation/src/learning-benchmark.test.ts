@@ -58,6 +58,25 @@ test("an unnamed diff never overwrites the one file read", async () => {
   expect(write).not.toHaveBeenCalled();
 });
 
+test("an unnamed diff-tagged SEARCH/REPLACE block edits the one file read", async () => {
+  const reply =
+    "```diff\n<<<<<<< SEARCH\nold\n=======\nnew\n>>>>>>> REPLACE\n```";
+  const write = spyOn(
+    { write: async (_path: string, _bytes: Uint8Array) => {} },
+    "write",
+  );
+  expect(
+    await applySimpleEdit(reply, new Set(["a.txt"]), {
+      read: async () => new TextEncoder().encode("before\nold\nafter\n"),
+      write,
+    }),
+  ).toBe(true);
+  expect(write).toHaveBeenCalledWith(
+    "a.txt",
+    new TextEncoder().encode("before\nnew\nafter\n"),
+  );
+});
+
 test("whole-file fences preserve existing EOF and CRLF conventions", async () => {
   const file = "a.txt";
   for (const [before, expected] of [
