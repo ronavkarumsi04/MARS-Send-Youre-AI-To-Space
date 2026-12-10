@@ -3,6 +3,7 @@ import { findComponent } from "../src/gen-ui/parser";
 import {
   acceptsAction,
   type GenUIAction,
+  MAX_CARD_CHARS,
   registry,
 } from "../src/gen-ui/registry";
 import { StreamRenderer } from "../src/gen-ui/StreamRenderer";
@@ -75,7 +76,7 @@ test("an oversized card fails closed without swallowing a later valid card", () 
   const { renderer, root, one } = harness();
   const large = block("DiffViewer", "large", {
     file: "long",
-    diff: "x".repeat(21_000),
+    diff: "x".repeat(MAX_CARD_CHARS),
   });
   renderer.append(`${large}\n${metrics}`, true);
   expect(one("summary", "View Raw Data")).toBeDefined();

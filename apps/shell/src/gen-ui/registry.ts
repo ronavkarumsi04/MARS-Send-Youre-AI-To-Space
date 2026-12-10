@@ -1,7 +1,9 @@
 import { z } from "zod";
 
-export const MAX_CARD_CHARS = 20_000;
-export const SUMMARY_JSON_CHARS = MAX_CARD_CHARS - 1_000;
+// Must fit the largest schema-valid card: an InteractiveTable of 100 rows ×
+// 12 cells × 400 characters plus JSON overhead is ~485k characters.
+export const MAX_CARD_CHARS = 500_000;
+export const SUMMARY_JSON_CHARS = 19_000;
 export const SUMMARY_SNIPPET_CHARS = 2_000;
 export const SUMMARY_SNIPPET_BUDGET = 8_000;
 
