@@ -58,6 +58,7 @@ test("renderer sources and built bundle have no unsafe DOM, code, or network pri
           "@mars/ui-core",
           "@mars/output-format",
           "diff/lib/diff/character.js",
+          "@mars/contracts",
         ]).toContain(specifier);
       }
     }

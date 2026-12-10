@@ -4,6 +4,7 @@ import type {
   EventEnvelope,
   PatchExport,
   Scope,
+  SessionFolder,
   Task,
 } from "@mars/contracts";
 import {
@@ -145,12 +146,15 @@ export function createBridge(options: BridgeOptions): Bridge {
           }
         } else if (
           method === "tasks.inspect" ||
+          method === "folders.assign_session" ||
           method === "tasks.start" ||
           method === "tasks.resume"
         ) {
           const task = result as Task;
           if (
             task.task_id !== requestParams.task_id ||
+            (method === "folders.assign_session" &&
+              task.folder_id !== requestParams.folder_id) ||
             !scopeForTask(task, scope)
           )
             return bridgeFailure("protocol");
@@ -160,7 +164,33 @@ export function createBridge(options: BridgeOptions): Bridge {
           if (
             task.task_id !== requested.task_id ||
             task.session_id !== requested.session_id ||
+            (task.created_by_kind ?? "user") !==
+              (requestParams.created_by_kind ??
+                requested.created_by_kind ??
+                "user") ||
+            task.created_by_bot_id !==
+              (requestParams.created_by_bot_id ??
+                requested.created_by_bot_id) ||
             !scopeForTask(task, scope)
+          )
+            return bridgeFailure("protocol");
+        } else if (method === "folders.list" || method === "folders.reorder") {
+          const seen = new Set<string>();
+          for (const folder of result as SessionFolder[]) {
+            if (
+              seen.has(folder.folder_id) ||
+              (requestParams.bot_id !== undefined &&
+                folder.bot_id !== requestParams.bot_id)
+            )
+              return bridgeFailure("protocol");
+            seen.add(folder.folder_id);
+          }
+        } else if (method === "folders.create" || method === "folders.update") {
+          const folder = result as SessionFolder;
+          if (
+            method === "folders.create"
+              ? folder.bot_id !== requestParams.bot_id
+              : folder.folder_id !== requestParams.folder_id
           )
             return bridgeFailure("protocol");
         } else if (method === "tasks.export") {

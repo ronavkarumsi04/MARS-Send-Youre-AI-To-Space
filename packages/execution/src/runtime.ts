@@ -3,10 +3,15 @@ import { mkdir, realpath, stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import {
   type Budget,
+  CreateSessionFolderSchema,
   exceedsUsd,
   type ModelConfig,
   type RequestContext,
   type Scope,
+  SessionFolderIconSchema,
+  SessionFolderNameSchema,
+  SessionMetadataIdSchema,
+  SessionSkillIdsSchema,
   type Task,
   TaskSchema,
 } from "@mars/contracts";
@@ -220,6 +225,7 @@ export function initialRequestAllowance(options: {
   editFormat?: EditFormat;
   grep?: boolean;
   teamContext?: boolean;
+  botSessions?: boolean;
   instruction: string;
 }): number {
   const tools = [
@@ -234,6 +240,7 @@ export function initialRequestAllowance(options: {
     ...(options.watch ? WATCH_TOOLS : []),
     ...(options.knowledgeGraph ? GRAPH_TOOLS : []),
     ...(options.teamContext ? TEAM_TOOLS : []),
+    ...(options.botSessions ? Object.values(BOT_SESSION_TOOLS) : []),
     ...(options.approvals.write ? [TOOLS.mars_write] : []),
     ...(options.approvals.write && options.approvals.read
       ? [allowanceEditTool(options.editFormat, options.patch ?? false)]
@@ -269,6 +276,7 @@ export function optionalInstructionCapacity(options: {
   patch?: boolean;
   editFormat?: EditFormat;
   grep?: boolean;
+  botSessions?: boolean;
   instruction: string;
 }): number {
   const allowance = initialRequestAllowance(options);
@@ -805,6 +813,7 @@ export interface RuntimeSessionOptions {
   mcp?: RuntimeMcp;
   recall?(query: string): Promise<string>;
   collaboration?: RuntimeCollaboration;
+  botSessions?: RuntimeBotSessions;
   research?: RuntimeResearch;
   browser?: RuntimeBrowser;
   proposals?: RuntimeProposals;
@@ -1122,6 +1131,9 @@ export async function openRuntimeSession(options: RuntimeSessionOptions) {
           ]
       : []),
     ...(teamContext ? [teamContextTool(deps, teamContext)] : []),
+    ...(options.botSessions && selected.capabilities.tools
+      ? botSessionTools(deps, options.botSessions)
+      : []),
     ...(approvals.execute ? [executeTool(deps, options.tools)] : []),
   ];
   let created: Awaited<ReturnType<typeof createAgentSession>>;
@@ -2018,6 +2030,143 @@ function collaborationTools(
           .strict()
           .parse(params ?? {});
         return text(await collaboration.members());
+      },
+    },
+  ];
+}
+
+const botSessionCreateSchema = z
+  .object({
+    bot_id: SessionMetadataIdSchema.optional(),
+    title: z.string().trim().min(1).max(100),
+    prompt: z.string().trim().min(1).max(8000),
+    model_id: SessionMetadataIdSchema.optional(),
+    skill_ids: SessionSkillIdsSchema.optional(),
+    inherit_parent_skills: z.boolean().optional(),
+    folder_id: SessionMetadataIdSchema.optional(),
+    folder_name: SessionFolderNameSchema.optional(),
+    start: z.boolean().optional(),
+  })
+  .strict()
+  .refine(
+    (input) => !(input.folder_id && input.folder_name),
+    "Specify either folder_id or folder_name",
+  );
+
+const folderIdSchema = z.object({ folder_id: SessionMetadataIdSchema });
+const botFolderActionSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("list") }).strict(),
+  CreateSessionFolderSchema.omit({ bot_id: true }).extend({
+    action: z.literal("create"),
+  }),
+  folderIdSchema
+    .extend({ action: z.literal("rename"), name: SessionFolderNameSchema })
+    .strict(),
+  folderIdSchema
+    .extend({ action: z.literal("set_icon"), icon: SessionFolderIconSchema })
+    .strict(),
+  z
+    .object({
+      action: z.literal("reorder"),
+      folder_ids: z.array(SessionMetadataIdSchema).max(1000),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("move_session"),
+      task_id: SessionMetadataIdSchema,
+      folder_id: SessionMetadataIdSchema.nullable().default(null),
+    })
+    .strict(),
+]);
+
+export interface RuntimeBotSessions {
+  catalog(): Promise<unknown>;
+  create(input: z.infer<typeof botSessionCreateSchema>): Promise<unknown>;
+  folders(input: z.infer<typeof botFolderActionSchema>): Promise<unknown>;
+}
+
+const BOT_SESSION_TOOLS = {
+  mars_list_models_and_skills: {
+    name: "mars_list_models_and_skills",
+    label: "List session models and skills",
+    description:
+      "List model IDs and available skill IDs. Paid models require human consent and cannot be selected by this tool.",
+    loadMode: "essential" as const,
+    parameters: defineSchema({}),
+  },
+  mars_create_bot_session: {
+    name: "mars_create_bot_session",
+    label: "Create a bot session",
+    description:
+      "Create a session for the current session's bot. Personal sessions cannot create bot sessions. Set inherit_parent_skills to carry over the parent's selected skills or automatic skill ranking. With explicit skill_ids and automatic parent skills, available workspace skills fill the remaining selection up to 32. It is pending unless start is true. Automatic starts have a limited budget and cannot write, execute, or use paid models.",
+    loadMode: "essential" as const,
+    parameters: defineSchema({
+      bot_id: "string?",
+      title: "string",
+      prompt: "string",
+      model_id: "string?",
+      skill_ids: "string[]?",
+      inherit_parent_skills: "boolean?",
+      folder_id: "string?",
+      folder_name: "string?",
+      start: "boolean?",
+    }),
+  },
+  mars_manage_session_folder: {
+    name: "mars_manage_session_folder",
+    label: "Manage this bot’s folders",
+    description:
+      "Actions: list, create, rename, set_icon, reorder, move_session. Only your bot's folders and sessions are accessible. Omit folder_id to unfile a session. Deleting a folder needs the user's approval and is only done by the user.",
+    loadMode: "essential" as const,
+    parameters: defineSchema({
+      action: "string",
+      folder_id: "string | null?",
+      name: "string?",
+      icon: "string?",
+      sort_order: "number?",
+      folder_ids: "string[]?",
+      task_id: "string?",
+    }),
+  },
+};
+
+function botSessionTools(
+  { checkTool }: ToolDeps,
+  sessions: RuntimeBotSessions,
+): CustomTool[] {
+  const text = boundedText("Bot sessions");
+  return [
+    {
+      ...BOT_SESSION_TOOLS.mars_list_models_and_skills,
+      async execute(_id, params, _update, _ctx, signal) {
+        await checkTool(null, signal);
+        z.object({})
+          .strict()
+          .parse(params ?? {});
+        return text(JSON.stringify(await sessions.catalog()));
+      },
+    },
+    {
+      ...BOT_SESSION_TOOLS.mars_create_bot_session,
+      async execute(_id, params, _update, _ctx, signal) {
+        await checkTool(null, signal);
+        return text(
+          JSON.stringify(
+            await sessions.create(botSessionCreateSchema.parse(params)),
+          ),
+        );
+      },
+    },
+    {
+      ...BOT_SESSION_TOOLS.mars_manage_session_folder,
+      async execute(_id, params, _update, _ctx, signal) {
+        await checkTool(null, signal);
+        return text(
+          JSON.stringify(
+            await sessions.folders(botFolderActionSchema.parse(params)),
+          ),
+        );
       },
     },
   ];

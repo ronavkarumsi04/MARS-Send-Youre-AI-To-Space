@@ -1,7 +1,9 @@
 // Renderer-only test doubles. This file is never an application build entry point.
 
 import rawFixture from "../../fixtures/workbench.json";
+import { fixtureBots, seedBotFixture } from "../../scripts/bot-fixture";
 import type { FixtureData } from "../../scripts/fixture-workbench";
+import { defaultDesktopData } from "../../src/renderer/desktop-store";
 import { createDesktopUI } from "../../src/renderer/desktop-ui";
 import type {
   AssistantApi,
@@ -13,6 +15,7 @@ import type { ParamsFor, ShellBridge } from "../../src/shared/methods";
 import { bridgeFailure } from "../../src/shared/methods";
 
 const fixture = structuredClone(rawFixture) as unknown as FixtureData;
+const demo = seedBotFixture(fixture);
 const pending = fixture.tasks.find(
   (task) => task.task_id === "fixture-pending",
 );
@@ -59,6 +62,7 @@ let changed: (() => void) | undefined;
 let paidOutputRate = 15;
 let legacyPricing = false;
 let legacyFallbacks = 0;
+let legacyListFallbacks = 0;
 const chats: AssistantSession[] = [
   {
     id: "01234567-89ab-4cde-8fab-0123456789ab",
@@ -126,6 +130,41 @@ const assistant: AssistantApi = {
   },
 };
 const bridge = {
+  "models.list": async () => ({ ok: true, result: demo.models }),
+  "skills.list": async () => ({ ok: true, result: demo.skills }),
+  "folders.list": async ({ bot_id }: ParamsFor<"folders.list">) => ({
+    ok: true,
+    result: demo.list(bot_id),
+  }),
+  "folders.create": async (input: ParamsFor<"folders.create">) => ({
+    ok: true,
+    result: demo.create(input),
+  }),
+  "folders.update": async ({
+    folder_id,
+    ...patch
+  }: ParamsFor<"folders.update">) => ({
+    ok: true,
+    result: demo.update(folder_id, patch),
+  }),
+  "folders.reorder": async ({
+    bot_id,
+    folder_ids,
+  }: ParamsFor<"folders.reorder">) => ({
+    ok: true,
+    result: demo.reorder(bot_id, folder_ids),
+  }),
+  "folders.delete": async ({ folder_id }: ParamsFor<"folders.delete">) => {
+    demo.remove(folder_id);
+    return { ok: true, result: { deleted: true } };
+  },
+  "folders.assign_session": async ({
+    task_id,
+    folder_id,
+  }: ParamsFor<"folders.assign_session">) => ({
+    ok: true,
+    result: demo.assign(task_id, folder_id),
+  }),
   "workbench.describe": async (params: ParamsFor<"workbench.describe">) => {
     if (legacyPricing && params.include_paid_models)
       return bridgeFailure("protocol");
@@ -153,10 +192,12 @@ const bridge = {
       },
     };
   },
-  "tasks.list": async () => ({
-    ok: true,
-    result: structuredClone(fixture.tasks),
-  }),
+  "tasks.list": async (params: ParamsFor<"tasks.list">) => {
+    if (legacyPricing && params.include_session_metadata)
+      return bridgeFailure("unavailable");
+    if (legacyPricing) legacyListFallbacks++;
+    return { ok: true, result: structuredClone(fixture.tasks) };
+  },
   "tasks.verification": async ({
     task_id,
   }: ParamsFor<"tasks.verification">) => ({
@@ -184,9 +225,28 @@ const bridge = {
       (artifactCalls[artifact.artifact_id] ?? 0) + 1;
     return { ok: true, result: fixture.artifact_data[artifact.artifact_id] };
   },
-  "tasks.create": async ({ task }: ParamsFor<"tasks.create">) => {
-    fixture.tasks.push(structuredClone(task));
-    return { ok: true, result: task };
+  "tasks.create": async ({
+    task,
+    created_by_kind,
+    created_by_bot_id,
+    folder_id,
+    model_id,
+    skill_ids,
+  }: ParamsFor<"tasks.create">) => {
+    const created =
+      created_by_kind === "bot"
+        ? {
+            ...task,
+            created_by_kind,
+            created_by_bot_id,
+            folder_id,
+            requested_model_id: model_id,
+            requested_skill_ids: skill_ids,
+            updated_at: new Date().toISOString(),
+          }
+        : task;
+    fixture.tasks.push(structuredClone(created));
+    return { ok: true, result: created };
   },
   "tasks.start": async (params: ParamsFor<"tasks.start">) => {
     starts.push(structuredClone(params));
@@ -215,6 +275,12 @@ const bridge = {
     };
   },
 } as unknown as ShellBridge;
+if (!localStorage.getItem("mars.desktop.v1")) {
+  localStorage.setItem(
+    "mars.desktop.v1",
+    JSON.stringify({ ...defaultDesktopData(), bots: fixtureBots }),
+  );
+}
 const ui = createDesktopUI({
   document,
   localStorage,
@@ -236,6 +302,7 @@ declare global {
       setPaidOutputRate(value: number): void;
       useLegacyHost(): void;
       legacyFallbacks: number;
+      legacyListFallbacks: number;
       changeProject(name: string): void;
     };
   }
@@ -253,6 +320,9 @@ window.marsUITest = {
   handoffs,
   get legacyFallbacks() {
     return legacyFallbacks;
+  },
+  get legacyListFallbacks() {
+    return legacyListFallbacks;
   },
   useLegacyHost() {
     legacyPricing = true;

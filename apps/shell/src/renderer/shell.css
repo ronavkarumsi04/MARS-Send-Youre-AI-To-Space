@@ -1375,9 +1375,13 @@ pre {
 }
 .bot-card-footer {
   display: flex;
-  justify-content: space-between;
-  gap: 12px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
   margin-top: 24px;
+}
+.bot-card-footer button {
+  white-space: nowrap;
 }
 .info-note {
   color: var(--muted);
@@ -1785,7 +1789,8 @@ pre {
 }
 .field input,
 .field textarea,
-.field select {
+.field select,
+.field-input {
   width: 100%;
   padding: 9px 11px;
   border: 1px solid var(--borderStrong);
@@ -3373,4 +3378,250 @@ pre {
   .team-conv-list {
     max-height: 160px;
   }
+}
+
+.folder-icon {
+  width: 1.15em;
+  height: 1.15em;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.folder-glyph {
+  flex: none;
+}
+.text-icon {
+  display: inline-grid;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  place-items: center;
+  font-size: 15px;
+}
+.folder-tree,
+.folder-fields,
+.bot-composer,
+.bot-composer-options {
+  display: grid;
+  gap: 12px;
+}
+.folder-fields[hidden],
+.bot-composer [hidden] {
+  display: none;
+}
+.folder-tree > .button {
+  justify-self: start;
+}
+.modal :is(.bot-composer, .folder-dialog) + .session-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+.bot-composer [role="status"]:empty {
+  display: none;
+}
+.folder-fields label,
+.bot-composer label:not(.inline-check, .paid-terms) {
+  display: grid;
+  gap: 4px;
+}
+.folder-icon-options,
+.dashboard-filters,
+.dashboard-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.folder-icon-choice[aria-pressed="true"],
+.dashboard-filter[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--selectedBg);
+}
+.folder-heading,
+.dashboard-folder-badge {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.folder-heading {
+  padding: 8px;
+  background: var(--infoBg);
+  border-radius: 6px;
+}
+.folder-heading strong {
+  overflow-wrap: anywhere;
+}
+.folder-heading[draggable="true"] {
+  cursor: grab;
+}
+.folder-heading .count {
+  margin-inline-end: auto;
+}
+.folder-group {
+  border: 1px solid var(--border);
+  padding: 8px;
+  border-radius: var(--radius);
+}
+.compact-tree {
+  gap: 4px;
+}
+.compact-tree .folder-group {
+  border: 0;
+  padding: 0;
+}
+.compact-tree .folder-heading {
+  background: none;
+  font-size: 11px;
+}
+.folder-session-row {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr) auto minmax(100px, 25%);
+  align-items: center;
+  padding: 4px 8px;
+}
+.folder-session-row .session-row {
+  min-width: 0;
+}
+.folder-empty {
+  margin: 8px;
+}
+.bot-composer .paid-terms,
+.inline-check,
+.skill-options label {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.bot-composer .paid-terms[hidden] {
+  display: none;
+}
+.skill-options {
+  min-width: 0;
+  max-height: 9rem;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px;
+}
+.bot-composer .skill-options label {
+  display: inline-flex;
+  margin-right: 12px;
+}
+.bot-composer .skill-options .parent-skills {
+  display: flex;
+}
+.dashboard-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(116px, 1fr));
+  gap: 8px;
+}
+.dashboard-kpi,
+.dashboard-panel {
+  background: var(--cardBg);
+  border: 1px solid var(--border);
+  padding: 16px;
+  border-radius: var(--radius);
+}
+.dashboard-kpi {
+  display: grid;
+  gap: 4px;
+}
+.dashboard-kpi strong {
+  font: 650 20px var(--display);
+}
+.dashboard-kpi span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.dashboard-panel {
+  margin-block: 16px;
+}
+.dashboard-panel h2 {
+  margin: 0 0 12px;
+}
+.dashboard-bot-card,
+.dashboard-table-wrap {
+  background: var(--infoBg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px;
+}
+.dashboard-bot-card p {
+  margin: 8px 0;
+}
+.dashboard-bot-open {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  color: var(--fg);
+  background: transparent;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.dashboard-bot-open strong {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.dashboard-pill {
+  display: inline-block;
+  border-radius: 999px;
+  padding: 4px 8px;
+  background: var(--selectedBg);
+  white-space: nowrap;
+  font-size: 11px;
+}
+.dashboard-pill.running,
+.dashboard-pill.completed {
+  background: var(--greenSoft);
+  color: var(--success);
+}
+.dashboard-pill.needs_attention,
+.dashboard-pill.paused {
+  background: var(--orangeSoft);
+  color: var(--warning);
+}
+.dashboard-pill.failed {
+  color: var(--error);
+}
+.dashboard-filters {
+  margin-bottom: 8px;
+}
+.dashboard-filters .field-input,
+.dashboard-filters .search-input {
+  width: auto;
+}
+.dashboard-table-wrap {
+  overflow-x: auto;
+  margin-top: 12px;
+}
+.dashboard-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+.dashboard-table th,
+.dashboard-table td {
+  padding: 8px;
+  border-bottom: 1px solid var(--border);
+}
+.dashboard-table th {
+  color: var(--muted);
+}
+.dashboard-table td {
+  min-width: 6rem;
+  overflow-wrap: anywhere;
+}
+.dashboard-table .dashboard-session {
+  color: var(--fg);
+  text-align: left;
+  font-weight: 650;
 }

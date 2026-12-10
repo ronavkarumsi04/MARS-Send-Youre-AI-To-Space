@@ -8,11 +8,13 @@ import {
   type TaskStatus,
   TaskStatusSchema,
 } from "./core";
+import { TaskSessionMetadataFields } from "./session-folders";
 
 export * from "./core";
 export * from "./event-operations";
 export * from "./invisible";
 export * from "./path-policy";
+export * from "./session-folders";
 export * from "./workbench-read";
 
 const id = z.string().min(1);
@@ -116,6 +118,7 @@ export const TaskSchema = z
     specialist_revision: revision.nullable(),
     artifacts: z.array(ArtifactRefSchema),
     provenance: TaskProvenanceSchema.optional(),
+    ...TaskSessionMetadataFields,
   })
   .strict();
 export type Task = z.infer<typeof TaskSchema>;

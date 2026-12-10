@@ -19,6 +19,10 @@ Covers all three repositories:
 
 Authoritative spec: `documentation/MASTER_SPECIFICATION.md` (10 milestones, section 16).
 
+## Desktop: bot sessions and folders
+
+Bot-created tasks carry durable bot ownership, folder, model, and skill metadata. The sidebar keeps each bot's sessions separate from My Sessions, and Dashboard brings all bots and their sessions together. Users can name, reorder, and customize bot folders in the desktop; agent folder tools are limited to their verified bot. The port retains the upstream desktop layout and theme.
+
 ## Milestone 1: verified patch through VS Code (branch `devin/1794199219-m1-verified-patch`, base `09d8a01`)
 
 Gate: one bug report → one verified, exportable patch. State: **deterministic path implemented and offline-tested; real-model and real-editor acceptance BLOCKED** (no model credentials, no Ollama, no VS Code binary on the build VM).
