@@ -3467,6 +3467,9 @@ export async function createWorkbenchHost(
       );
       const startPatch: TaskPatch = {
         status: "running",
+        // Persist a launch-time skill override so inheriting child sessions
+        // see the skills this run actually uses.
+        ...(params.skill_ids ? { requested_skill_ids: params.skill_ids } : {}),
         ...(routing?.specialist_revision
           ? { specialist_revision: routing.specialist_revision }
           : {}),
