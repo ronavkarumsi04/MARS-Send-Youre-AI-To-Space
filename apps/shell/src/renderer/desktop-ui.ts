@@ -360,8 +360,9 @@ export function createDesktopUI(host: DesktopHost) {
       save();
     } else if (sessionId === undefined) {
       // The new-session composer has no local session yet; keep its draft per bot.
+      // Entries are cleared when the prompt is sent, not here: selectBot empties
+      // `draft` after stashing, and newSession stashes again before restoring.
       if (draft) composerDrafts.set(botId, draft);
-      else composerDrafts.delete(botId);
     }
   }
   function navigate(next: Page) {
@@ -1122,6 +1123,7 @@ export function createDesktopUI(host: DesktopHost) {
     body: HTMLElement,
     action: HTMLButtonElement,
     cancelLabel = "Keep local copy",
+    onclose?: () => void,
   ) {
     const previousFocus = doc.activeElement;
     const overlay = el("div", { class: "modal-overlay" });
@@ -1132,6 +1134,7 @@ export function createDesktopUI(host: DesktopHost) {
       "aria-label": title,
     });
     const close = () => {
+      onclose?.();
       overlay.remove();
       if (previousFocus instanceof HTMLElement) previousFocus.focus();
     };
@@ -3456,16 +3459,15 @@ export function createDesktopUI(host: DesktopHost) {
       true,
     );
     let aborted = false;
-    const dismiss = modal(
+    const close = modal(
       `New bot session · ${botName(id)}`,
       body,
       action,
       "Cancel",
+      () => {
+        aborted = true;
+      },
     );
-    const close = () => {
-      aborted = true;
-      dismiss();
-    };
     async function catalogs() {
       return Promise.all([
         rpcValue(bridge?.["models.list"]?.({})),
