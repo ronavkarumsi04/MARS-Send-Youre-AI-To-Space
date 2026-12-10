@@ -1,4 +1,5 @@
-import { mkdir } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { lstat, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { canonicalJson, sha256 } from "@mars/contracts/canonical";
 import {
@@ -11,7 +12,11 @@ import { runEditTrial, type TrialResult } from "./edit-benchmark/arms";
 import { MIN_POWERED_TASKS, POWER_DESIGN } from "./edit-benchmark/power";
 import { exactSignTest, wilsonInterval } from "./edit-benchmark/stats";
 import type { EditBenchmarkTask } from "./edit-benchmark/tasks";
-import { assertLearningHoldout, type LearningSuite } from "./learning-suite";
+import {
+  assertLearningHoldout,
+  assertLearningVendorProvenance,
+  type LearningSuite,
+} from "./learning-suite";
 import { servingSeed } from "./serving-arm";
 
 const Arms = ["baseline", "specialist"] as const;
@@ -37,7 +42,10 @@ export const LearningPlanSchema = z
     arms: z
       .object({
         baseline: z.object({ model: ModelId }).strict(),
-        specialist: z.object({ model: ModelId, lineage_sha256: Sha }).strict(),
+        specialist: z.union([
+          z.object({ model: ModelId, lineage_sha256: Sha }).strict(),
+          z.object({ model: ModelId, vendor_provenance_sha256: Sha }).strict(),
+        ]),
       })
       .strict(),
   })
@@ -186,6 +194,28 @@ function pairedInterval(wins: number, losses: number, n: number) {
 type Pair = Record<Arm, Outcome>;
 type PairedResult = Record<Arm, Pick<Outcome, "solved" | "provider_failure">>;
 
+type PairRow = {
+  task_id: string;
+  route: string;
+  seed: number;
+  arm_order: readonly Arm[];
+  outcomes: Pair;
+};
+
+async function readCheckpoint(path: string): Promise<string | undefined> {
+  try {
+    return await readFile(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+}
+
+async function writeCheckpoint(path: string, contents: string) {
+  const scratch = `${path}.${randomUUID()}.tmp`;
+  await writeFile(scratch, contents, { mode: 0o600, flag: "wx" });
+  await rename(scratch, path);
+}
+
 function paired(pairs: PairedResult[]) {
   const complete = pairs.filter(
     ({ baseline, specialist }) =>
@@ -214,6 +244,7 @@ function paired(pairs: PairedResult[]) {
 export function learningRouteEvidence(
   mode: "live" | "offline",
   group: PairedResult[],
+  vendorProvenance = false,
 ) {
   const evidence = paired(group);
   const reason =
@@ -223,10 +254,12 @@ export function learningRouteEvidence(
         ? "insufficient_complete_pairs"
         : evidence.excluded_provider_pairs
           ? "incomplete_provider_coverage"
-          : evidence.wins <= evidence.losses ||
-              (evidence.sign_test_p_two_sided ?? 1) >= POWER_DESIGN.alpha
-            ? "positive_lift_not_established"
-            : "positive_lift_candidate_for_review";
+          : vendorProvenance
+            ? "vendor_lineage_unverified"
+            : evidence.wins <= evidence.losses ||
+                (evidence.sign_test_p_two_sided ?? 1) >= POWER_DESIGN.alpha
+              ? "positive_lift_not_established"
+              : "positive_lift_candidate_for_review";
   return {
     recommendation:
       reason === "positive_lift_candidate_for_review"
@@ -245,7 +278,14 @@ export async function runLearningBenchmark(
     suite: LearningSuite;
     outDir: string;
   } & (
-    | { mode: "live"; binding: Binding; lineage: string }
+    | ({
+        mode: "live";
+        binding: Binding;
+        resume?: boolean;
+      } & (
+        | { lineage: string; vendorProvenance?: never }
+        | { vendorProvenance: string; lineage?: never }
+      ))
     | { mode: "offline"; bindings: Record<Arm, Binding> }
   ),
 ) {
@@ -257,11 +297,24 @@ export async function runLearningBenchmark(
   if (count * plan.budget_per_task.max_usd > plan.max_total_usd + 1e-12)
     throw new Error("Matched trial budgets exceed the total USD cap.");
   if (options.mode === "live") {
-    assertLearningHoldout(
-      suite,
-      options.lineage,
-      plan.arms.specialist.lineage_sha256,
-    );
+    if (
+      options.lineage !== undefined &&
+      "lineage_sha256" in plan.arms.specialist
+    ) {
+      assertLearningHoldout(
+        suite,
+        options.lineage,
+        plan.arms.specialist.lineage_sha256,
+      );
+    } else if (
+      !(
+        options.vendorProvenance !== undefined &&
+        "vendor_provenance_sha256" in plan.arms.specialist
+      )
+    )
+      throw new Error(
+        "Live evidence must match the provenance digest field in the plan.",
+      );
     if (plan.arms.baseline.model === plan.arms.specialist.model)
       throw new Error("Live arms must select distinct models.");
   }
@@ -285,17 +338,81 @@ export async function runLearningBenchmark(
     throw new Error(
       "Live models must name different served checkpoints under the same provider, capabilities, timeout and output cap.",
     );
+  const vendorProvenance =
+    options.mode === "live" &&
+    options.vendorProvenance !== undefined &&
+    "vendor_provenance_sha256" in plan.arms.specialist
+      ? assertLearningVendorProvenance(
+          suite,
+          options.vendorProvenance,
+          plan.arms.specialist.vendor_provenance_sha256,
+          { baseline: baseline.model, specialist: specialist.model },
+        )
+      : undefined;
 
   const { outDir } = options;
+  const resume = options.mode === "live" && options.resume;
+  if (
+    resume &&
+    (plan.max_total_usd !== 0 ||
+      [baseline, specialist].some(
+        ({ pricing }) =>
+          !pricing.free ||
+          (pricing.inputPerMTokUsd ?? 0) !== 0 ||
+          (pricing.outputPerMTokUsd ?? 0) !== 0,
+      ))
+  )
+    throw new Error(
+      "Resumable learning runs require free arms and a zero total USD cap.",
+    );
   await mkdir(outDir, { recursive: true, mode: 0o700 });
   const transcriptRoot = join(outDir, "transcripts");
-  try {
-    await mkdir(transcriptRoot, { mode: 0o700 });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  const checkpointRoot = join(outDir, "checkpoints");
+  const identityPath = join(checkpointRoot, "identity");
+  const identity = resume
+    ? sha256(
+        canonicalJson({
+          plan,
+          baseline,
+          specialist,
+          provider: bindingFor("baseline").registry.getProvider(
+            baseline.providerId,
+          ),
+          runtime: EXECUTION_PACKAGE_VERSION,
+        }),
+      )
+    : undefined;
+  const previous = resume ? await readCheckpoint(identityPath) : undefined;
+  if (previous !== undefined && previous !== identity)
     throw new Error(
-      "Use a fresh benchmark output directory; transcripts already exist.",
+      "Learning resume configuration does not match the saved run.",
     );
+  if (identity !== undefined) {
+    if (previous === undefined) {
+      const exists = await lstat(transcriptRoot).then(
+        () => true,
+        (error: NodeJS.ErrnoException) => {
+          if (error.code !== "ENOENT") throw error;
+          return false;
+        },
+      );
+      if (exists)
+        throw new Error(
+          "Use a fresh benchmark output directory; transcripts already exist.",
+        );
+      await mkdir(checkpointRoot, { recursive: true, mode: 0o700 });
+      await writeCheckpoint(identityPath, identity);
+    }
+    await mkdir(transcriptRoot, { recursive: true, mode: 0o700 });
+  } else {
+    try {
+      await mkdir(transcriptRoot, { mode: 0o700 });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      throw new Error(
+        "Use a fresh benchmark output directory; transcripts already exist.",
+      );
+    }
   }
   const jobSeed = sha256(canonicalJson([plan.schema, suite.sha256, plan.seed]));
   const matches = [...suite.tasks]
@@ -305,11 +422,26 @@ export async function runLearningBenchmark(
       order: sha256(canonicalJson([jobSeed, pin.task_id])),
     }))
     .sort((left, right) => left.order.localeCompare(right.order));
-  const rows = [];
+  const rows: PairRow[] = [];
   for (const { task, pin, order } of matches) {
     const seed = servingSeed(order);
     const orderOfArms =
       Number.parseInt(order.slice(-1), 16) % 2 ? [...Arms].reverse() : Arms;
+    const route = `${pin.domain}:worker:${pin.complexity}`;
+    const checkpoint = join(checkpointRoot, `${order}.json`);
+    const saved = resume ? await readCheckpoint(checkpoint) : undefined;
+    if (saved !== undefined) {
+      const row = JSON.parse(saved) as PairRow;
+      if (
+        row.task_id !== pin.task_id ||
+        row.route !== route ||
+        row.seed !== seed ||
+        canonicalJson(row.arm_order) !== canonicalJson(orderOfArms)
+      )
+        throw new Error(`Invalid learning checkpoint for ${pin.task_id}.`);
+      rows.push(row);
+      continue;
+    }
     const outcomes = {} as Pair;
     for (const arm of orderOfArms) {
       const binding = bindingFor(arm);
@@ -363,13 +495,15 @@ export async function runLearningBenchmark(
         http_errors,
       };
     }
-    rows.push({
+    const row = {
       task_id: pin.task_id,
-      route: `${pin.domain}:worker:${pin.complexity}`,
+      route,
       seed,
       arm_order: orderOfArms,
       outcomes,
-    });
+    };
+    if (resume) await writeCheckpoint(checkpoint, JSON.stringify(row));
+    rows.push(row);
   }
   const routes = new Map<string, Pair[]>();
   for (const row of rows) {
@@ -380,6 +514,7 @@ export async function runLearningBenchmark(
   return {
     schema: "mars.learning-report/v1",
     simulated: options.mode === "offline",
+    ...(vendorProvenance ? { vendor_provenance: vendorProvenance } : {}),
     plan,
     job_seed: jobSeed,
     models: { baseline, specialist },
@@ -411,7 +546,11 @@ export async function runLearningBenchmark(
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([route, group]) => ({
         route,
-        ...learningRouteEvidence(options.mode, group),
+        ...learningRouteEvidence(
+          options.mode,
+          group,
+          vendorProvenance !== undefined,
+        ),
       })),
     tasks: rows,
   };

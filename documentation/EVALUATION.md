@@ -669,6 +669,23 @@ counts as a solve if the runtime fails or pauses afterward. The report keeps
 the runtime outcome separate from patch verification. Provider exclusions can
 bias the comparison; review their counts before interpreting conditional solve rates.
 
+For a stock-checkpoint comparison without private training lineage, use
+`--vendor-provenance FILE` instead. Set the plan's specialist digest field to
+`vendor_provenance_sha256` and pin the SHA-256 of that file. It uses schema
+`mars.learning-vendor-provenance/v1` and has `baseline` and `specialist`
+records with `model` (the provider's served ID), `source` (the vendor source
+URL), `revision` (40-hex Git revision), `release_date` (YYYY-MM-DD), and
+`artifact_sha256s` (a list of weight-file digests). Fix commits must postdate
+both releases. The operator still has to verify the artifacts and provenance;
+this cannot rule out earlier variants of the fixes in training. These reports
+are descriptive comparisons and cannot recommend specialist review.
+
+For zero-dollar live runs, add `--resume` from the start to atomically save each
+completed pair. Re-run the same command against the same output directory after
+an interruption. Keep the harness revision and served weights unchanged, and
+run at most one process per output directory. Only the incomplete pair is
+retried. Do not edit the private checkpoints or transcripts between runs.
+
 The pre-registered power design uses the exact paired sign test at
 two-sided alpha .05: 40% discordant pairs and 70% of discordances favoring
 the specialist imply a 16-point lift and require at least 129 complete pairs

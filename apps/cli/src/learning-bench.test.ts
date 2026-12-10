@@ -266,6 +266,90 @@ test("learning live CLI dispatches both pinned checkpoints through one registry 
     arms: { baseline: { solved: 1 }, specialist: { solved: 1 } },
     paired: { pairs: 1, excluded_provider_pairs: 0 },
   });
+
+  const vendorFile = join(repo, "vendor.json");
+  const vendor = {
+    schema: "mars.learning-vendor-provenance/v1",
+    baseline: {
+      model: checkpoints.baseline,
+      source: "https://models.invalid/baseline",
+      revision: "1".repeat(40),
+      release_date: "2000-01-01",
+      artifact_sha256s: ["1".repeat(64)],
+    },
+    specialist: {
+      model: checkpoints.specialist,
+      source: "https://models.invalid/specialist",
+      revision: "2".repeat(40),
+      release_date: "2000-02-01",
+      artifact_sha256s: ["2".repeat(64)],
+    },
+  };
+  const resumableOut = join(repo, "resumable");
+  const args = [
+    "learning",
+    "--live",
+    "--resume",
+    "--repo",
+    repo,
+    "--suite",
+    file,
+    "--plan",
+    planPath,
+    "--vendor-provenance",
+    vendorFile,
+    "--out",
+    resumableOut,
+  ];
+  const writePlan = async (seed: string) => {
+    const input = JSON.stringify(vendor);
+    await Bun.write(vendorFile, input);
+    await Bun.write(
+      planPath,
+      JSON.stringify({
+        schema: "mars.learning-plan/v1",
+        suite_sha256: suite.sha256,
+        seed,
+        budget_per_task: {
+          max_tokens: 10_000,
+          max_usd: 0,
+          max_duration_ms: 30_000,
+        },
+        max_total_usd: 0,
+        arms: {
+          baseline: { model: modelId("baseline") },
+          specialist: {
+            model: modelId("specialist"),
+            vendor_provenance_sha256: sha256(input),
+          },
+        },
+      }),
+    );
+  };
+  const env = { MARS_HOME: marsHome, MARS_FIXTURE_KEY: "not-a-secret" };
+  vendor.specialist.release_date = "9999-12-31";
+  await writePlan("vendor-seed");
+  await expect(runBench(args, () => {}, { env })).rejects.toThrow(
+    "Fix must postdate the specialist release",
+  );
+  vendor.specialist.release_date = "2000-02-01";
+  await writePlan("vendor-seed");
+  await runBench(args, () => {}, { env, fetch: mock.fetch });
+  const reportPath = join(resumableOut, "report.json");
+  const originalReport = await readFile(reportPath, "utf8");
+  expect(JSON.parse(originalReport)).toMatchObject({
+    vendor_provenance: vendor,
+  });
+  const noFetch = async (): Promise<Response> => {
+    throw new Error("Completed pair must not call a model");
+  };
+  await rm(reportPath);
+  await runBench(args, () => {}, { env, fetch: noFetch });
+  expect(await readFile(reportPath, "utf8")).toBe(originalReport);
+  await writePlan("different-seed");
+  await expect(
+    runBench(args, () => {}, { env, fetch: noFetch }),
+  ).rejects.toThrow("Learning resume configuration does not match");
 });
 
 test("learning suite refuses missing objects rather than fetching from a promisor remote", async () => {
