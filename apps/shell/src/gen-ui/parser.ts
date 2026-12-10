@@ -1,10 +1,17 @@
 import { parser } from "@lezer/markdown";
-import { type Component, Id, validateComponent } from "./registry";
+import {
+  type Component,
+  Id,
+  MAX_CARD_CHARS,
+  validateComponent,
+} from "./registry";
 
 const startsCard = /^ {0,3}<gen-ui(?=[\s>])/;
 const closesCard = /<\/gen-ui>[ \t\r]*$/;
 const opening = /^<gen-ui\s+name="([A-Za-z][\w]*)"(?:\s+id="([^"]+)")?\s*>/;
 const closeTag = "</gen-ui>";
+const startsFence = /^ {0,3}(?:`{3,}|~{3,})/;
+const startsJson = /^(?:["{}[\],:\d-]|true\b|false\b|null\b)/;
 // Tag text inside a JSON string is data, not a card boundary.
 function cardBoundary(
   text: string,
@@ -60,13 +67,15 @@ export const chatParser = parser.configure({
           const end = cardBoundary(line.text, start, json);
           const to = cx.lineStart + (end < 0 ? line.text.length : end);
           const tail = end < 0 ? "" : line.text.slice(end);
+          const afterBlank = !line.text.trim();
           const more = cx.nextLine();
           const next = line.text.trimStart();
           if (
             !more ||
             end >= 0 ||
             startsCard.test(line.text) ||
-            (json.complete &&
+            startsFence.test(line.text) ||
+            ((json.complete || (afterBlank && !startsJson.test(next))) &&
               !closeTag.startsWith(next) &&
               !next.startsWith(closeTag))
           ) {
@@ -115,6 +124,12 @@ export function readCard(
   streaming: boolean,
   ids: Set<string>,
 ): Card {
+  if (raw.length > MAX_CARD_CHARS) {
+    return {
+      kind: "invalid",
+      raw: `${raw.slice(0, 4096)}\n… Raw data truncated: card exceeds ${MAX_CARD_CHARS} characters.`,
+    };
+  }
   const head = opening.exec(raw);
   const end = closesCard.exec(raw);
   if (!end && streaming) return { kind: "loading" };

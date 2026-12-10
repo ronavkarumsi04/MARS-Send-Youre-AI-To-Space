@@ -1,11 +1,30 @@
 import { z } from "zod";
 
+// Must fit the largest schema-valid card: an InteractiveTable of 100 rows ×
+// 12 cells × 400 characters plus JSON overhead is ~485k characters.
+export const MAX_CARD_CHARS = 500_000;
+export const SUMMARY_JSON_CHARS = 19_000;
+export const SUMMARY_SNIPPET_CHARS = 2_000;
+export const SUMMARY_SNIPPET_BUDGET = 8_000;
+
 export const Id = z
   .string()
   .regex(/^[a-zA-Z][\w-]{0,47}$/)
   .refine((id) => !Object.hasOwn(Object.prototype, id));
 const label = z.string().trim().min(1).max(120);
 const title = label.optional();
+const count = z.number().int().safe().nonnegative();
+const snippet = z.string().min(1).max(SUMMARY_SNIPPET_CHARS).optional();
+function summaryFits(props: object, snippets: (string | undefined)[]) {
+  return (
+    snippets.reduce(
+      (total, text) => total + (text ? JSON.stringify(text).length - 2 : 0),
+      0,
+    ) <= SUMMARY_SNIPPET_BUDGET &&
+    JSON.stringify(props).length <= SUMMARY_JSON_CHARS
+  );
+}
+const taskReference = z.object({ taskId: z.string().min(1).max(180) }).strict();
 const cell = z.union([
   z.string().max(400),
   z.number().finite(),
@@ -101,6 +120,98 @@ export const registry = {
   DiffViewer: z
     .object({ title, file: label, diff: z.string().min(1).max(16000) })
     .strict(),
+  PlanChecklist: z
+    .object({
+      title,
+      steps: z
+        .array(
+          z
+            .object({
+              id: Id,
+              label,
+              status: z.enum([
+                "pending",
+                "running",
+                "passed",
+                "failed",
+                "skipped",
+              ]),
+              notes: z.string().trim().min(1).max(800).optional(),
+            })
+            .strict(),
+        )
+        .min(1)
+        .max(12)
+        .refine(unique),
+    })
+    .strict(),
+  CommandPreview: z
+    .object({
+      title,
+      command: z.string().max(4000).regex(/\S/),
+      cwd: z.string().max(512).regex(/\S/),
+      risk: z.enum(["low", "medium", "high"]),
+      permissions: z
+        .array(label)
+        .max(12)
+        .refine((items) => new Set(items).size === items.length),
+    })
+    .strict(),
+  VerificationSummary: z
+    .object({
+      title,
+      checks: z
+        .array(
+          z
+            .object({
+              name: label,
+              status: z.enum(["passed", "failed", "skipped", "running"]),
+              durationMs: count,
+              output: snippet,
+            })
+            .strict(),
+        )
+        .min(1)
+        .max(24),
+    })
+    .strict()
+    .refine((props) =>
+      summaryFits(
+        props,
+        props.checks.map(({ output }) => output),
+      ),
+    ),
+  FileChangeSummary: z
+    .object({
+      title,
+      files: z
+        .array(
+          z
+            .object({
+              path: z.string().max(512).regex(/\S/),
+              additions: count,
+              deletions: count,
+              status: z.enum(["added", "modified", "deleted"]),
+              preview: snippet,
+            })
+            .strict(),
+        )
+        .min(1)
+        .max(40),
+    })
+    .strict()
+    .refine((props) =>
+      summaryFits(
+        props,
+        props.files.map(({ preview }) => preview),
+      ),
+    ),
+  WorkbenchTask: taskReference.describe(
+    "Show current local task status and open that task in MARS.",
+  ),
+  TaskArtifacts: taskReference.describe(
+    "List artifact metadata from a local task and open its existing inspector.",
+  ),
 };
 
 export type ComponentName = keyof typeof registry;
@@ -157,6 +268,34 @@ export const ActionSchema = z.discriminatedUnion("event", [
       payload: z.null(),
     })
     .strict(),
+  z
+    .object({
+      componentId: Id,
+      event: z.enum(["approvePlan", "requestPlanChanges"]),
+      payload: z.null(),
+    })
+    .strict(),
+  z
+    .object({
+      componentId: Id,
+      event: z.enum(["allowCommandOnce", "denyCommand"]),
+      payload: z.null(),
+    })
+    .strict(),
+  z
+    .object({
+      componentId: Id,
+      event: z.enum(["rerunVerification", "acceptVerdict"]),
+      payload: z.null(),
+    })
+    .strict(),
+  z
+    .object({
+      componentId: Id,
+      event: z.enum(["approvePatch", "requestPatchChanges"]),
+      payload: z.null(),
+    })
+    .strict(),
 ]);
 export type GenUIAction = z.infer<typeof ActionSchema>;
 
@@ -167,6 +306,23 @@ export function acceptsAction(
   switch (component.name) {
     case "DiffViewer":
       return action.event === "accept" || action.event === "reject";
+    case "PlanChecklist":
+      return (
+        action.event === "approvePlan" || action.event === "requestPlanChanges"
+      );
+    case "CommandPreview":
+      return (
+        action.event === "allowCommandOnce" || action.event === "denyCommand"
+      );
+    case "VerificationSummary":
+      return (
+        action.event === "rerunVerification" || action.event === "acceptVerdict"
+      );
+    case "FileChangeSummary":
+      return (
+        action.event === "approvePatch" ||
+        action.event === "requestPatchChanges"
+      );
     case "ActionGroup":
       return (
         action.event === "choose" &&
@@ -205,6 +361,8 @@ export function acceptsAction(
       );
     }
     case "MetricGrid":
+    case "WorkbenchTask":
+    case "TaskArtifacts":
       return false;
   }
 }

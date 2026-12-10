@@ -2354,6 +2354,10 @@ pre {
   * {
     transition: none !important;
   }
+  .gen-skeleton-lines span,
+  .gen-stream > .gen-part > .gen-card:not(.gen-skeleton) {
+    animation: none;
+  }
 }
 .orbit-mark {
   width: 74px;
@@ -2754,6 +2758,24 @@ pre {
 .gen-fields button {
   max-width: 100%;
   overflow-wrap: anywhere;
+  border: 1px solid var(--borderStrong);
+  padding: 6px 11px;
+  background: var(--pageBg);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.gen-buttons button:hover:not(:disabled),
+.gen-fields button:hover:not(:disabled) {
+  background: var(--infoBg);
+}
+.gen-card .gen-primary {
+  background: var(--primary);
+  color: var(--primaryText);
+  border-color: var(--primary);
+}
+.gen-card .gen-primary:hover:not(:disabled) {
+  background: var(--primary);
+  opacity: 0.88;
 }
 .gen-metrics {
   margin: 0;
@@ -2803,6 +2825,10 @@ pre {
   padding: 5px 8px;
   text-align: start;
   border-bottom: 1px solid var(--borderMuted);
+  overflow-wrap: anywhere;
+}
+.gen-table :is(th, td) button {
+  overflow-wrap: break-word;
 }
 .gen-table th button {
   border: 0;
@@ -2842,13 +2868,222 @@ pre {
 .gen-skeleton {
   color: var(--muted);
 }
-.gen-skeleton > :where(span) {
+.gen-skeleton-lines {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+.gen-skeleton-lines span {
   display: block;
+  width: 88%;
   height: 8px;
-  max-width: 50%;
   border-radius: 10px;
-  background: var(--borderMuted);
-  margin-top: 8px;
+  background: linear-gradient(
+    100deg,
+    var(--borderMuted) 30%,
+    var(--selectedBg) 50%,
+    var(--borderMuted) 70%
+  );
+  background-size: 240% 100%;
+  animation: gen-skeleton-shimmer 1.8s ease-in-out infinite;
+}
+.gen-skeleton-lines span:nth-child(2) {
+  width: 72%;
+}
+.gen-skeleton-lines span:last-child {
+  width: 46%;
+}
+.gen-stream > .gen-part > .gen-card:not(.gen-skeleton) {
+  animation: gen-card-enter 220ms ease-out both;
+}
+@keyframes gen-skeleton-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+@keyframes gen-card-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.gen-workbench {
+  border-left: 2px solid var(--accent);
+}
+.gen-workbench-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-bottom: 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.gen-artifact-list {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 10px;
+  padding: 0;
+  list-style: none;
+}
+.gen-artifact-list li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding: 6px 10px;
+  border: 1px solid var(--borderMuted);
+  border-radius: 6px;
+  background: var(--infoBg);
+  font: 12px / 1.5 var(--mono);
+}
+.gen-badge {
+  display: inline-block;
+  width: fit-content;
+  padding: 1px 8px;
+  border: 1px solid var(--borderMuted);
+  border-radius: 12px;
+  background: var(--infoBg);
+  color: var(--fg);
+  font: 11px / 1.6 var(--body);
+}
+.gen-decision-content,
+.gen-plan-steps,
+.gen-command-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin: 0;
+}
+.gen-decision-content {
+  gap: 10px;
+}
+.gen-plan-steps,
+.gen-command-fields {
+  padding: 10px;
+  border: 1px solid var(--borderMuted);
+  border-radius: 6px;
+  background: var(--infoBg);
+}
+.gen-plan-steps {
+  list-style: none;
+}
+.gen-plan-step + .gen-plan-step {
+  border-top: 1px solid var(--borderMuted);
+  padding-top: 8px;
+}
+.gen-step-heading,
+.gen-permissions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.gen-step-heading > strong {
+  min-width: 0;
+  font-weight: 550;
+}
+.gen-step-status,
+.gen-command-risk {
+  text-transform: capitalize;
+}
+.gen-step-status[data-status="running"],
+.gen-command-risk[data-risk="medium"] {
+  color: var(--warning);
+  background: var(--orangeSoft);
+  border-color: transparent;
+}
+.gen-step-status[data-status="passed"],
+.gen-step-status[data-status="added"],
+.gen-command-risk[data-risk="low"] {
+  color: var(--success);
+  background: var(--greenSoft);
+  border-color: transparent;
+}
+.gen-step-status[data-status="failed"],
+.gen-step-status[data-status="deleted"],
+.gen-command-risk[data-risk="high"] {
+  color: var(--error);
+}
+.gen-step-status[data-status="modified"] {
+  color: var(--blue);
+  background: var(--blueSoft);
+  border-color: transparent;
+}
+.gen-step-status[data-status="skipped"],
+.gen-step-status[data-status="pending"] {
+  color: var(--muted);
+}
+.gen-step-notes {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.gen-step-notes > summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--accent);
+}
+.gen-step-notes > p {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+}
+.gen-command-fields > dt {
+  color: var(--muted);
+  font: 11px / 1.4 var(--mono);
+}
+.gen-command-fields > dd {
+  margin: 0 0 4px;
+}
+.gen-command-fields > dd:last-child {
+  margin-bottom: 0;
+}
+.gen-command-fields code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.gen-card .gen-command-code,
+.gen-summary-snippet pre {
+  margin: 4px 0 0;
+  max-height: 160px;
+  overflow: auto;
+  padding: 8px 10px;
+  border: 1px solid var(--borderMuted);
+  border-radius: 6px;
+  background: var(--cardBg);
+  font: 12px / 1.55 var(--mono);
+}
+.gen-permissions {
+  justify-content: flex-start;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.gen-summary-meta,
+.gen-file-counts {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  color: var(--muted);
+  font: 12px / 1.4 var(--mono);
+}
+.gen-summary-meta .gen-badge {
+  font-family: var(--body);
+}
+.gen-file-counts > :first-child {
+  color: var(--success);
+}
+.gen-file-counts > :last-child {
+  color: var(--error);
 }
 .team-pane {
   display: flex;

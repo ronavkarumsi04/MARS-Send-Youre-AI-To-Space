@@ -1,6 +1,7 @@
 import type { AssistantSession } from "../shared/assistant";
 import type { CardControls, CardDraft } from "./components";
 import type { GenUIAction } from "./registry";
+import type { WorkbenchNavigation } from "./workbenchCards";
 
 export type Interaction = { messageIndex: number; action: GenUIAction };
 export const actionText = (i: Interaction) =>
@@ -21,6 +22,22 @@ export function describeAction({ action }: Interaction) {
       return "Approved the diff preview";
     case "reject":
       return "Rejected the diff preview";
+    case "approvePlan":
+      return "Approved the plan";
+    case "requestPlanChanges":
+      return "Requested changes to the plan";
+    case "allowCommandOnce":
+      return "Chose Allow Once for the command preview";
+    case "denyCommand":
+      return "Denied the command preview";
+    case "rerunVerification":
+      return "Requested a verification re-run";
+    case "acceptVerdict":
+      return "Accepted the verification verdict";
+    case "approvePatch":
+      return "Approved the patch preview";
+    case "requestPatchChanges":
+      return "Requested changes to the patch preview";
   }
 }
 export function useGenUIActions(
@@ -29,6 +46,7 @@ export function useGenUIActions(
   disabledReason: string | undefined,
   drafts: Map<string, CardDraft>,
   send: (i: Interaction) => void,
+  navigation?: WorkbenchNavigation,
 ) {
   return (id: string): CardControls => {
     const key = messageIndex + ":" + id;
@@ -46,6 +64,7 @@ export function useGenUIActions(
       draft,
       saved,
       onDispatchAction: (action) => send({ messageIndex, action }),
+      navigation,
     };
   };
 }

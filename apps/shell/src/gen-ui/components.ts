@@ -1,11 +1,23 @@
 import { h, type ShellDocument, type ShellElement } from "../renderer/dom";
+import {
+  renderCommandPreview,
+  renderFileChangeSummary,
+  renderPlanChecklist,
+  renderVerificationSummary,
+} from "./decisionCards";
 import type { Component, GenUIAction, Props } from "./registry";
+import {
+  renderWorkbenchCard,
+  type WorkbenchNavigation,
+} from "./workbenchCards";
 
 type FormValues = Record<string, string | number | boolean>;
 export type CardDraft = {
   values?: FormValues;
   filter?: string;
   sort?: { column: number; direction: 1 | -1 };
+  openNotes?: string[];
+  openSnippets?: number[];
 };
 export type CardControls = {
   disabled: boolean;
@@ -13,6 +25,7 @@ export type CardControls = {
   saved?: GenUIAction | undefined;
   draft: CardDraft;
   onDispatchAction: (action: GenUIAction) => void;
+  navigation?: WorkbenchNavigation | undefined;
 };
 const titles = {
   MetricGrid: "Metrics",
@@ -20,6 +33,10 @@ const titles = {
   ActionGroup: "Quick reply",
   ParameterForm: "Parameters",
   DiffViewer: "Diff preview",
+  PlanChecklist: "Plan checklist",
+  CommandPreview: "Command preview",
+  VerificationSummary: "Verification summary",
+  FileChangeSummary: "File change summary",
 };
 
 function button(
@@ -292,11 +309,26 @@ export function renderComponent(
   component: Component,
   controls: CardControls,
 ) {
+  if (component.name === "WorkbenchTask" || component.name === "TaskArtifacts")
+    return renderWorkbenchCard(
+      doc,
+      component.name,
+      component.props.taskId,
+      controls.navigation,
+    );
   const title = titles[component.name];
+  const decisionCard =
+    component.name === "PlanChecklist" ||
+    component.name === "CommandPreview" ||
+    component.name === "VerificationSummary" ||
+    component.name === "FileChangeSummary";
   const card = h(
     doc,
     "section",
-    { class: "gen-card", "aria-label": component.props.title ?? title },
+    {
+      class: decisionCard ? "gen-card gen-decision" : "gen-card",
+      "aria-label": component.props.title ?? title,
+    },
     h(doc, "span", { class: "gen-label" }, title),
     component.props.title ? h(doc, "h3", {}, component.props.title) : null,
   );
@@ -359,6 +391,18 @@ export function renderComponent(
       break;
     case "ParameterForm":
       content = form(doc, component.props, id, controls);
+      break;
+    case "PlanChecklist":
+      content = renderPlanChecklist(doc, component.props, id, controls);
+      break;
+    case "CommandPreview":
+      content = renderCommandPreview(doc, component.props, id, controls);
+      break;
+    case "VerificationSummary":
+      content = renderVerificationSummary(doc, component.props, id, controls);
+      break;
+    case "FileChangeSummary":
+      content = renderFileChangeSummary(doc, component.props, id, controls);
       break;
     case "DiffViewer": {
       const { file, diff } = component.props;

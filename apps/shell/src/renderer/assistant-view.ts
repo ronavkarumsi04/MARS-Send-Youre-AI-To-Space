@@ -5,6 +5,7 @@ import {
   type Interaction,
   useGenUIActions,
 } from "../gen-ui/useGenUIActions";
+import type { WorkbenchNavigation } from "../gen-ui/workbenchCards";
 import type {
   AssistantProviderInfo,
   AssistantSession,
@@ -35,6 +36,7 @@ export type AssistantViewState = {
     | { id: string; text: string; turnId: string; stream: StreamRenderer }
     | undefined;
   cardDrafts?: Map<string, CardDraft>;
+  navigation?: WorkbenchNavigation | undefined;
   onInteraction?: (interaction: Interaction) => void;
   health?: ModelHealth | undefined;
   setup?: SetupSummary | undefined;
@@ -110,6 +112,7 @@ export function renderAssistant(
               : undefined,
         state.cardDrafts ?? new Map(),
         (i) => state.onInteraction?.(i),
+        state.navigation,
       ),
     );
     renderer.append(text, true);
