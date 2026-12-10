@@ -1,3 +1,4 @@
+import { redactSecrets } from "@mars/providers";
 import { type FetchLike, type OmniRouteProbe, probeOmniRoute } from "./health";
 import { OMNIROUTE_PIN } from "./pin";
 import {
@@ -69,7 +70,7 @@ export interface OmniRouteProcess {
 
 export class OmniRouteProcessError extends Error {
   constructor(message: string) {
-    super(message);
+    super(redactSecrets(message));
     this.name = "OmniRouteProcessError";
   }
 }

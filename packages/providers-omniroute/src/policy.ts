@@ -44,7 +44,7 @@ export class OmniRoutePolicyError extends ProviderError {
     super(
       providerId,
       `MARS policy refused OmniRoute model "${modelKey}" without paid consent: ${reasons.join(", ")}.`,
-      { retryable: false, status: 403 },
+      { code: "forbidden", retryable: false, status: 403 },
     );
     this.name = "OmniRoutePolicyError";
     this.modelKey = modelKey;

@@ -11,7 +11,7 @@ import type { AdapterOptions, ProviderAdapter } from "./adapter-types";
 import { ProviderError } from "./errors";
 import {
   asObject,
-  assertOk,
+  assertOkResponse,
   hasErrorEnvelope,
   type JsonObject,
   parseSseJson,
@@ -26,6 +26,7 @@ import {
   unexpectedResponseShape,
   usageFrom,
 } from "./http";
+import { computeBackoffDelayMs, sleepWithSignal, withRetry } from "./retry";
 
 function isObject(value: unknown): value is JsonObject {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -80,7 +81,8 @@ export function createOpenAICompatibleAdapter(
   function request(path: string, body?: JsonObject) {
     const headers = new Headers(provider.headers);
     for (const [name, value] of Object.entries(options.headers ?? {})) {
-      if (name.toLowerCase() === "authorization") continue;
+      const lower = name.toLowerCase();
+      if (lower === "authorization" || lower === "x-api-key") continue;
       headers.set(name, value);
     }
     headers.set("Accept", "application/json");
@@ -94,6 +96,7 @@ export function createOpenAICompatibleAdapter(
       headers,
       ...(body ? { body } : {}),
       timeoutMs,
+      ...(options.signal ? { signal: options.signal } : {}),
     });
   }
 
@@ -136,19 +139,28 @@ export function createOpenAICompatibleAdapter(
     };
   }
 
-  async function complete(
+  async function completeOnce(
     requestData: OpenAICompatibleChatRequest,
     model: ModelConfig,
   ): Promise<ChatResponse> {
-    const { response, cleanup, signal } = await request(
+    const { response, cleanup, signal, callerSignal } = await request(
       "/chat/completions",
       requestBody(requestData, model, false),
     );
     try {
-      assertOk(provider.id, response);
-      const payload = await readJson(provider.id, response, signal);
+      await assertOkResponse(provider.id, response, provider.apiKeyEnv);
+      const payload = await readJson(
+        provider.id,
+        response,
+        signal,
+        callerSignal,
+      );
       if (hasErrorEnvelope(payload)) {
-        throw providerEnvelopeError(provider.id, asObject(payload.error));
+        throw providerEnvelopeError(
+          provider.id,
+          asObject(payload.error),
+          provider.apiKeyEnv,
+        );
       }
       const choices: unknown[] = Array.isArray(payload.choices)
         ? payload.choices
@@ -231,127 +243,201 @@ export function createOpenAICompatibleAdapter(
     }
   }
 
+  function complete(
+    requestData: OpenAICompatibleChatRequest,
+    model: ModelConfig,
+  ): Promise<ChatResponse> {
+    return withRetry(() => completeOnce(requestData, model), {
+      ...(options.retry ? { policy: options.retry } : {}),
+      ...(options.signal ? { signal: options.signal } : {}),
+    });
+  }
+
   async function* stream(
     requestData: OpenAICompatibleChatRequest,
     model: ModelConfig,
   ): AsyncGenerator<StreamEvent> {
-    const { response, cleanup, signal } = await request(
-      "/chat/completions",
-      requestBody(requestData, model, true),
-    );
-    try {
-      assertOk(provider.id, response);
-      const body = streamBody(provider.id, response);
+    const bodyPayload = requestBody(requestData, model, true);
+    const maxRetries = Math.max(0, Math.floor(options.retry?.maxRetries ?? 0));
+    const sleep = options.retry?.sleep ?? sleepWithSignal;
 
-      let content = "";
-      let finishReason: string | null = null;
-      let usage: ChatResponse["usage"];
-      let receivedDone = false;
+    for (let attempt = 0; ; attempt += 1) {
+      if (options.signal?.aborted) {
+        throw (
+          options.signal.reason ??
+          new DOMException("The operation was aborted.", "AbortError")
+        );
+      }
       let emittedContent = false;
-      const partialTools = new Map<
-        number,
-        { id: string; name: string; args: string }
-      >();
       try {
-        for await (const { data } of readSseFrames(body)) {
-          if (data === "[DONE]") {
-            receivedDone = true;
-            break;
-          }
-          const payload = parseSseJson(provider.id, data);
-          if (hasErrorEnvelope(payload)) {
-            throw providerEnvelopeError(provider.id, asObject(payload.error));
-          }
-          const choice = asObject(
-            Array.isArray(payload.choices) ? payload.choices[0] : undefined,
-          );
-          const delta = asObject(choice.delta);
-          if (typeof delta.content === "string") {
-            content += delta.content;
-            emittedContent = true;
-            yield { type: "text-delta", text: delta.content };
-          }
-          if (typeof choice.finish_reason === "string")
-            finishReason = choice.finish_reason;
-          usage =
-            usageFrom(payload.usage, "prompt_tokens", "completion_tokens") ??
-            usage;
+        const { response, cleanup, signal, callerSignal } = await request(
+          "/chat/completions",
+          bodyPayload,
+        );
+        try {
+          await assertOkResponse(provider.id, response, provider.apiKeyEnv);
+          const body = streamBody(provider.id, response);
 
-          if (Array.isArray(delta.tool_calls)) {
-            for (const rawTool of delta.tool_calls) {
-              const tool = asObject(rawTool);
-              const index = typeof tool.index === "number" ? tool.index : 0;
-              const partial = partialTools.get(index) ?? {
-                id: "",
-                name: "",
-                args: "",
-              };
-              partial.id += stringValue(tool.id) ?? "";
-              const fn = asObject(tool.function);
-              partial.name += stringValue(fn.name) ?? "";
-              partial.args += stringValue(fn.arguments) ?? "";
-              partialTools.set(index, partial);
+          let content = "";
+          let finishReason: string | null = null;
+          let usage: ChatResponse["usage"];
+          let receivedDone = false;
+          const partialTools = new Map<
+            number,
+            { id: string; name: string; args: string }
+          >();
+          try {
+            for await (const { data } of readSseFrames(body)) {
+              if (data === "[DONE]") {
+                receivedDone = true;
+                break;
+              }
+              const payload = parseSseJson(provider.id, data);
+              if (hasErrorEnvelope(payload)) {
+                throw providerEnvelopeError(
+                  provider.id,
+                  asObject(payload.error),
+                  provider.apiKeyEnv,
+                );
+              }
+              const choice = asObject(
+                Array.isArray(payload.choices) ? payload.choices[0] : undefined,
+              );
+              const delta = asObject(choice.delta);
+              if (typeof delta.content === "string") {
+                content += delta.content;
+                emittedContent = true;
+                yield { type: "text-delta", text: delta.content };
+              }
+              if (typeof choice.finish_reason === "string")
+                finishReason = choice.finish_reason;
+              usage =
+                usageFrom(
+                  payload.usage,
+                  "prompt_tokens",
+                  "completion_tokens",
+                ) ?? usage;
+
+              if (Array.isArray(delta.tool_calls)) {
+                for (const rawTool of delta.tool_calls) {
+                  const tool = asObject(rawTool);
+                  const index = typeof tool.index === "number" ? tool.index : 0;
+                  const partial = partialTools.get(index) ?? {
+                    id: "",
+                    name: "",
+                    args: "",
+                  };
+                  partial.id += stringValue(tool.id) ?? "";
+                  const fn = asObject(tool.function);
+                  partial.name += stringValue(fn.name) ?? "";
+                  partial.args += stringValue(fn.arguments) ?? "";
+                  partialTools.set(index, partial);
+                }
+              }
+            }
+            if (!receivedDone && finishReason === null) {
+              throw new ProviderError(
+                provider.id,
+                "Provider stream ended prematurely.",
+                { code: "stream_error", retryable: !emittedContent },
+              );
+            }
+          } catch (cause) {
+            if (callerSignal?.aborted) {
+              throw callerSignal.reason ?? cause;
+            }
+            throw streamFailure(
+              provider.id,
+              cause,
+              emittedContent,
+              signal.aborted,
+            );
+          }
+
+          const capped =
+            finishReason === "length" || finishReason === "max_tokens";
+          const toolCalls: ChatToolCall[] = [];
+          for (const [, partial] of [...partialTools.entries()].sort(
+            ([left], [right]) => left - right,
+          )) {
+            if (capped && !partial.args) continue;
+            try {
+              toolCalls.push(
+                requireToolCall(
+                  {
+                    id: partial.id,
+                    name: partial.name,
+                    arguments: parseToolArguments(partial.args, provider.id),
+                  },
+                  provider.id,
+                ),
+              );
+            } catch (cause) {
+              if (!capped || !(cause instanceof ProviderError)) throw cause;
             }
           }
+          for (const toolCall of toolCalls) {
+            emittedContent = true;
+            yield { type: "tool-call", toolCall };
+          }
+          yield {
+            type: "done",
+            response: {
+              content,
+              toolCalls,
+              finishReason,
+              ...(usage ? { usage } : {}),
+              model: model.model,
+              providerId: provider.id,
+            },
+          };
+          return;
+        } finally {
+          cleanup();
         }
-        if (!receivedDone && finishReason === null) {
-          throw new ProviderError(
-            provider.id,
-            "Provider stream ended prematurely.",
-            { retryable: !emittedContent },
-          );
+      } catch (error) {
+        if (options.signal?.aborted) {
+          throw options.signal.reason ?? error;
         }
-      } catch (cause) {
-        throw streamFailure(provider.id, cause, emittedContent, signal.aborted);
+        const canRetry =
+          !emittedContent &&
+          attempt < maxRetries &&
+          error instanceof ProviderError &&
+          error.retryable;
+        if (!canRetry) throw error;
+        const delayMs = computeBackoffDelayMs(
+          attempt,
+          options.retry,
+          error.retryAfterMs,
+        );
+        await sleep(delayMs, options.signal);
       }
-
-      const capped = finishReason === "length" || finishReason === "max_tokens";
-      const toolCalls: ChatToolCall[] = [];
-      for (const [, partial] of [...partialTools.entries()].sort(
-        ([left], [right]) => left - right,
-      )) {
-        if (capped && !partial.args) continue;
-        try {
-          toolCalls.push(
-            requireToolCall(
-              {
-                id: partial.id,
-                name: partial.name,
-                arguments: parseToolArguments(partial.args, provider.id),
-              },
-              provider.id,
-            ),
-          );
-        } catch (cause) {
-          if (!capped || !(cause instanceof ProviderError)) throw cause;
-        }
-      }
-      for (const toolCall of toolCalls) yield { type: "tool-call", toolCall };
-      yield {
-        type: "done",
-        response: {
-          content,
-          toolCalls,
-          finishReason,
-          ...(usage ? { usage } : {}),
-          model: model.model,
-          providerId: provider.id,
-        },
-      };
-    } finally {
-      cleanup();
     }
   }
 
-  async function listModels(): Promise<unknown[]> {
-    const { response, cleanup, signal } = await request("/models");
-    try {
-      assertOk(provider.id, response);
-      const payload = await readJson(provider.id, response, signal);
-      return Array.isArray(payload.data) ? payload.data : [];
-    } finally {
-      cleanup();
-    }
+  function listModels(): Promise<unknown[]> {
+    return withRetry(
+      async () => {
+        const { response, cleanup, signal, callerSignal } =
+          await request("/models");
+        try {
+          await assertOkResponse(provider.id, response, provider.apiKeyEnv);
+          const payload = await readJson(
+            provider.id,
+            response,
+            signal,
+            callerSignal,
+          );
+          return Array.isArray(payload.data) ? payload.data : [];
+        } finally {
+          cleanup();
+        }
+      },
+      {
+        ...(options.retry ? { policy: options.retry } : {}),
+        ...(options.signal ? { signal: options.signal } : {}),
+      },
+    );
   }
 
   return { complete, stream, listModels };

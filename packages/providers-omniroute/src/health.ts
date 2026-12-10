@@ -1,3 +1,10 @@
+import {
+  computeBackoffDelayMs,
+  isRetryableStatus,
+  type RetryPolicy,
+  retryAfterFromHeaders,
+  sleepWithSignal,
+} from "@mars/providers";
 import { catalogAgeDays, type FreeTierCatalog } from "./catalog";
 import {
   type ExclusionOverrides,
@@ -24,6 +31,8 @@ export interface ProbeOptions {
   env?: Record<string, string | undefined>;
   apiKeyEnv?: string;
   timeoutMs?: number;
+  signal?: AbortSignal;
+  retry?: RetryPolicy;
 }
 
 /** Booleans and counts only; the probe never reports header or key values. */
@@ -97,23 +106,56 @@ async function fetchModels(
   const headers = new Headers(omnirouteRequestHeaders("absent"));
   headers.set("Accept", "application/json");
   if (apiKey) headers.set("Authorization", `Bearer ${apiKey}`);
-  const controller = new AbortController();
-  const timer = setTimeout(
-    () => controller.abort(),
-    options.timeoutMs ?? 2_000,
-  );
-  try {
-    const response = await fetcher(
-      `${omnirouteBaseUrl(options.url ?? OMNIROUTE_DEFAULT_URL)}/models`,
-      { method: "GET", headers, signal: controller.signal },
+  const targetUrl = `${omnirouteBaseUrl(options.url ?? OMNIROUTE_DEFAULT_URL)}/models`;
+  const maxRetries = Math.max(0, Math.floor(options.retry?.maxRetries ?? 0));
+  const sleep = options.retry?.sleep ?? sleepWithSignal;
+
+  for (let attempt = 0; ; attempt += 1) {
+    if (options.signal?.aborted) {
+      throw (
+        options.signal.reason ??
+        new DOMException("The operation was aborted.", "AbortError")
+      );
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(
+      () => controller.abort(),
+      options.timeoutMs ?? 2_000,
     );
-    if (!response.ok) return { status: response.status, rows: null };
-    const payload: unknown = await response.json().catch(() => undefined);
-    return { status: response.status, rows: readModelRows(payload) };
-  } catch {
-    return { status: null, rows: null };
-  } finally {
-    clearTimeout(timer);
+    const signal = options.signal
+      ? AbortSignal.any([controller.signal, options.signal])
+      : controller.signal;
+    let status: number | null = null;
+    let retryAfterMs: number | undefined;
+    try {
+      const response = await fetcher(targetUrl, {
+        method: "GET",
+        headers,
+        signal,
+      });
+      status = response.status;
+      if (response.ok) {
+        const payload: unknown = await response.json().catch(() => undefined);
+        return { status: response.status, rows: readModelRows(payload) };
+      }
+      retryAfterMs = isRetryableStatus(response.status)
+        ? retryAfterFromHeaders(response.headers)
+        : undefined;
+      await response.body?.cancel().catch(() => undefined);
+    } catch (error) {
+      if (options.signal?.aborted) {
+        throw options.signal.reason ?? error;
+      }
+      status = null;
+    } finally {
+      clearTimeout(timer);
+    }
+    const retryable = status === null || isRetryableStatus(status);
+    if (!retryable || attempt >= maxRetries) {
+      return { status, rows: null };
+    }
+    const delayMs = computeBackoffDelayMs(attempt, options.retry, retryAfterMs);
+    await sleep(delayMs, options.signal);
   }
 }
 

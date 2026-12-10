@@ -13,7 +13,9 @@ import {
   type SkippedModel,
 } from "./errors";
 import { createProviderAdapter } from "./factory";
+import { redactSecrets } from "./redact";
 import type { ModelProviderRegistry } from "./registry";
+import type { RetryPolicy } from "./retry";
 
 export interface ModelRequirements {
   tools?: boolean;
@@ -30,6 +32,7 @@ export interface ModelSelection {
 export interface ModelRouterOptions {
   adapterFactory?: AdapterFactory;
   adapterOptions?: AdapterOptions;
+  retry?: RetryPolicy;
   now?: () => number;
 }
 
@@ -44,6 +47,7 @@ export class ModelRouter {
   private readonly cooldowns = new Map<string, number>();
   private readonly adapterFactory: AdapterFactory;
   private readonly adapterOptions: AdapterOptions;
+  private readonly retry: RetryPolicy | undefined;
   private readonly now: () => number;
 
   constructor(
@@ -55,6 +59,7 @@ export class ModelRouter {
       registry.adapterFactory ??
       createProviderAdapter;
     this.adapterOptions = options.adapterOptions ?? {};
+    this.retry = options.retry ?? options.adapterOptions?.retry;
     this.now = options.now ?? Date.now;
   }
 
@@ -152,9 +157,15 @@ export class ModelRouter {
     const provider = this.registry.getProvider(model.providerId);
     if (!provider)
       throw new Error(`Provider "${model.providerId}" is not configured.`);
+    const combinedSignal =
+      signal && this.adapterOptions.signal
+        ? AbortSignal.any([this.adapterOptions.signal, signal])
+        : (signal ?? this.adapterOptions.signal);
     return this.adapterFactory(provider, {
       env: this.registry.getProviderEnvironment(provider.id),
       ...this.adapterOptions,
+      ...(this.retry ? { retry: this.retry } : {}),
+      ...(combinedSignal ? { signal: combinedSignal } : {}),
       ...(signal
         ? {
             fetch: (url, init) =>
@@ -182,7 +193,7 @@ export class ModelRouter {
           });
     attempts.push({
       modelId: model.id,
-      error: providerError.message,
+      error: redactSecrets(providerError.message),
     });
     if (providerError.retryable) {
       this.cooldowns.set(
@@ -260,13 +271,16 @@ export class ModelRouter {
   async *stream(
     request: ChatRequest,
     selection: ModelSelection = {},
+    signal?: AbortSignal,
   ): AsyncGenerator<StreamEvent> {
+    signal?.throwIfAborted();
     const { models, skipped } = this.candidates(selection);
     if (!models.length) throw this.noModelAvailable(skipped, []);
 
     const attempts: RoutingAttempt[] = [];
     let timedOut = false;
     for (const model of models) {
+      signal?.throwIfAborted();
       const cooling = this.cooldownSkip(model);
       if (cooling) {
         skipped.push(cooling);
@@ -274,10 +288,11 @@ export class ModelRouter {
       }
       let emitted = false;
       try {
-        for await (const event of this.adapterFor(model).stream(
+        for await (const event of this.adapterFor(model, signal).stream(
           request,
           model,
         )) {
+          signal?.throwIfAborted();
           emitted = true;
           if (event.type === "done") {
             yield {
@@ -290,6 +305,7 @@ export class ModelRouter {
         }
         return;
       } catch (error) {
+        signal?.throwIfAborted();
         const providerError = this.handleProviderError(model, error, attempts);
         timedOut = providerError.timedOut;
         if (!providerError.retryable || emitted) throw providerError;

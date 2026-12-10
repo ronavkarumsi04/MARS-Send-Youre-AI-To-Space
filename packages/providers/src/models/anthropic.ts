@@ -11,7 +11,7 @@ import type { AdapterOptions, ProviderAdapter } from "./adapter-types";
 import { ProviderError } from "./errors";
 import {
   asObject,
-  assertOk,
+  assertOkResponse,
   hasErrorEnvelope,
   type JsonObject,
   parseSseJson,
@@ -27,6 +27,7 @@ import {
   unexpectedResponseShape,
   usageFrom,
 } from "./http";
+import { computeBackoffDelayMs, sleepWithSignal, withRetry } from "./retry";
 
 function contentText(
   content: string | { type: "text"; text: string }[],
@@ -128,6 +129,11 @@ export function createAnthropicAdapter(
 
   function send(body: JsonObject, accept: string) {
     const headers = new Headers(provider.headers);
+    for (const [name, value] of Object.entries(options.headers ?? {})) {
+      const lower = name.toLowerCase();
+      if (lower === "authorization" || lower === "x-api-key") continue;
+      headers.set(name, value);
+    }
     headers.set("Content-Type", "application/json");
     headers.set("Accept", accept);
     headers.set("anthropic-version", "2023-06-01");
@@ -140,22 +146,32 @@ export function createAnthropicAdapter(
       headers,
       body,
       timeoutMs,
+      ...(options.signal ? { signal: options.signal } : {}),
     });
   }
 
-  async function complete(
+  async function completeOnce(
     request: ChatRequest,
     model: ModelConfig,
   ): Promise<ChatResponse> {
-    const { response, signal, cleanup } = await send(
+    const { response, signal, callerSignal, cleanup } = await send(
       anthropicRequestBody(request, model, false),
       "application/json",
     );
     try {
-      assertOk(provider.id, response);
-      const payload = await readJson(provider.id, response, signal);
+      await assertOkResponse(provider.id, response, provider.apiKeyEnv);
+      const payload = await readJson(
+        provider.id,
+        response,
+        signal,
+        callerSignal,
+      );
       if (hasErrorEnvelope(payload)) {
-        throw providerEnvelopeError(provider.id, asObject(payload.error));
+        throw providerEnvelopeError(
+          provider.id,
+          asObject(payload.error),
+          provider.apiKeyEnv,
+        );
       }
       const contentBlocks = payload.content;
       const stopReason = payload.stop_reason;
@@ -207,133 +223,191 @@ export function createAnthropicAdapter(
     }
   }
 
+  function complete(
+    request: ChatRequest,
+    model: ModelConfig,
+  ): Promise<ChatResponse> {
+    return withRetry(() => completeOnce(request, model), {
+      ...(options.retry ? { policy: options.retry } : {}),
+      ...(options.signal ? { signal: options.signal } : {}),
+    });
+  }
+
   async function* stream(
     request: ChatRequest,
     model: ModelConfig,
   ): AsyncGenerator<StreamEvent> {
-    const { response, cleanup, signal } = await send(
-      anthropicRequestBody(request, model, true),
-      "text/event-stream",
-    );
-    try {
-      assertOk(provider.id, response);
-      const body = streamBody(provider.id, response);
+    const bodyPayload = anthropicRequestBody(request, model, true);
+    const maxRetries = Math.max(0, Math.floor(options.retry?.maxRetries ?? 0));
+    const sleep = options.retry?.sleep ?? sleepWithSignal;
 
-      let content = "";
-      let finishReason: string | null = null;
-      let responseModel = model.model;
-      let inputTokens: number | undefined;
-      let outputTokens: number | undefined;
+    for (let attempt = 0; ; attempt += 1) {
+      if (options.signal?.aborted) {
+        throw (
+          options.signal.reason ??
+          new DOMException("The operation was aborted.", "AbortError")
+        );
+      }
       let emittedContent = false;
-      let messageStopped = false;
-      const partialTools = new Map<
-        number,
-        { id: unknown; name: unknown; input: unknown; partialJson: string }
-      >();
-
       try {
-        for await (const frame of readSseFrames(body)) {
-          const payload = parseSseJson(provider.id, frame.data);
-          const eventType =
-            frame.event ||
-            (typeof payload.type === "string" ? payload.type : "");
-          if (eventType === "error" || hasErrorEnvelope(payload)) {
-            throw providerEnvelopeError(
+        const { response, cleanup, signal, callerSignal } = await send(
+          bodyPayload,
+          "text/event-stream",
+        );
+        try {
+          await assertOkResponse(provider.id, response, provider.apiKeyEnv);
+          const body = streamBody(provider.id, response);
+
+          let content = "";
+          let finishReason: string | null = null;
+          let responseModel = model.model;
+          let inputTokens: number | undefined;
+          let outputTokens: number | undefined;
+          let messageStopped = false;
+          const partialTools = new Map<
+            number,
+            { id: unknown; name: unknown; input: unknown; partialJson: string }
+          >();
+
+          try {
+            for await (const frame of readSseFrames(body)) {
+              const payload = parseSseJson(provider.id, frame.data);
+              const eventType =
+                frame.event ||
+                (typeof payload.type === "string" ? payload.type : "");
+              if (eventType === "error" || hasErrorEnvelope(payload)) {
+                throw providerEnvelopeError(
+                  provider.id,
+                  asObject(payload.error ?? payload),
+                  provider.apiKeyEnv,
+                );
+              }
+
+              if (eventType === "message_start") {
+                const message = asObject(payload.message);
+                if (typeof message.model === "string")
+                  responseModel = message.model;
+                inputTokens =
+                  tokenCount(asObject(message.usage).input_tokens) ??
+                  inputTokens;
+              } else if (eventType === "content_block_start") {
+                const index =
+                  typeof payload.index === "number" ? payload.index : 0;
+                const block = asObject(payload.content_block);
+                if (block.type === "text" && typeof block.text === "string") {
+                  content += block.text;
+                  emittedContent = true;
+                  yield { type: "text-delta", text: block.text };
+                } else if (block.type === "tool_use") {
+                  partialTools.set(index, {
+                    id: block.id,
+                    name: block.name,
+                    input: block.input,
+                    partialJson: "",
+                  });
+                }
+              } else if (eventType === "content_block_delta") {
+                const index =
+                  typeof payload.index === "number" ? payload.index : 0;
+                const delta = asObject(payload.delta);
+                if (
+                  delta.type === "text_delta" &&
+                  typeof delta.text === "string"
+                ) {
+                  content += delta.text;
+                  emittedContent = true;
+                  yield { type: "text-delta", text: delta.text };
+                } else if (
+                  delta.type === "input_json_delta" &&
+                  typeof delta.partial_json === "string"
+                ) {
+                  const tool = partialTools.get(index);
+                  if (tool) tool.partialJson += delta.partial_json;
+                }
+              } else if (eventType === "message_delta") {
+                const delta = asObject(payload.delta);
+                if (typeof delta.stop_reason === "string")
+                  finishReason = delta.stop_reason;
+                outputTokens =
+                  tokenCount(asObject(payload.usage).output_tokens) ??
+                  outputTokens;
+              } else if (eventType === "message_stop") {
+                messageStopped = true;
+                break;
+              }
+            }
+          } catch (cause) {
+            if (callerSignal?.aborted) {
+              throw callerSignal.reason ?? cause;
+            }
+            throw streamFailure(
               provider.id,
-              asObject(payload.error ?? payload),
+              cause,
+              emittedContent,
+              signal.aborted,
             );
           }
 
-          if (eventType === "message_start") {
-            const message = asObject(payload.message);
-            if (typeof message.model === "string")
-              responseModel = message.model;
-            inputTokens =
-              tokenCount(asObject(message.usage).input_tokens) ?? inputTokens;
-          } else if (eventType === "content_block_start") {
-            const index = typeof payload.index === "number" ? payload.index : 0;
-            const block = asObject(payload.content_block);
-            if (block.type === "text" && typeof block.text === "string") {
-              content += block.text;
-              emittedContent = true;
-              yield { type: "text-delta", text: block.text };
-            } else if (block.type === "tool_use") {
-              partialTools.set(index, {
-                id: block.id,
-                name: block.name,
-                input: block.input,
-                partialJson: "",
-              });
-            }
-          } else if (eventType === "content_block_delta") {
-            const index = typeof payload.index === "number" ? payload.index : 0;
-            const delta = asObject(payload.delta);
-            if (delta.type === "text_delta" && typeof delta.text === "string") {
-              content += delta.text;
-              emittedContent = true;
-              yield { type: "text-delta", text: delta.text };
-            } else if (
-              delta.type === "input_json_delta" &&
-              typeof delta.partial_json === "string"
-            ) {
-              const tool = partialTools.get(index);
-              if (tool) tool.partialJson += delta.partial_json;
-            }
-          } else if (eventType === "message_delta") {
-            const delta = asObject(payload.delta);
-            if (typeof delta.stop_reason === "string")
-              finishReason = delta.stop_reason;
-            outputTokens =
-              tokenCount(asObject(payload.usage).output_tokens) ?? outputTokens;
-          } else if (eventType === "message_stop") {
-            messageStopped = true;
-            break;
+          if (!messageStopped) {
+            throw new ProviderError(
+              provider.id,
+              "Provider stream ended prematurely before message_stop.",
+              { code: "stream_error", retryable: !emittedContent },
+            );
           }
+
+          const toolCalls: ChatToolCall[] = [];
+          for (const [, tool] of [...partialTools.entries()].sort(
+            ([left], [right]) => left - right,
+          )) {
+            const toolCall = requireToolCall(
+              {
+                id: tool.id,
+                name: tool.name,
+                arguments: tool.partialJson
+                  ? parseToolArguments(tool.partialJson, provider.id)
+                  : tool.input,
+              },
+              provider.id,
+            );
+            toolCalls.push(toolCall);
+            emittedContent = true;
+            yield { type: "tool-call", toolCall };
+          }
+          yield {
+            type: "done",
+            response: {
+              content,
+              toolCalls,
+              finishReason,
+              ...(inputTokens !== undefined && outputTokens !== undefined
+                ? { usage: { inputTokens, outputTokens } }
+                : {}),
+              model: responseModel,
+              providerId: provider.id,
+            },
+          };
+          return;
+        } finally {
+          cleanup();
         }
-      } catch (cause) {
-        throw streamFailure(provider.id, cause, emittedContent, signal.aborted);
-      }
-
-      if (!messageStopped) {
-        throw new ProviderError(
-          provider.id,
-          "Provider stream ended prematurely before message_stop.",
-          { retryable: !emittedContent },
+      } catch (error) {
+        if (options.signal?.aborted) {
+          throw options.signal.reason ?? error;
+        }
+        const canRetry =
+          !emittedContent &&
+          attempt < maxRetries &&
+          error instanceof ProviderError &&
+          error.retryable;
+        if (!canRetry) throw error;
+        const delayMs = computeBackoffDelayMs(
+          attempt,
+          options.retry,
+          error.retryAfterMs,
         );
+        await sleep(delayMs, options.signal);
       }
-
-      const toolCalls: ChatToolCall[] = [];
-      for (const [, tool] of [...partialTools.entries()].sort(
-        ([left], [right]) => left - right,
-      )) {
-        const toolCall = requireToolCall(
-          {
-            id: tool.id,
-            name: tool.name,
-            arguments: tool.partialJson
-              ? parseToolArguments(tool.partialJson, provider.id)
-              : tool.input,
-          },
-          provider.id,
-        );
-        toolCalls.push(toolCall);
-        yield { type: "tool-call", toolCall };
-      }
-      yield {
-        type: "done",
-        response: {
-          content,
-          toolCalls,
-          finishReason,
-          ...(inputTokens !== undefined && outputTokens !== undefined
-            ? { usage: { inputTokens, outputTokens } }
-            : {}),
-          model: responseModel,
-          providerId: provider.id,
-        },
-      };
-    } finally {
-      cleanup();
     }
   }
 

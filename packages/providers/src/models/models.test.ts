@@ -651,7 +651,11 @@ test("router falls back after 429, retains retry-after cooldown, and records the
       "Fallback after 1 retryable provider failure(s).",
     );
     expect(result.routing.attempts).toEqual([
-      { modelId: "first", error: "Provider returned HTTP 429." },
+      {
+        modelId: "first",
+        error:
+          'Provider "a" rate limit exceeded (HTTP 429) (retry after 2s): wait before retrying or switch models.',
+      },
     ]);
     expect(retryableProviderRequests).toBe(1);
     expect(fallbackRequests).toBe(1);
@@ -717,7 +721,8 @@ test("router reports cooled-down providers as skipped in complete and stream", a
         { modelId: "first-retry", reason: cooling },
         {
           modelId: "first",
-          reason: "Provider attempt failed: Provider returned HTTP 429.",
+          reason:
+            'Provider attempt failed: Provider "a" rate limit exceeded (HTTP 429) (retry after 2s): wait before retrying or switch models.',
         },
       ],
     });

@@ -8,8 +8,11 @@ import {
 import {
   type ModelProviderRegistry,
   ModelRouter,
+  NoModelAvailableError,
   type OpenAICompatibleChatRequest,
   ProviderError,
+  type RetryPolicy,
+  redactSecrets,
 } from "@mars/providers";
 import {
   type AssistantMessage,
@@ -206,6 +209,15 @@ export function toChatRequest(
 
 export const DEFAULT_MODEL_REQUEST_TIMEOUT_MS = 60_000;
 
+export const DEFAULT_EXECUTION_RETRY_POLICY: Required<
+  Pick<RetryPolicy, "maxRetries" | "baseDelayMs" | "maxDelayMs" | "jitterRatio">
+> = {
+  maxRetries: 2,
+  baseDelayMs: 250,
+  maxDelayMs: 5_000,
+  jitterRatio: 0.25,
+};
+
 /** Why a model request failed, so a timeout is never reported as a generic error. */
 export type ModelFailureCode =
   | "budget_exhausted"
@@ -224,6 +236,8 @@ export interface ModelBridgeOptions {
   env?: Record<string, string | undefined>;
   fetch?: (input: string, init?: RequestInit) => Promise<Response>;
   signal: AbortSignal;
+  /** Retry policy for transient provider errors; defaults to bounded exponential backoff. */
+  retry?: RetryPolicy;
   onFailure?(code: ModelFailureCode): void;
   /** OpenAI-compatible sampling seed forwarded on every request (non-negative safe integer). */
   seed?: number;
@@ -318,22 +332,25 @@ export function createModelBridge(options: ModelBridgeOptions) {
         if (streamOptions?.signal) signals.push(streamOptions.signal);
         const signal = AbortSignal.any(signals);
         signal.throwIfAborted();
+        const remainingDeadlineMs = Math.max(1, ledger.deadline - Date.now());
         const requestTimeoutMs = Math.min(
           selected.requestTimeoutMs ?? DEFAULT_MODEL_REQUEST_TIMEOUT_MS,
-          Math.max(1, ledger.deadline - Date.now()),
+          remainingDeadlineMs,
         );
+        const baseRetry = options.retry ?? DEFAULT_EXECUTION_RETRY_POLICY;
+        const effectiveRetry: RetryPolicy = {
+          ...baseRetry,
+          maxDelayMs: Math.min(
+            baseRetry.maxDelayMs ?? DEFAULT_EXECUTION_RETRY_POLICY.maxDelayMs,
+            remainingDeadlineMs,
+          ),
+        };
         const router = new ModelRouter(options.registry, {
+          retry: effectiveRetry,
           adapterOptions: {
             ...(options.env ? { env: options.env } : {}),
             timeoutMs: requestTimeoutMs,
-            fetch: (input, init) =>
-              (options.fetch ?? fetch)(input, {
-                ...init,
-                signal: AbortSignal.any([
-                  signal,
-                  ...(init?.signal ? [init.signal] : []),
-                ]),
-              }),
+            ...(options.fetch ? { fetch: options.fetch } : {}),
           },
         });
         let textIndex = -1;
@@ -346,10 +363,14 @@ export function createModelBridge(options: ModelBridgeOptions) {
           maxTokens,
           ...(options.seed !== undefined ? { seed: options.seed } : {}),
         };
-        for await (const event of router.stream(routed, {
-          model: selected.id,
-          require: { tools: !!context.tools?.length },
-        })) {
+        for await (const event of router.stream(
+          routed,
+          {
+            model: selected.id,
+            require: { tools: !!context.tools?.length },
+          },
+          signal,
+        )) {
           signal.throwIfAborted();
           if (event.type === "text-delta") {
             if (textIndex < 0) {
@@ -494,12 +515,22 @@ export function createModelBridge(options: ModelBridgeOptions) {
                   ? "provider_timeout"
                   : "provider_error",
           );
-        output.errorMessage =
-          error instanceof ExecutionLimitError || error instanceof ProviderError
+        const providerEnv = options.registry.getProviderEnvironment(
+          selected.providerId,
+        );
+        const secretValues = [
+          ...Object.values(providerEnv),
+          ...(options.env ? Object.values(options.env) : []),
+        ];
+        const rawErrorMessage =
+          error instanceof ExecutionLimitError ||
+          error instanceof ProviderError ||
+          error instanceof NoModelAvailableError
             ? error.message
             : output.stopReason === "aborted"
               ? "Task execution cancelled."
               : "Model execution failed.";
+        output.errorMessage = redactSecrets(rawErrorMessage, secretValues);
         stream.push({
           type: "error",
           reason: output.stopReason,

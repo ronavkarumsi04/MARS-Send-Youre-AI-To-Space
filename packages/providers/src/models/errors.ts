@@ -1,6 +1,22 @@
 import type { RoutingAttempt } from "@mars/contracts";
+import { redactSecrets } from "./redact";
+
+export type ProviderErrorCode =
+  | "invalid_api_key"
+  | "forbidden"
+  | "rate_limit"
+  | "quota_exceeded"
+  | "unreachable"
+  | "timeout"
+  | "bad_request"
+  | "not_found"
+  | "server_error"
+  | "invalid_response"
+  | "stream_error"
+  | "unknown";
 
 export interface ProviderErrorOptions {
+  code?: ProviderErrorCode;
   status?: number;
   retryable: boolean;
   retryAfterMs?: number;
@@ -12,6 +28,7 @@ export interface ProviderErrorOptions {
 
 export class ProviderError extends Error {
   readonly providerId: string;
+  readonly code: ProviderErrorCode;
   readonly status: number | undefined;
   readonly retryable: boolean;
   readonly retryAfterMs: number | undefined;
@@ -23,9 +40,10 @@ export class ProviderError extends Error {
     message: string,
     options: ProviderErrorOptions,
   ) {
-    super(message, { cause: options.cause });
+    super(redactSecrets(message), { cause: options.cause });
     this.name = "ProviderError";
     this.providerId = providerId;
+    this.code = options.code ?? "unknown";
     this.status = options.status;
     this.retryable = options.retryable;
     this.retryAfterMs = options.retryAfterMs;
@@ -52,13 +70,23 @@ export class NoModelAvailableError extends Error {
     timedOut = false,
     definitelyNoGeneration = attempts.length === 0,
   ) {
-    const details = skipped.length
-      ? skipped.map(({ modelId, reason }) => `${modelId}: ${reason}`).join("; ")
+    const sanitizedSkipped = skipped.map(({ modelId, reason }) => ({
+      modelId,
+      reason: redactSecrets(reason),
+    }));
+    const sanitizedAttempts = attempts.map(({ modelId, error }) => ({
+      modelId,
+      error: redactSecrets(error),
+    }));
+    const details = sanitizedSkipped.length
+      ? sanitizedSkipped
+          .map(({ modelId, reason }) => `${modelId}: ${reason}`)
+          .join("; ")
       : "no candidates configured";
     super(`No model available (${details})`);
     this.name = "NoModelAvailableError";
-    this.skipped = skipped;
-    this.attempts = attempts;
+    this.skipped = sanitizedSkipped;
+    this.attempts = sanitizedAttempts;
     this.timedOut = timedOut;
     this.definitelyNoGeneration = definitelyNoGeneration;
   }
