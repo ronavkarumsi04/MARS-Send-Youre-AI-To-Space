@@ -465,6 +465,7 @@ async function runMars(
   const driver = MARS_EDIT_FORMAT_DRIVERS[format];
   const { tools, files } = workspaceTools(workspace);
   const editTools = new Set(driver.editTools);
+  if (input.simpleEdits) editTools.add("mars_delete");
   let editCalls = 0;
   let editFailures = 0;
   let wroteFile = false;
@@ -481,6 +482,10 @@ async function runMars(
       ...tools,
       ...(input.simpleEdits
         ? {
+            async remove(path: string) {
+              await files.remove(path);
+              wroteFile = true;
+            },
             async read(path: string, toolName?: "mars_edit" | "mars_replace") {
               const content = await tools.read(path, toolName);
               if (!toolName) readPaths.add(path);

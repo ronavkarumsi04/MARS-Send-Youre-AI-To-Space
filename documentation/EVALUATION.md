@@ -667,7 +667,8 @@ budget if it finishes with a text response without using an edit tool.
 For OpenAI-compatible providers, `require_tool_on_retry` also retries
 output-capped text responses and requires a tool call on the first request of
 the follow-up; subsequent requests can finish naturally.
-Set `simple_edits` to use exact-text `mars_replace` and `mars_write`, cap
+Set `simple_edits` to use exact-text `mars_replace`, `mars_write`, and file-only
+`mars_delete`, cap
 read and search replies to 3 KiB, and accept one explicitly addressed code
 fence (a whole file or exact SEARCH/REPLACE blocks) when no edit succeeded.
 An address may be omitted for SEARCH/REPLACE or a `whole-file` fence only

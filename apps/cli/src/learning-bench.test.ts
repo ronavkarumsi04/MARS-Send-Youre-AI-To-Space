@@ -173,6 +173,84 @@ test("learning offline specialist verifies added and deleted files byte for byte
   });
 });
 
+function stream(delta: object, finish = "stop") {
+  return new Response(
+    `data: ${JSON.stringify({ choices: [{ delta, finish_reason: finish }] })}\n\ndata: [DONE]\n\n`,
+    { headers: { "content-type": "text/event-stream" } },
+  );
+}
+
+test("simple learning edits can delete a pinned file in both arms", async () => {
+  const { repo, suite } = await setup(true);
+  const binding = await scriptedModelRegistry(join(repo, "binding"));
+  const trial = () => {
+    let turn = 0;
+    return {
+      ...binding,
+      fetch: async (_url: string, init?: RequestInit) => {
+        const { tools } = JSON.parse(String(init?.body));
+        expect(
+          tools.some(
+            (t: { function: { name: string } }) =>
+              t.function.name === "mars_delete",
+          ),
+        ).toBe(true);
+        const call = [
+          ["mars_delete", { path: "gone.ts" }],
+          [
+            "mars_write",
+            { path: "a.ts", content: "export const count = 1;\n" },
+          ],
+          [
+            "mars_write",
+            { path: "new.ts", content: "\uFEFFexport const newCount = 1;" },
+          ],
+        ][turn++];
+        if (!call) return stream({ content: "Done." });
+        return stream(
+          {
+            tool_calls: [
+              {
+                index: 0,
+                id: `edit-${turn}`,
+                type: "function",
+                function: { name: call[0], arguments: JSON.stringify(call[1]) },
+              },
+            ],
+          },
+          "tool_calls",
+        );
+      },
+    };
+  };
+  const report = await runLearningBenchmark({
+    suite,
+    outDir: join(repo, "out"),
+    mode: "offline",
+    plan: {
+      schema: "mars.learning-plan/v1",
+      suite_sha256: suite.sha256,
+      seed: "test",
+      simple_edits: true,
+      budget_per_task: {
+        max_tokens: 100_000,
+        max_usd: 1,
+        max_duration_ms: 30_000,
+      },
+      max_total_usd: 2,
+      arms: {
+        baseline: { model: binding.modelId },
+        specialist: { model: binding.modelId, lineage_sha256: "0".repeat(64) },
+      },
+    },
+    bindings: { baseline: trial(), specialist: trial() },
+  });
+  expect(report.tasks[0]?.outcomes).toMatchObject({
+    baseline: { solved: true, edit_failures: 0 },
+    specialist: { solved: true, edit_failures: 0 },
+  });
+}, 60_000);
+
 test("simple learning edits cap reads, retry rejected fences, and verify both fallback formats", async () => {
   const padding = Array.from(
     { length: 200 },
@@ -180,11 +258,6 @@ test("simple learning edits cap reads, retry rejected fences, and verify both fa
   ).join("");
   const { repo, suite } = await setup(false, undefined, padding);
   const binding = await scriptedModelRegistry(join(repo, "binding"));
-  const stream = (delta: object, finish = "stop") =>
-    new Response(
-      `data: ${JSON.stringify({ choices: [{ delta, finish_reason: finish }] })}\n\ndata: [DONE]\n\n`,
-      { headers: { "content-type": "text/event-stream" } },
-    );
   const trial = (whole: boolean) => {
     let turn = 0;
     return {

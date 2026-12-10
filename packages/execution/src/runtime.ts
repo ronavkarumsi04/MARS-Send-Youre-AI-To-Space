@@ -148,6 +148,14 @@ const TOOLS = {
     loadMode: "essential" as const,
     parameters: defineSchema({ path: "string", content: "string" }),
   },
+  mars_delete: {
+    name: "mars_delete",
+    label: "Delete workspace file",
+    description:
+      "Delete one existing file by its relative path inside the isolated task workspace. Cannot delete directories.",
+    loadMode: "essential" as const,
+    parameters: defineSchema({ path: "string" }),
+  },
   mars_apply_patch: {
     name: "mars_apply_patch",
     label: "Apply a patch to workspace files",
@@ -310,6 +318,7 @@ const ledgerSchema = z
   .strict();
 
 export interface RuntimeTools {
+  remove?(path: string): Promise<void>;
   grep?(request: WorkspaceSearchRequest): Promise<WorkspaceSearchResult>;
   read(
     path: string,
@@ -1124,6 +1133,9 @@ export async function openRuntimeSession(options: RuntimeSessionOptions) {
     ...(watch ? watchTools(deps, watch) : []),
     ...(knowledgeGraph ? knowledgeGraphTools(deps, knowledgeGraph) : []),
     ...(approvals.write ? [writeTool(deps, options.tools)] : []),
+    ...(approvals.write && options.tools.remove
+      ? [deleteTool(deps, options.tools.remove)]
+      : []),
     // A patch reads workspace files before writing them, so the tool needs
     // both approvals.
     ...(approvals.write && approvals.read
@@ -2443,6 +2455,24 @@ function writeTool({ checkTool }: ToolDeps, tools: RuntimeTools): CustomTool {
       return toolResult(
         `Wrote ${bytes.length} bytes to the isolated workspace.`,
       );
+    },
+  };
+}
+
+function deleteTool(
+  { checkTool }: ToolDeps,
+  remove: NonNullable<RuntimeTools["remove"]>,
+): CustomTool {
+  return {
+    ...TOOLS.mars_delete,
+    async execute(_id, params, _update, _ctx, signal) {
+      await checkTool("write", signal);
+      const { path } = z
+        .object({ path: z.string().min(1).max(4096) })
+        .strict()
+        .parse(params);
+      await remove(path);
+      return toolResult("Deleted file from the isolated workspace.");
     },
   };
 }
