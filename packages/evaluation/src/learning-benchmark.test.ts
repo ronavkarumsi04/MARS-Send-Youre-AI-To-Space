@@ -35,6 +35,29 @@ test("an unnamed fence only edits the single file the model read", async () => {
   expect(writes).toEqual(["b.ts"]);
 });
 
+test("an unnamed diff never overwrites the one file read", async () => {
+  const write = spyOn({ write: async () => {} }, "write");
+  const tools = {
+    read: async () => new TextEncoder().encode("old\n"),
+    write,
+  };
+  for (const [tag, body] of [
+    ["diff", "-old\n+new"],
+    ["patch", "-old\n+new"],
+    ["", "--- a/a.txt\n+++ b/a.txt\n-old\n+new"],
+    ["whole-file", "@@ -1 +1 @@\n-old\n+new"],
+    ["text", "*** Begin Patch\n*** Delete File: a.txt\n*** End Patch"],
+  ] as const) {
+    const reply = `\`\`\`${tag}\n${body}\n\`\`\``;
+    await expect(
+      applySimpleEdit(reply, new Set(["a.txt"]), tools),
+    ).rejects.toThrow(
+      "Diff and patch fences cannot be used as whole-file edits",
+    );
+  }
+  expect(write).not.toHaveBeenCalled();
+});
+
 test("whole-file fences preserve existing EOF and CRLF conventions", async () => {
   const file = "a.txt";
   for (const [before, expected] of [

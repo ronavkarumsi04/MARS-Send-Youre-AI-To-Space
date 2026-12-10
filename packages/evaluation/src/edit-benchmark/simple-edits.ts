@@ -6,6 +6,9 @@ const opening = /^\s*<{4,}\s*SEARCH\s*$/i;
 const separator = /^\s*={4,}\s*$/;
 const closing = /^\s*>{4,}\s*REPLACE\s*$/i;
 const escaped = /^`(.+)`$/;
+const patchTag = /^(?:diff|patch|udiff)(?:\s|$)/i;
+const patchMarkers =
+  /^(?:diff --(?:git|cc|combined)\s|@@(?:@?\s|$)|\*\*\* Begin Patch\s*$|---[ \t][^\r\n]+\r?\n\+\+\+[ \t])/m;
 
 function replaceBlocks(current: string, body: string): string {
   const eol = current.includes("\r\n") ? "\r\n" : "\n";
@@ -72,6 +75,7 @@ export async function applySimpleEdit(
       path: path?.replace(escaped, "$1"),
       body,
       isReplace,
+      isPatch: patchTag.test(info) || (!isReplace && patchMarkers.test(body)),
       explicit: Boolean(path || /^whole-file$/i.test(info) || isReplace),
     });
   }
@@ -83,6 +87,10 @@ export async function applySimpleEdit(
   if (edits.length !== 1) throw new Error("Provide one edit fence per reply.");
   const edit = edits[0];
   if (!edit) return false;
+  if (!edit.path && edit.isPatch)
+    throw new Error(
+      "Diff and patch fences cannot be used as whole-file edits. Send a fenced SEARCH/REPLACE block with path= or the complete file contents without diff markers.",
+    );
   const path =
     edit.path ?? (readPaths.size === 1 ? [...readPaths][0] : undefined);
   if (!path)
