@@ -358,12 +358,10 @@ export function createDesktopUI(host: DesktopHost) {
     if (s) {
       s.draft = draft;
       save();
-    } else if (sessionId === undefined && page === "home") {
+    } else if (sessionId === undefined && page === "home" && draft) {
       // The live new-session composer has no local session yet; keep its draft
-      // per bot. Only touch the cache while the composer is on screen: after
-      // selectBot clears `draft` the cache already holds the stashed text.
-      if (draft) composerDrafts.set(botId, draft);
-      else composerDrafts.delete(botId);
+      // per bot. Entries are consumed when restored, so they never go stale.
+      composerDrafts.set(botId, draft);
     }
   }
   function navigate(next: Page) {
@@ -388,7 +386,9 @@ export function createDesktopUI(host: DesktopHost) {
     botId = id;
     selectedBotId = undefined;
     sessionId = undefined;
-    draft = composerDrafts.get(id) ?? "";
+    const stashed = composerDrafts.get(id);
+    composerDrafts.delete(id);
+    draft = stashed ?? "";
     events = [];
     payloadCache.clear();
     modelChoice = "default";
@@ -952,7 +952,6 @@ export function createDesktopUI(host: DesktopHost) {
     render();
     try {
       if (mode === "task") validateModel();
-      const fresh = localSession() === undefined;
       const s = makeLocal();
       if (mode === "chat" && host.marsAssistant && chatWorkspace) {
         const prompt = taskPrompt(activeBot(), text);
@@ -980,7 +979,6 @@ export function createDesktopUI(host: DesktopHost) {
         chatWorkspace = r.workspace;
         draft = "";
         s.draft = "";
-        if (fresh) composerDrafts.delete(botId);
         chatConsent = false;
       } else if (host.marsWorkbench && description) {
         if (!s.taskId) {
@@ -1014,7 +1012,6 @@ export function createDesktopUI(host: DesktopHost) {
           tasks.unshift(r.result);
           s.draft = "";
           draft = "";
-          if (fresh) composerDrafts.delete(botId);
           save();
         }
         await startTask();
