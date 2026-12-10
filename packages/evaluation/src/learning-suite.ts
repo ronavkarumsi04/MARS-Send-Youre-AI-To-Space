@@ -129,7 +129,7 @@ export async function loadLearningSuite(file: string, repo: string) {
       .trim();
     const created = new Date(Number(committedAt) * 1000)
       .toISOString()
-      .split("T")[0];
+      .slice(0, 10);
     const before = new Map<string, Uint8Array>();
     const after = new Map<string, Uint8Array>();
     const changes = [];
