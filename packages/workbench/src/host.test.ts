@@ -494,6 +494,7 @@ async function fixture(editFormat?: "hashline" | "replace" | "apply_patch") {
     > & {
       canExecute?: boolean;
       workspaceOverrides?: Partial<WorkspaceHost>;
+      onInstruction?: (instruction: string) => void;
     } = {},
   ) =>
     createWorkbenchHost({
@@ -564,6 +565,7 @@ async function fixture(editFormat?: "hashline" | "replace" | "apply_patch") {
             )
               throw new Error("Invalid task instruction.");
             instructions.push(instruction);
+            extras.onInstruction?.(instruction);
             return outcome.promise;
           },
           async steer(instruction: string) {
@@ -6883,6 +6885,7 @@ async function hostCheckFixture() {
     overrides: Partial<WorkspaceHost> = {},
     sandbox = true,
     gitHandoff?: WorkbenchHostOptions["gitHandoff"],
+    onInstruction?: (instruction: string) => void,
   ) =>
     f.makeHost(
       undefined,
@@ -6894,6 +6897,7 @@ async function hostCheckFixture() {
       {
         checks: [definition],
         canExecute: true,
+        ...(onInstruction ? { onInstruction } : {}),
         ...(gitHandoff ? { gitHandoff } : {}),
         workspaceOverrides: {
           ...(sandbox ? { runCheck } : {}),
@@ -6938,12 +6942,13 @@ const runHostCheckTask = async (
   api: Awaited<ReturnType<typeof f.makeHost>>,
   taskId: string,
   sessionIndex: number,
+  write = true,
 ) => {
   await api.create(context(), task(taskId));
   await api.start(context(), {
     task_id: taskId,
     expected_revision: 0,
-    approvals: { read: true, write: true, execute: true },
+    approvals: { read: true, write, execute: true },
     required_checks: [{ kind: "host_test", check_id: "sum-test" }],
   });
   required(f.sessions[sessionIndex]).finish("completed");
@@ -6988,6 +6993,101 @@ test("host checks are advertised by id only and refused without execute approval
   await noSandbox.close();
 });
 
+test("repair gets compact redacted diagnostics and stops on the same failure", async () => {
+  const { f, host } = await hostCheckFixture();
+  let checks = 0;
+  const api = await host({
+    async runCheck(_context, workspace) {
+      checks++;
+      return {
+        workspace,
+        exit_code: 1,
+        stdout: new TextEncoder().encode(
+          `Expected: 3\nReceived: 1\n  at fn (${f.root}/tests/sum.test.ts:9:4)\n(fail) sum > adds numbers [${checks}ms]\n${"irrelevant progress\n".repeat(500)}`,
+        ),
+        stderr: new Uint8Array(),
+        timed_out: false,
+        cancelled: false,
+      };
+    },
+  });
+  const view = await runHostCheckTask(f, api, "task", 0);
+  const { instructions } = required(f.sessions[0]);
+  expect(instructions).toHaveLength(2);
+  expect(instructions[1]).toContain("sum > adds numbers");
+  expect(instructions[1]).toContain("tests/sum.test.ts:9:4");
+  expect(instructions[1]).toContain("Expected: 3");
+  expect(instructions[1]).toContain("Received: 1");
+  expect(instructions[1]).not.toContain(f.root);
+  expect(instructions[1]).not.toContain("irrelevant progress");
+  expect(checks).toBe(2);
+  expect(view.state).toBe("failed");
+  expect(new Set(view.records.map((record) => record.run_id)).size).toBe(2);
+  expect(await taskEvents(f, "task", "verification.repair")).toEqual([
+    { operation: "verification.repair", status: "repeated", attempts: 1 },
+  ]);
+  await api.close();
+});
+
+for (const protectedEdit of [false, true]) {
+  test(`rechecks the actual repair candidate (protected edit: ${protectedEdit})`, async () => {
+    const { f, host } = await hostCheckFixture();
+    const original = {
+      path: "src/sum.ts",
+      status: "modified" as const,
+      patch: "-a - b\n+a * b\n",
+    };
+    f.diffFiles = [original];
+    const fixed = {
+      path: protectedEdit ? "tests/sum.test.ts" : "src/sum.ts",
+      status: "modified" as const,
+      patch: "-a - b\n+a + b\n",
+    };
+    let checks = 0;
+    const api = await host(
+      {
+        async runCheck(_context, workspace) {
+          checks++;
+          return {
+            workspace,
+            exit_code: checks === 1 ? 1 : 0,
+            stdout: new TextEncoder().encode("Wrapper exited with a failure"),
+            stderr: new Uint8Array(),
+            timed_out: false,
+            cancelled: false,
+          };
+        },
+      },
+      true,
+      undefined,
+      (instruction) => {
+        if (instruction.startsWith("Host verification found failures"))
+          f.diffFiles = [fixed];
+      },
+    );
+    const view = await runHostCheckTask(f, api, "task", 0);
+    const { instructions } = required(f.sessions[0]);
+    expect(instructions).toHaveLength(2);
+    expect(instructions[1]).toContain("Wrapper exited with a failure");
+    expect(view.records[0]?.verdict).toBe("failed");
+    expect(view.records[0]?.patch_sha256).not.toBe(view.record?.patch_sha256);
+    if (protectedEdit) {
+      expect(view.state).toBe("failed");
+      expect(view.reasons.join(" ")).toContain("owned by host check");
+      expect(checks).toBe(1);
+    } else {
+      expect(view.state).toBe("verified");
+      expect(view.record?.patch_sha256).toBe(
+        createHash("sha256").update(fixed.patch).digest("hex"),
+      );
+      expect(checks).toBe(2);
+      f.diffFiles = [original];
+      expect((await api.verification(context(), "task")).state).toBe("failed");
+    }
+    await api.close();
+  });
+}
+
 test("a protected host check binds its verdict to the exact patch bytes; a failing exit, an owned-path edit, or a changed patch never reads as verified", async () => {
   const { f, runs, host, setExit, testFile } = await hostCheckFixture();
   const api = await host();
@@ -7025,7 +7125,7 @@ test("a protected host check binds its verdict to the exact patch bytes; a faili
   expect((await api.verification(context(), "task")).state).toBe("stale");
 
   setExit(1);
-  const failed = await runHostCheckTask(f, api, "task-2", 1);
+  const failed = await runHostCheckTask(f, api, "task-2", 1, false);
   expect(failed.state).toBe("failed");
   expect(failed.reasons.join(" ")).toContain("exited 1");
   expect(failed.record?.checks[0]?.reason).toBe("Host check sum-test exited 1");

@@ -1,4 +1,5 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { stripVTControlCharacters } from "node:util";
 import {
   REQUIRED_CHECK_DEFAULT_TIMEOUT_MS,
   type RequestContext,
@@ -15,7 +16,7 @@ import {
   type WorkspaceRef,
 } from "@mars/contracts";
 import type { RuntimeSession } from "@mars/execution";
-import type { DurableTaskStore } from "@mars/tasks";
+import { type DurableTaskStore, formatVerificationFeedback } from "@mars/tasks";
 import type { CheckRunRequest, CheckRunResult } from "@mars/workspaces";
 import type { WorkspaceHost } from "./host";
 import {
@@ -182,7 +183,10 @@ export async function verifyCandidate(
   runtime: Pick<RuntimeSession, "sessionId">,
   requiredChecks: readonly RequiredCheck[],
   content: string,
-): Promise<VerificationEvidenceRecord | null> {
+): Promise<{
+  record: VerificationEvidenceRecord;
+  repair?: ReturnType<typeof formatVerificationFeedback>;
+} | null> {
   const context = internalContext(host.scope);
   const textual = textualToolCallDiagnostic(content);
   if (requiredChecks.length === 0) {
@@ -203,6 +207,8 @@ export async function verifyCandidate(
   const startedAt = Date.now();
   const diagnostics: string[] = [];
   const checkLogs: VerificationCheckLogs["checks"] = [];
+  const failedOutput = new Map<number, string>();
+  const runId = randomUUID();
   if (textual) diagnostics.push(textual);
   // An unstored verdict is no verdict: it must not feed review or the badge.
   const persist = async (record: VerificationEvidenceRecord) => {
@@ -229,7 +235,43 @@ export async function verifyCandidate(
           ),
         )
         .catch(() => undefined);
-    return record;
+    const eligible =
+      record.verdict === "failed" &&
+      Boolean(record.patch_sha256) &&
+      record.checks.some(
+        (check) =>
+          check.kind === "host_test" &&
+          check.status === "failed" &&
+          check.exit_code != null &&
+          check.exit_code !== 0,
+      ) &&
+      record.checks.every(
+        (check) =>
+          check.status === "passed" ||
+          (check.status === "failed" &&
+            (check.kind === "file_content" ||
+              (check.exit_code != null && check.exit_code !== 0))),
+      );
+    return {
+      record,
+      ...(eligible
+        ? {
+            repair: formatVerificationFeedback(
+              record.checks.flatMap((check, index) =>
+                check.status === "failed"
+                  ? [
+                      {
+                        check: check.path,
+                        reason: check.reason ?? "Check failed",
+                        output: failedOutput.get(index),
+                      },
+                    ]
+                  : [],
+              ),
+            ),
+          }
+        : {}),
+    };
   };
   let candidate: WorkspaceRef;
   try {
@@ -246,7 +288,7 @@ export async function verifyCandidate(
       VerificationEvidenceRecordSchema.parse({
         schema_version: 1,
         operation: VERIFICATION_EVIDENCE_OPERATION,
-        run_id: runtime.sessionId,
+        run_id: runId,
         task_id: task.task_id,
         task_revision: task.revision,
         candidate: null,
@@ -291,6 +333,7 @@ export async function verifyCandidate(
             patch,
             task.task_id,
             (log) => checkLogs.push({ check_index: checkIndex, ...log }),
+            (output) => failedOutput.set(checkIndex, output),
           );
     if (result.reason) reasons.push(result.reason);
     checks.push(result);
@@ -326,7 +369,7 @@ export async function verifyCandidate(
     VerificationEvidenceRecordSchema.parse({
       schema_version: 1,
       operation: VERIFICATION_EVIDENCE_OPERATION,
-      run_id: runtime.sessionId,
+      run_id: runId,
       task_id: task.task_id,
       task_revision: task.revision,
       candidate,
@@ -409,6 +452,7 @@ async function runHostTestCheck(
   captureTail: (
     log: Omit<VerificationCheckLogs["checks"][number], "check_index">,
   ) => void,
+  captureFailure: (output: string) => void,
 ): Promise<VerificationCheckResult> {
   const began = Date.now();
   const result = (
@@ -486,9 +530,10 @@ async function runHostTestCheck(
     const output = [decoder.decode(run.stdout), decoder.decode(run.stderr)]
       .filter(Boolean)
       .join("\n");
-    const tail = (
-      await host.scrubOutput?.(context, taskId, output).catch(() => "")
-    )?.slice(-OUTPUT_TAIL);
+    const scrubbed = await host
+      .scrubOutput?.(context, taskId, stripVTControlCharacters(output))
+      .catch(() => "");
+    const tail = scrubbed?.slice(-OUTPUT_TAIL);
     if (tail)
       captureTail({
         output_tail: tail,
@@ -518,6 +563,7 @@ async function runHostTestCheck(
         extra,
       );
     if (run.exit_code === 0) return result("passed", null, extra);
+    if (scrubbed) captureFailure(scrubbed);
     return result(
       "failed",
       `Host check ${check.check_id} exited ${run.exit_code}`,

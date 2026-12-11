@@ -71,11 +71,12 @@ import {
 } from "@mars/providers-omniroute";
 import { redact } from "@mars/research-worker";
 import type { Turn } from "@mars/review";
-import type {
-  AppendEventInput,
-  DurableTaskStore,
-  SlotLease,
-  TaskPatch,
+import {
+  type AppendEventInput,
+  type DurableTaskStore,
+  nextVerificationRepair,
+  type SlotLease,
+  type TaskPatch,
 } from "@mars/tasks";
 import {
   WATCH_EVIDENCE_PRODUCER,
@@ -1387,6 +1388,7 @@ export async function createWorkbenchHost(
     collaboration?: FrozenCollaboration,
     reviewable = false,
     requiredChecks: readonly RequiredCheck[] = [],
+    repairApproved = false,
   ) => {
     const closeRoom = (mode: "drain" | "cancel") =>
       collaboration
@@ -1403,94 +1405,150 @@ export async function createWorkbenchHost(
           // Review is advisory; it never affects the task.
         }
         const iterationsBefore = reviewable ? modelIterations(runtime) : 0;
-        const outcome = await runtime.run(instruction);
-        if (options.memory) {
-          const context = internalContext(options.scope);
-          try {
-            const journal = runtime.journalSnapshot();
-            if (journal.session_id !== runtime.sessionId)
-              throw new Error("Invalid runtime journal binding.");
-            await options.memory.indexJournal(context, journal);
-          } catch {
-            await options.store
-              .appendEvent(
-                context,
-                task.task_id,
-                workbenchEvent(
-                  { operation: "memory.index", status: "unavailable" },
-                  runtime.sessionId,
-                ),
-              )
-              .catch(() => undefined);
-          }
-        }
-        stage = "publish";
-        await publishResult(
-          task,
-          runtime,
-          outcome,
-          outcome.status === "cancelled" ? [] : steeringEventIds,
-        );
         const context = internalContext(options.scope);
-        let current = await options.store.inspect(context, task.task_id);
-        if (current.status !== "running") return;
-        stage = "collect";
-        const collected = await options.workspace.collect(context, workspace);
-        const artifact = await options.store.artifacts.put(
-          context,
-          new TextEncoder().encode(outcome.content),
-          "text/plain",
-        );
-        current = await options.store.inspect(context, task.task_id);
-        if (current.status !== "running") return;
-        const status =
-          outcome.status === "completed" && remainingSteering
-            ? "paused"
-            : outcome.status;
-        // The verdict is recorded before the task turns `completed`, so a
-        // client that sees the terminal status also sees the evidence.
-        stage = "verify";
-        const verdict =
-          status === "completed"
-            ? await verifyCandidate(
-                verificationHost,
-                current,
-                runtime,
-                requiredChecks,
-                outcome.content,
-              )
-            : null;
-        stage = "update";
-        await options.store.update(context, task.task_id, current.revision, {
-          status,
-          artifacts: [
-            ...new Map(
-              [...current.artifacts, ...collected, artifact].map((ref) => [
-                ref.artifact_id,
-                ref,
-              ]),
-            ).values(),
-          ],
-        });
-        if (status !== "paused")
-          await closeRoom(status === "cancelled" ? "cancel" : "drain");
-        // Read-denied tasks never feed review: the reviewer would otherwise
-        // see saved memory and skills the task itself was not allowed to read.
-        // Only a persisted verdict for this exact candidate feeds review: a
-        // passing one as a success, any other as a failure. Unverified runs
-        // (no required checks) never reach the positive path.
-        if (status === "completed" && verdict)
-          await creditSkills(current, verdict.verified);
-        if (status === "completed" && reviewable && verdict)
-          recordReviewTurn(
-            task.task_id,
+        let prompt = instruction;
+        let seen: readonly string[] = [];
+        for (;;) {
+          stage = "run";
+          const outcome = await runtime.run(prompt);
+          if (options.memory) {
+            try {
+              const journal = runtime.journalSnapshot();
+              if (journal.session_id !== runtime.sessionId)
+                throw new Error("Invalid runtime journal binding.");
+              await options.memory.indexJournal(context, journal);
+            } catch {
+              await options.store
+                .appendEvent(
+                  context,
+                  task.task_id,
+                  workbenchEvent(
+                    { operation: "memory.index", status: "unavailable" },
+                    runtime.sessionId,
+                  ),
+                )
+                .catch(() => undefined);
+            }
+          }
+          stage = "publish";
+          await publishResult(
+            task,
             runtime,
-            instruction,
-            outcome.content,
-            iterationsBefore,
-            verdict.verified,
+            outcome,
+            outcome.status === "cancelled" || seen.length > 0
+              ? []
+              : steeringEventIds,
           );
-        await reconcileResearch(task.task_id);
+          let current = await options.store.inspect(context, task.task_id);
+          if (current.status !== "running") return;
+          stage = "collect";
+          const collected = await options.workspace.collect(context, workspace);
+          const artifact = await options.store.artifacts.put(
+            context,
+            new TextEncoder().encode(outcome.content),
+            "text/plain",
+          );
+          current = await options.store.inspect(context, task.task_id);
+          if (current.status !== "running") return;
+          const status =
+            outcome.status === "completed" && remainingSteering
+              ? "paused"
+              : outcome.status;
+          // The verdict is recorded before the task turns `completed`, so a
+          // client that sees the terminal status also sees the evidence.
+          stage = "verify";
+          const verification =
+            status === "completed"
+              ? await verifyCandidate(
+                  verificationHost,
+                  current,
+                  runtime,
+                  requiredChecks,
+                  outcome.content,
+                )
+              : null;
+          const verdict = verification?.record;
+          const repair = verification?.repair;
+          if (
+            repairApproved &&
+            repair &&
+            !closing &&
+            Date.now() < outcome.usage.deadline &&
+            outcome.usage.reserved_tokens < task.budget.max_tokens
+          ) {
+            const latest = await options.store.inspect(context, task.task_id);
+            if (latest.status !== "running") return;
+            if (latest.revision === current.revision) {
+              const next = nextVerificationRepair(seen, repair.signature);
+              if (next.decision === "repair") {
+                const safePrompt = await verificationHost
+                  .scrubOutput?.(context, task.task_id, repair.prompt)
+                  .catch(() => "");
+                if (
+                  safePrompt &&
+                  !closing &&
+                  Date.now() < outcome.usage.deadline
+                ) {
+                  const ready = await options.store.inspect(
+                    context,
+                    task.task_id,
+                  );
+                  if (ready.status !== "running") return;
+                  if (ready.revision === current.revision) {
+                    prompt = safePrompt;
+                    seen = next.seen;
+                    continue;
+                  }
+                }
+              } else {
+                await options.store.appendEvent(
+                  context,
+                  task.task_id,
+                  workbenchEvent(
+                    {
+                      operation: "verification.repair",
+                      status: next.decision,
+                      attempts: seen.length,
+                    },
+                    runtime.sessionId,
+                  ),
+                );
+              }
+            }
+          }
+          stage = "update";
+          await options.store.update(context, task.task_id, current.revision, {
+            status,
+            artifacts: [
+              ...new Map(
+                [...current.artifacts, ...collected, artifact].map((ref) => [
+                  ref.artifact_id,
+                  ref,
+                ]),
+              ).values(),
+            ],
+          });
+          if (status !== "paused")
+            await closeRoom(status === "cancelled" ? "cancel" : "drain");
+          // Read-denied tasks never feed review: the reviewer would otherwise
+          // see saved memory and skills the task itself was not allowed to read.
+          // Only a persisted verdict for this exact candidate feeds review: a
+          // passing one as a success, any other as a failure. Unverified runs
+          // (no required checks) never reach the positive path.
+          if (status === "completed" && verdict)
+            await creditSkills(current, verdict.verified);
+          if (status === "completed" && reviewable && verdict)
+            recordReviewTurn(
+              task.task_id,
+              runtime,
+              instruction,
+              outcome.content,
+              iterationsBefore,
+              verdict.verified,
+            );
+          await reconcileResearch(task.task_id);
+          break;
+        }
       } catch (error) {
         await settleFailedRun(task.task_id, {
           collaboration,
@@ -3601,6 +3659,7 @@ export async function createWorkbenchHost(
           collaboration,
           params.approvals.read,
           requiredChecks,
+          params.approvals.write,
         );
         return running;
       } catch (error) {
@@ -3777,6 +3836,7 @@ export async function createWorkbenchHost(
           launch.collaboration,
           launch.approvals.read,
           launch.required_checks ?? [],
+          launch.approvals.write,
         );
         return running;
       } catch (error) {

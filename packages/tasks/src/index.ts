@@ -54,6 +54,12 @@ import {
 } from "@mars/contracts/path-containment";
 import { z } from "zod";
 
+export {
+  extractVerificationDiagnostics,
+  formatVerificationFeedback,
+  nextVerificationRepair,
+} from "./verification-diagnostics";
+
 export const TASK_STORE_FORMAT_VERSION = 1;
 
 const nonempty = z.string().min(1);

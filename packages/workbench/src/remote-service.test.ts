@@ -294,6 +294,50 @@ test("remote provider: a task runs end to end through the host with host checks,
   }
 }, 60_000);
 
+test("remote provider: the SDK repairs using diagnostics from a failed protected check", async () => {
+  const f = await fixture();
+  await writeFile(
+    join(f.base, "checks", "verify.sh"),
+    `test "$(cat repair.txt 2>/dev/null)" = repaired && exit 0
+printf '%s\\n' 'Expected: repaired' 'Received: missing' '(fail) repair > contains expected content'
+exit 1
+`,
+  );
+  let requests = 0;
+  const { client } = await f.start(async (_url, init) => {
+    requests++;
+    if (requests === 2) {
+      const body = String(init?.body);
+      if (
+        body.includes("repair > contains expected content") &&
+        body.includes("Expected: repaired")
+      )
+        return toolCall("fix", "mars_write", {
+          path: "repair.txt",
+          content: "repaired",
+        });
+    }
+    return sse({ content: "Finished." });
+  });
+  const created = await client.create(task("Create repair.txt."));
+  await client.start(created.task_id, {
+    expectedRevision: 0,
+    approvals: { read: true, write: true, execute: true },
+    requiredChecks: [{ kind: "host_test", check_id: "repair-test" }],
+  });
+  await eventually(
+    () => client.inspect(created.task_id),
+    (value) => value.status !== "running",
+  );
+  const view = await client.verification(created.task_id);
+  expect(requests).toBe(3);
+  expect(view.records.map(({ verdict }) => verdict)).toEqual([
+    "failed",
+    "passed",
+  ]);
+  expect(view.state).toBe("verified");
+}, 60_000);
+
 test("remote provider: cancel aborts a running remote task without another model request (FAKE Agent Server)", async () => {
   const f = await fixture();
   let requests = 0;
