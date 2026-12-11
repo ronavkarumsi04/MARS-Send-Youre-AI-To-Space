@@ -1,4 +1,4 @@
-import type { Definition, InventoryFile, RankedCandidates } from "./types";
+import type { InventoryFile, RankedCandidates } from "./types";
 
 // Portions adapted from Aider; see packages/context/NOTICE.
 export function rankFiles(
@@ -18,22 +18,29 @@ export function rankFiles(
       .map((term) => term.toLowerCase())
       .filter((term) => term.length >= 3),
   );
+  const codeQueryTerms = new Set(
+    [
+      ...query.matchAll(
+        /`([A-Za-z_$][\w$]*)(?:\(\))?`|\b([A-Za-z_$][\w$]*)\s*\(/g,
+      ),
+    ].map((match) => (match[1] ?? match[2] ?? "").toLowerCase()),
+  );
+  const queryPaths = new Set(
+    (query.match(/[\w./@-]+/g) ?? []).map((path) =>
+      path.replace(/^\.\//, "").replace(/\.+$/, ""),
+    ),
+  );
   const querySubwords = new Set(queryIdentifiers.flatMap(identifierSubwords));
   const normalizedMentions = new Set(
     [...mentionedIdents].map((ident) => ident.toLowerCase()),
   );
   const defines = new Map<string, Set<string>>();
   const references = new Map<string, Map<string, number>>();
-  const defsByFileAndName = new Map<string, Definition[]>();
   for (const file of sorted) {
     for (const definition of file.defs) {
       const definers = defines.get(definition.name) ?? new Set<string>();
       definers.add(file.path);
       defines.set(definition.name, definers);
-      const key = `${file.path}\0${definition.name}`;
-      const sameName = defsByFileAndName.get(key) ?? [];
-      sameName.push(definition);
-      defsByFileAndName.set(key, sameName);
     }
     for (const [ident, count] of file.refs) {
       const referencers = references.get(ident) ?? new Map<string, number>();
@@ -147,73 +154,73 @@ export function rankFiles(
     );
   }
 
-  const rankedSymbols = [...distribution]
-    .map(([key, rank]) => {
-      const [path = "", name = ""] = key.split("\0");
-      return { path, name, rank };
-    })
-    .sort(
-      (left, right) =>
-        right.rank - left.rank ||
-        compare(left.path, right.path) ||
-        compare(left.name, right.name),
-    );
   const fileRanks = new Map<string, number>();
-  for (const [path, rank] of ranks) fileRanks.set(path, rank);
-  for (const file of sorted) {
-    if (!fileRanks.has(file.path)) fileRanks.set(file.path, 0);
-  }
   const candidates: RankedCandidates["candidates"] = [];
-  const candidateFiles = new Set<string>();
   let truncated = false;
+  const sortCandidates = (
+    left: (typeof candidates)[number],
+    right: (typeof candidates)[number],
+  ) =>
+    right.rank - left.rank ||
+    compare(left.path, right.path) ||
+    (left.type === "symbol" && right.type === "symbol"
+      ? compare(left.definition.name, right.definition.name) ||
+        left.definition.line - right.definition.line
+      : 0);
   for (const file of sorted) {
-    if (!mentionedFiles.has(file.path) || file.defs.length > 0) continue;
-    if (candidates.length >= maxCandidates) {
+    check();
+    if (candidates.length > 2 * maxCandidates) {
+      candidates.sort(sortCandidates);
+      candidates.length = maxCandidates;
       truncated = true;
-      break;
     }
-    candidates.push({
-      type: "file",
-      path: file.path,
-      rank: fileRanks.get(file.path) ?? 0,
-    });
-    candidateFiles.add(file.path);
-  }
-  for (const ranked of rankedSymbols) {
-    const defs = defsByFileAndName.get(`${ranked.path}\0${ranked.name}`) ?? [];
-    for (const definition of [...defs].sort((a, b) => a.line - b.line)) {
-      if (candidates.length >= maxCandidates) {
-        truncated = true;
-        break;
-      }
+    const basename = file.path.split("/").at(-1) ?? "";
+    const pathScore = mentionedFiles.has(file.path)
+      ? 32
+      : queryPaths.has(file.path) && /[/.]/.test(file.path)
+        ? 24
+        : basename.includes(".") && queryPaths.has(basename)
+          ? 8
+          : 0;
+    fileRanks.set(file.path, pathScore + (ranks.get(file.path) ?? 0));
+    if (file.defs.length === 0) {
+      candidates.push({
+        type: "file",
+        path: file.path,
+        rank: fileRanks.get(file.path) ?? 0,
+      });
+      continue;
+    }
+    for (const definition of file.defs) {
+      const name = definition.name.toLowerCase();
+      const words = new Set(identifierSubwords(definition.name));
+      const matches = [...words].filter((word) =>
+        querySubwords.has(word),
+      ).length;
+      const relevance =
+        normalizedMentions.has(name) || codeQueryTerms.has(name)
+          ? 12
+          : Math.max(
+              exactQueryTerms.has(name) ? 2 : 0,
+              matches === 0 ? 0 : Math.min(6, matches) + matches / words.size,
+            );
       candidates.push({
         type: "symbol",
-        path: ranked.path,
+        path: file.path,
         definition,
-        rank: ranked.rank,
+        rank:
+          pathScore +
+          relevance +
+          (distribution.get(`${file.path}\0${definition.name}`) ?? 0),
       });
-      candidateFiles.add(ranked.path);
     }
-    if (truncated) break;
   }
-  for (const file of [...sorted].sort(
-    (left, right) =>
-      (fileRanks.get(right.path) ?? 0) - (fileRanks.get(left.path) ?? 0) ||
-      compare(left.path, right.path),
-  )) {
-    if (candidateFiles.has(file.path) || file.defs.length > 0) continue;
-    if (candidates.length >= maxCandidates) {
-      truncated = true;
-      break;
-    }
-    candidates.push({
-      type: "file",
-      path: file.path,
-      rank: fileRanks.get(file.path) ?? 0,
-    });
-    candidateFiles.add(file.path);
-  }
-  return { candidates, fileRanks, truncated };
+  candidates.sort(sortCandidates);
+  return {
+    candidates: candidates.slice(0, maxCandidates),
+    fileRanks,
+    truncated: truncated || candidates.length > maxCandidates,
+  };
 
   function addEdge(
     source: string,

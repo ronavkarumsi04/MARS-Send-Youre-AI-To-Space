@@ -214,23 +214,6 @@ export function createRepositoryMapProvider(
         cloned.stats.skipped = { ...result.skipped };
         return cloned;
       }
-      const normalizedMentions = new Set(mentionedSymbols);
-      for (const symbol of mentionedSymbols)
-        normalizedMentions.add(symbol.toLowerCase());
-      const queryTerms = (
-        request.query?.match(/[A-Za-z_$][A-Za-z0-9_$]*/g) ?? []
-      ).filter((term) => term.length >= 3);
-      for (const file of result.files) {
-        for (const definition of file.defs) {
-          if (
-            queryTerms.some(
-              (term) => term.toLowerCase() === definition.name.toLowerCase(),
-            )
-          ) {
-            normalizedMentions.add(definition.name);
-          }
-        }
-      }
       const presentFiles = new Set(result.files.map((file) => file.path));
       const unmatched = mentionedFiles.filter(
         (path) => !presentFiles.has(path),
@@ -238,7 +221,7 @@ export function createRepositoryMapProvider(
       const rank = rankFiles(
         result.files,
         new Set(mentionedFiles.filter((path) => presentFiles.has(path))),
-        normalizedMentions,
+        new Set(mentionedSymbols),
         request.query ?? "",
         limits.maxCandidates,
         check,

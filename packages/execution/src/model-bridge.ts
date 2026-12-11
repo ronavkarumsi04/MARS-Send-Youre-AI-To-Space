@@ -20,6 +20,11 @@ import {
   type ToolCall,
   toolWireSchema,
 } from "@oh-my-pi/pi-ai";
+import {
+  COMPACTED_OUTPUT_RESERVE,
+  compactRequest,
+  requestInputAllowance,
+} from "./context-budget";
 
 export interface BudgetLedger {
   deadline: number;
@@ -267,17 +272,23 @@ export function createModelBridge(options: ModelBridgeOptions) {
           throw new ExecutionLimitError();
         busy = true;
         ownsReservation = true;
-        const request = toChatRequest(
+        const remaining = budget.max_tokens - ledger.reserved_tokens;
+        const outputCap = maxOutputTokens(selected);
+        const limit = Math.min(remaining, selected.capabilities.contextWindow);
+        const reserve = Math.min(
+          COMPACTED_OUTPUT_RESERVE,
+          outputCap,
+          streamOptions?.maxTokens ?? outputCap,
+        );
+        const original = toChatRequest(
           context,
           options.workspaceRoots
             ? { workspaceRoots: options.workspaceRoots }
             : {},
         );
+        const request = compactRequest(original, limit - reserve);
         // Reserve conservatively before dispatch; retain reservations after ambiguous failures.
-        const inputAllowance =
-          Buffer.byteLength(JSON.stringify(request), "utf8") + 512;
-        const remaining = budget.max_tokens - ledger.reserved_tokens;
-        const outputCap = maxOutputTokens(selected);
+        const inputAllowance = requestInputAllowance(request);
         const maxTokens = Math.min(
           outputCap,
           streamOptions?.maxTokens ?? outputCap,

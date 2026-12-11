@@ -64,14 +64,25 @@ export class SeekBudgetExceededError extends Error {
   }
 }
 
+export class AmbiguousSequenceError extends Error {
+  constructor(first: number, second: number) {
+    super(
+      `Ambiguous match at lines ${first + 1} and ${second + 1}; add unique surrounding context`,
+    );
+    this.name = "AmbiguousSequenceError";
+  }
+}
+
 function matchesWith(
   lines: readonly string[],
   pattern: readonly string[],
   searchStart: number,
   equal: (line: string, pat: string) => boolean,
   budget: SeekBudget | undefined,
+  unique: boolean,
 ): number | null {
   const last = lines.length - pattern.length;
+  let first: number | null = null;
   for (let i = searchStart; i <= last; i += 1) {
     let ok = true;
     for (let p = 0; p < pattern.length; p += 1) {
@@ -84,10 +95,12 @@ function matchesWith(
       }
     }
     if (ok) {
-      return i;
+      if (!unique) return i;
+      if (first !== null) throw new AmbiguousSequenceError(first, i);
+      first = i;
     }
   }
-  return null;
+  return first;
 }
 
 /**
@@ -104,6 +117,7 @@ export function seekSequence(
   start: number,
   eof: boolean,
   budget?: SeekBudget,
+  unique = false,
 ): number | null {
   if (pattern.length === 0) {
     return start;
@@ -121,6 +135,7 @@ export function seekSequence(
       searchStart,
       (line, pat) => line === pat,
       budget,
+      unique,
     ) ??
     matchesWith(
       lines,
@@ -128,6 +143,7 @@ export function seekSequence(
       searchStart,
       (line, pat) => line.trimEnd() === pat.trimEnd(),
       budget,
+      unique,
     ) ??
     matchesWith(
       lines,
@@ -135,6 +151,7 @@ export function seekSequence(
       searchStart,
       (line, pat) => line.trim() === pat.trim(),
       budget,
+      unique,
     ) ??
     matchesWith(
       lines,
@@ -142,6 +159,7 @@ export function seekSequence(
       searchStart,
       (line, pat) => normalisePunctuation(line) === normalisePunctuation(pat),
       budget,
+      unique,
     )
   );
 }

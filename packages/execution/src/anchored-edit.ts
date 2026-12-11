@@ -215,22 +215,51 @@ export function replaceRecovery(text: string, old: string): string {
   const needle = old.replace(/\r\n/g, "\n");
   const rows = new Set<number>();
   let from = 0;
+  let cursor = 0;
+  let line = 1;
   for (let count = 0; needle && count < 10; count++) {
     const offset = normalized.indexOf(needle, from);
     if (offset < 0) break;
-    addRegion(
-      rows,
-      model.lines.length,
-      normalized.slice(0, offset).split("\n").length,
-      1,
-    );
+    while (cursor < offset) {
+      if (normalized[cursor++] === "\n") line++;
+    }
+    addRegion(rows, model.lines.length, line, 1);
     from = offset + needle.length;
   }
   if (!rows.size && needle) {
-    const candidate = model.lines.findIndex(
-      (line) => line.trim() === needle.split("\n")[0]?.trim(),
-    );
-    if (candidate >= 0) addRegion(rows, model.lines.length, candidate + 1, 5);
+    const expected = needle
+      .split("\n")
+      .map((text, offset) => ({ text: text.trim().slice(0, 80), offset }))
+      .filter(({ text }) => text.length > 0)
+      .slice(0, 8);
+    const candidates = new Map<number, number>();
+    for (const [index, current] of model.lines.entries()) {
+      const sample = current.trim().slice(0, 80);
+      if (!sample) continue;
+      for (const item of expected) {
+        const start = index - item.offset;
+        if (start < 0) continue;
+        let prefix = 0;
+        while (
+          prefix < item.text.length &&
+          sample[prefix] === item.text[prefix]
+        )
+          prefix++;
+        const score =
+          sample === item.text
+            ? item.text.length + 80
+            : prefix >= 6 && prefix * 2 >= item.text.length
+              ? prefix
+              : 0;
+        if (score > 0)
+          candidates.set(start, (candidates.get(start) ?? 0) + score);
+      }
+    }
+    const nearby = [...candidates]
+      .sort(([a, left], [b, right]) => right - left || a - b)
+      .slice(0, 3);
+    for (const [index] of nearby)
+      addRegion(rows, model.lines.length, index + 1, 2);
   }
   return renderRows(model.lines, rows, false);
 }
@@ -412,6 +441,7 @@ export function applyReplace(
       }
       matchLines.push(line);
     }
+    const recovery = replaceRecovery(text, old);
     const reason = !needle
       ? "old must be non-empty"
       : offsets.length === 0
@@ -423,8 +453,8 @@ export function applyReplace(
         kind: "invalid",
         opIndex: 1,
         anchor: "",
-        message: `Replace rejected, nothing written: ${reason}.`,
-        recovery: replaceRecovery(text, old),
+        message: `Replace rejected, nothing written: ${reason}.${needle && offsets.length === 0 ? (recovery ? " Verify the current excerpts before retrying." : " Use mars_read to refresh the target, then retry with exact current text.") : ""}`,
+        recovery,
       },
     };
   }

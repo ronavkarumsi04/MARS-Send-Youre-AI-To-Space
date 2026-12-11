@@ -3,6 +3,26 @@
 This benchmark is a deterministic navigation/budget comparison on hand-authored and synthetic fixtures only. It is not
 a measurement or claim of live coding quality.
 
+## Coding-agent capability regression eval
+
+Run `bun scripts/measure-agent-context.ts`. The same fixture logic was run first against upstream
+`e75d5865`, then with the upgrade. It uses real repository-map ranking on six source files,
+exact edit-tool retries from current-file excerpts, and the real model bridge with a local
+mock HTTP response (no credentials or network required).
+
+| Metric | Before | After |
+| :--- | ---: | ---: |
+| Correct target ranked first (3 queries) | 0/3 | 3/3 |
+| Mean reciprocal rank | 0.389 | 1.000 |
+| Stale edit retries or safe ambiguous-patch rejection | 0/3 | 3/3 |
+| Oversized-history requests dispatched (6,000-token model window) | 0/1 | 1/1 |
+| Critical items in the dispatched request (definition and failing assertion) | 0/2 | 2/2 |
+
+These are fixed regression cases, not estimates of real-world success rates. The retrieval cases
+exercise a duplicate symbol with a path hint, a short code identifier, and multi-term relevance.
+No guessed edit is applied: the fixture deliberately retries a fresh exact match, and a competing
+patch match stays unwritten.
+
 ## Environment and verification
 
 - Environment: Linux 6.8.0-1061-aws, x86_64 GNU/Linux.
