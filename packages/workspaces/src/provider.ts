@@ -1198,30 +1198,25 @@ export async function createLocalWorkspaceProvider(
           if (patch.byteLength > 0) {
             const patchFile = join(scratch, "candidate.patch");
             await writeFile(patchFile, patch);
-            for (const args of [["--check"], []]) {
-              let proc: ReturnType<typeof Bun.spawnSync>;
-              try {
-                proc = Bun.spawnSync(
-                  ["git", "apply", "--unsafe-paths", ...args, patchFile],
-                  {
-                    cwd: tree,
-                    stdout: "pipe",
-                    stderr: "pipe",
-                    env: { PATH: process.env.PATH ?? "" },
-                  },
-                );
-              } catch {
-                return {
-                  status: "unavailable",
-                  reason: "git is not available",
-                };
-              }
-              if (proc.exitCode !== 0)
-                return {
-                  status: "failed",
-                  reason: `git apply ${args.join(" ") || "(apply)"} exited ${proc.exitCode}: ${new TextDecoder().decode(proc.stderr ?? new Uint8Array()).slice(0, 512)}`,
-                };
+            let proc: ReturnType<typeof Bun.spawnSync>;
+            try {
+              proc = Bun.spawnSync(
+                ["git", "apply", "--unsafe-paths", patchFile],
+                {
+                  cwd: tree,
+                  stdout: "pipe",
+                  stderr: "pipe",
+                  env: { PATH: process.env.PATH ?? "" },
+                },
+              );
+            } catch {
+              return { status: "unavailable", reason: "git is not available" };
             }
+            if (proc.exitCode !== 0)
+              return {
+                status: "failed",
+                reason: `git apply exited ${proc.exitCode}: ${new TextDecoder().decode(proc.stderr ?? new Uint8Array()).slice(0, 512)}`,
+              };
           }
           const rebuilt = await snapshotTree(tree, {
             limits,

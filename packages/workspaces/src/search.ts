@@ -1,16 +1,10 @@
 import { lstat, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
-import { isSecretPath } from "@mars/contracts";
 import { isInsideOrEqual } from "@mars/contracts/path-containment";
 import { grep } from "@oh-my-pi/pi-natives";
 import { z } from "zod";
 import { WorkspacePolicyError } from "./errors";
-import {
-  ignoredNames,
-  isIgnored,
-  resolveSafePath,
-  validateRelativePath,
-} from "./paths";
+import { ignoredNames, resolveSafePath, validateRelativePath } from "./paths";
 import { DEFAULT_WORKSPACE_LIMITS, type WorkspaceLimits } from "./tree";
 
 export const MAX_SEARCH_BYTES = 64 * 1024;
@@ -64,7 +58,7 @@ export async function searchWorkspaceTree(
   try {
     target = scope === undefined ? tree : await resolveSafePath(tree, scope);
     root = await realpath(tree);
-    if (!isInsideOrEqual(root, await realpath(target)))
+    if (scope !== undefined && !isInsideOrEqual(root, await realpath(target)))
       throw new WorkspacePolicyError("Invalid search scope");
     fileScope = (await lstat(target)).isFile();
   } catch {
@@ -110,6 +104,8 @@ export async function searchWorkspaceTree(
     truncated: Boolean(found.limitReached || found.skippedOversized),
     limitReached: Boolean(found.limitReached),
   };
+  const initiallyTruncated = result.truncated;
+  let resultBytes = Buffer.byteLength(JSON.stringify(result), "utf8");
   const cleanLine = (value: SearchLine): SearchLine => {
     const line = Array.from(value.line)
       .filter(
@@ -128,7 +124,6 @@ export async function searchWorkspaceTree(
     );
     if (fileScope && path !== scope) continue;
     try {
-      if (isIgnored(path, extraIgnores) || isSecretPath(path)) continue;
       validateRelativePath(path, limits, extraIgnores);
       const safe = await resolveSafePath(tree, path);
       if (
@@ -149,15 +144,15 @@ export async function searchWorkspaceTree(
       contextAfter: (match.contextAfter ?? []).slice(0, context).map(cleanLine),
     };
     if (match.truncated) result.truncated = true;
-    result.matches.push(entry);
-    if (
-      Buffer.byteLength(JSON.stringify(result), "utf8") >
-      MAX_SEARCH_BYTES - 64
-    ) {
-      result.matches.pop();
+    resultBytes +=
+      Buffer.byteLength(JSON.stringify(entry), "utf8") +
+      (result.matches.length > 0 ? 1 : 0);
+    const flagSavings = !initiallyTruncated && result.truncated ? 1 : 0;
+    if (resultBytes - flagSavings > MAX_SEARCH_BYTES - 64) {
       result.truncated = result.limitReached = true;
       break;
     }
+    result.matches.push(entry);
   }
   return result;
 }

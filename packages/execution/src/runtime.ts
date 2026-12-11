@@ -35,7 +35,6 @@ import {
   applyEdits,
   applyReplace,
   editOpsSchema,
-  formatAnchored,
   parseText,
   replaceRecovery,
 } from "./anchored-edit";
@@ -319,6 +318,8 @@ const ledgerSchema = z
   .strict();
 
 export interface RuntimeTools {
+  /** Read and search may invoke effectful host hooks. */
+  serializeWorkspaceReads?: boolean;
   remove?(path: string): Promise<void>;
   grep?(request: WorkspaceSearchRequest): Promise<WorkspaceSearchResult>;
   read(
@@ -725,25 +726,24 @@ export function boundPatchSummary(
   text: string,
   limit = PATCH_OUTPUT_LIMIT,
 ): string {
-  const encoder = new TextEncoder();
-  const bytes = encoder.encode(text);
-  if (bytes.byteLength <= limit) return text;
+  const bytes = Buffer.byteLength(text, "utf8");
+  if (bytes <= limit) return text;
   const marker = (omitted: number) =>
     `\n[summary truncated: ${omitted} more bytes omitted]`;
-  const boundary = (end: number) => {
-    let cut = Math.max(0, Math.min(end, bytes.byteLength));
-    while (cut > 0 && ((bytes[cut] ?? 0) & 0xc0) === 0x80) cut--;
-    return cut;
-  };
   // The omitted count never exceeds the total, so reserving the marker for
   // the total's digit count keeps the final text within the limit. A limit
   // too small for the marker yields a bare, boundary-aligned prefix.
-  const reserved = encoder.encode(marker(bytes.byteLength)).byteLength;
-  if (limit <= reserved)
-    return new TextDecoder().decode(bytes.subarray(0, boundary(limit)));
-  const keep = boundary(limit - reserved);
-  const prefix = new TextDecoder().decode(bytes.subarray(0, keep));
-  return `${prefix}${marker(bytes.byteLength - keep)}`;
+  const reserved = marker(bytes).length;
+  const kept = utf8Prefix(text, limit <= reserved ? limit : limit - reserved);
+  const prefix = new TextDecoder().decode(kept);
+  return limit <= reserved ? prefix : `${prefix}${marker(bytes - kept.length)}`;
+}
+
+function utf8Prefix(text: string, maxBytes: number): Buffer {
+  const bytes = Buffer.from(text.slice(0, Math.max(0, maxBytes) + 1), "utf8");
+  let end = Math.max(0, Math.min(maxBytes, bytes.length));
+  while (end > 0 && ((bytes[end] ?? 0) & 0xc0) === 0x80) end--;
+  return bytes.subarray(0, end);
 }
 
 export interface RuntimePatch {
@@ -1280,6 +1280,7 @@ export async function openRuntimeSession(options: RuntimeSessionOptions) {
       event.message.stopReason === "length"
     )
       activeRun.capped = event.message;
+    if (!options.onEvent) return;
     const observation: RuntimeObservation = {
       type: event.type,
       session_id: manager.getSessionId(),
@@ -1300,15 +1301,29 @@ export async function openRuntimeSession(options: RuntimeSessionOptions) {
       });
   });
   const expectedTools = customTools.map((tool) => tool.name).sort();
+  const registeredTools = expectedTools.map((name) =>
+    session.getToolByName(name),
+  );
   if (
     JSON.stringify(session.getActiveToolNames().sort()) !==
-    JSON.stringify(expectedTools)
+      JSON.stringify(expectedTools) ||
+    registeredTools.some((tool) => !tool)
   ) {
     await closeMcp();
     await session.dispose();
     models.unregisterProvider(providerId);
     await authStorage.close();
     throw new Error("Execution runtime enabled unexpected tools.");
+  }
+  for (const tool of registeredTools) {
+    if (
+      tool &&
+      (options.tools.serializeWorkspaceReads ||
+        (tool.name !== "mars_read" && tool.name !== "mars_grep"))
+    ) {
+      // CustomTool does not carry concurrency through the SDK registration bridge.
+      Object.defineProperty(tool, "concurrency", { value: "exclusive" });
+    }
   }
   const deadlineTimer = setTimeout(
     () => {
@@ -1906,7 +1921,8 @@ function readRows(
   let bytes = Buffer.byteLength(header, "utf8");
   let last = offset - 1;
   for (let n = offset; n <= end; n++) {
-    const row = hashed ? formatAnchored(lines, n, n) : (lines[n - 1] ?? "");
+    const line = lines[n - 1] ?? "";
+    const row = hashed ? `${anchorOf(n, line)}|${line}` : line;
     const notice = `[truncated at line ${n - 1} of ${lines.length}; continue with offset=${n}]`;
     const size = Buffer.byteLength(row, "utf8") + 1;
     if (bytes + size + Buffer.byteLength(notice, "utf8") + 1 > outputBytes) {
@@ -1917,13 +1933,9 @@ function readRows(
             ? "mars_apply_patch"
             : "mars_replace";
         const truncated = `[line ${n} truncated; use ${editHint} or mars_execute to inspect; continue with offset=${n + 1}]`;
-        const encoded = Buffer.from(row, "utf8");
-        let end = Math.max(
-          0,
-          outputBytes - bytes - Buffer.byteLength(truncated, "utf8") - 2,
-        );
-        while (end > 0 && ((encoded[end] ?? 0) & 0xc0) === 0x80) end--;
-        rows.push(encoded.subarray(0, end).toString("utf8"), truncated);
+        const room =
+          outputBytes - bytes - Buffer.byteLength(truncated, "utf8") - 2;
+        rows.push(utf8Prefix(row, room).toString("utf8"), truncated);
         return rows.join("\n");
       }
       rows.push(notice);

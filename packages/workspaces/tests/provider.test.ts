@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import {
@@ -2729,6 +2729,40 @@ test("exportPatch reconstructs a BOM-only edit over a dirty git baseline byte fo
       fixture.initialSourceHash,
     );
     expect(await gitStatus(fixture.sourceRoot)).toBe(fixture.initialGitStatus);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("exportPatch verifies a patch in one git apply invocation", async () => {
+  const fixture = await makeFixture();
+  try {
+    const artifact = await fixture.artifacts.put(
+      context,
+      Buffer.from("updated\n"),
+      "text/plain",
+    );
+    await fixture.provider.write(
+      context,
+      fixture.workspace,
+      "tracked.txt",
+      artifact,
+    );
+    const current = await fixture.provider.discover(context, "task-test");
+    if (!current) throw new Error("candidate missing");
+    const spawnSync = spyOn(Bun, "spawnSync");
+    try {
+      const exported = await fixture.provider.exportPatch(context, current);
+      expect(exported.round_trip.status).toBe("passed");
+      expect(
+        spawnSync.mock.calls.filter(
+          ([argv]) =>
+            Array.isArray(argv) && argv[0] === "git" && argv[1] === "apply",
+        ),
+      ).toHaveLength(1);
+    } finally {
+      spawnSync.mockRestore();
+    }
   } finally {
     await fixture.close();
   }

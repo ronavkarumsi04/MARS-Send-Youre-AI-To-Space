@@ -285,6 +285,143 @@ function sse(
   );
 }
 
+test.each([false, true])(
+  "ordered dispatch with serializeWorkspaceReads=%s",
+  async (serializeWorkspaceReads) => {
+    const f = await fixture();
+    const overlap = Promise.withResolvers<void>();
+    const requests: {
+      messages: { role: string; tool_call_id?: string; content: string }[];
+    }[] = [];
+    const trace: string[] = [];
+    let value = "initial value";
+    const calls = [
+      ["mars_read", { path: "first" }],
+      ["mars_read", { path: "missing" }],
+      ["mars_write", { path: "after", content: "first write" }],
+      ["mars_write", { path: "after", content: "second write" }],
+      ["mars_read", { path: "after" }],
+    ] as const;
+    try {
+      const session = await f.open({
+        editFormat: "replace",
+        tools: {
+          ...f.tools,
+          serializeWorkspaceReads,
+          async read(path) {
+            trace.push(`start ${path}`);
+            if (path === "missing") {
+              overlap.resolve();
+              throw new Error("Fixture read failed");
+            }
+            if (path === "first" && !serializeWorkspaceReads) {
+              const otherReadStarted = await Promise.race([
+                overlap.promise.then(() => true),
+                Bun.sleep(100).then(() => false),
+              ]);
+              if (!otherReadStarted) throw new Error("Reads did not overlap");
+            }
+            trace.push(`end ${path}`);
+            return Buffer.from(value);
+          },
+          async write(_path, bytes) {
+            const next = Buffer.from(bytes).toString();
+            trace.push(`start ${next}`);
+            await Bun.sleep(10);
+            value = next;
+            trace.push(`end ${next}`);
+          },
+        },
+        fetch: async (_url, init) => {
+          requests.push(JSON.parse(String(init?.body)));
+          return requests.length === 1
+            ? sse(
+                {
+                  tool_calls: calls.map(([name, args], index) => ({
+                    index,
+                    id: `call_${index}`,
+                    type: "function",
+                    function: { name, arguments: JSON.stringify(args) },
+                  })),
+                },
+                "tool_calls",
+              )
+            : sse({ content: "Done." });
+        },
+      });
+      expect((await session.run(f.task.request)).status).toBe("completed");
+      expect(trace).toEqual([
+        ...(serializeWorkspaceReads
+          ? ["start first", "end first", "start missing"]
+          : ["start first", "start missing", "end first"]),
+        "start first write",
+        "end first write",
+        "start second write",
+        "end second write",
+        "start after",
+        "end after",
+      ]);
+      const results = requests[1]?.messages.filter((m) => m.role === "tool");
+      expect(results?.map((m) => m.tool_call_id)).toEqual(
+        calls.map((_, index) => `call_${index}`),
+      );
+      expect(results?.[0]?.content).toContain("initial value");
+      expect(results?.[1]?.content).toContain("Fixture read failed");
+      expect(results?.[4]?.content).toContain("second write");
+    } finally {
+      await f.cleanup();
+    }
+  },
+);
+
+test("streaming enforces the UTF-8 budget across text deltas, including a split surrogate pair", async () => {
+  const f = await fixture(32_000, { maxOutputTokens: 256 });
+  const prefix = "é".repeat(2046);
+  const limits = [false, true];
+  try {
+    for (const exceed of limits) {
+      const failures: string[] = [];
+      const bridge = createModelBridge({
+        registry: f.registry,
+        selected: selectExecutionModel(f.registry),
+        budget: f.task.budget,
+        ledger: {
+          deadline: Date.now() + 60_000,
+          reserved_tokens: 0,
+          reserved_usd: 0,
+          input_tokens: 0,
+          output_tokens: 0,
+        },
+        signal: new AbortController().signal,
+        persistLedger: async () => undefined,
+        onFailure: (failure) => failures.push(failure),
+        env: f.env,
+        fetch: async () =>
+          new Response(
+            [prefix, "\uD83D", "", "\uDE42", ...(exceed ? ["!"] : [])]
+              .map(
+                (content) =>
+                  `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`,
+              )
+              .join("") +
+              'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":50,"completion_tokens":12}}\n\ndata: [DONE]\n\n',
+            { headers: { "content-type": "text/event-stream" } },
+          ),
+      });
+      const result = await bridge(
+        { api: "fixture", provider: "fixture", id: "stub" } as Model,
+        { messages: [{ role: "user", content: "Hello", timestamp: 1 }] },
+      ).result();
+      expect(result.stopReason).toBe(exceed ? "error" : "stop");
+      expect(failures).toEqual(exceed ? ["budget_exhausted"] : []);
+      if (!exceed)
+        expect(result.content).toEqual([{ type: "text", text: `${prefix}🙂` }]);
+    }
+  } finally {
+    await f.cleanup();
+  }
+});
+
 test("mars_read outlines large files, returns ranges and refuses policy-denied reads", async () => {
   for (const kind of [
     "outline",
@@ -1940,6 +2077,9 @@ test("boundPatchSummary keeps the whole result within the byte limit at a charac
     ).toBe(true);
   }
   expect(bytesOf(boundPatchSummary(multibyte))).toBeLessThanOrEqual(128 * 1024);
+  const prefix = boundPatchSummary("🙂".repeat(100), 48);
+  expect(prefix).toBe("🙂\n[summary truncated: 396 more bytes omitted]");
+  expect(boundPatchSummary("\uD800".repeat(50), 4)).toBe("\uFFFD");
   for (const limit of [0, 1, 2, 3, 4, 10, 40]) {
     const bounded = boundPatchSummary(multibyte, limit);
     expect(bytesOf(bounded)).toBeLessThanOrEqual(limit);

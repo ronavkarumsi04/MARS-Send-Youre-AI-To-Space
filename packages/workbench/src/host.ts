@@ -1693,6 +1693,7 @@ export async function createWorkbenchHost(
       return result;
     };
     return {
+      serializeWorkspaceReads: Boolean(options.conventions?.hooks),
       ...(includeSearch && options.workspace.search
         ? {
             grep: (request: Parameters<NonNullable<RuntimeTools["grep"]>>[0]) =>
