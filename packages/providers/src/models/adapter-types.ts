@@ -10,6 +10,10 @@ export interface AdapterOptions {
   env?: Record<string, string | undefined>;
   fetch?: (input: string, init?: RequestInit) => Promise<Response>;
   timeoutMs?: number;
+  /** Override the adapter's defaults for explicit cache hints. */
+  promptCaching?: boolean;
+  /** Override the OpenAI cache routing key, or opt a compatible gateway into it. */
+  promptCacheKey?: string;
   /**
    * Extra request headers merged after the provider's own headers. The
    * adapter still owns `Authorization`, so a caller cannot smuggle a credential

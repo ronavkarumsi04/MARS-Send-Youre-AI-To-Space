@@ -12,6 +12,9 @@ import { ProviderError } from "./errors";
 import {
   asObject,
   assertOk,
+  buildUsage,
+  cacheReadCount,
+  cacheWriteCount,
   hasErrorEnvelope,
   type JsonObject,
   parseSseJson,
@@ -27,6 +30,28 @@ import {
   unexpectedResponseShape,
   usageFrom,
 } from "./http";
+import {
+  addTextCacheMarker,
+  createToolMapper,
+  EPHEMERAL_CACHE,
+  hasLargeCachePrefix,
+  historyCacheIndex,
+} from "./prompt-cache";
+
+const anthropicTools = createToolMapper((tool) => ({
+  name: tool.name,
+  description: tool.description,
+  input_schema: tool.parameters,
+}));
+const anthropicCachedTools = createToolMapper((tool, last) => {
+  const mapped: JsonObject = {
+    name: tool.name,
+    description: tool.description,
+    input_schema: tool.parameters,
+  };
+  if (last) mapped.cache_control = EPHEMERAL_CACHE;
+  return mapped;
+});
 
 function contentText(
   content: string | { type: "text"; text: string }[],
@@ -36,33 +61,34 @@ function contentText(
     : content.map((part) => part.text).join("");
 }
 
-function anthropicMessages(messages: ChatMessage[]): JsonObject[] {
+function anthropicMessages(
+  messages: ChatMessage[],
+  cacheIndex: number,
+): JsonObject[] {
   const result: JsonObject[] = [];
-  for (const message of messages) {
+  for (const [index, message] of messages.entries()) {
     if (message.role === "system") continue;
     if (message.role === "tool") {
-      result.push({
-        role: "user",
-        content: [
-          {
-            type: "tool_result",
-            tool_use_id: message.tool_call_id,
-            content: contentText(message.content),
-          },
-        ],
-      });
+      const block: JsonObject = {
+        type: "tool_result",
+        tool_use_id: message.tool_call_id,
+        content: contentText(message.content),
+      };
+      if (index === cacheIndex) block.cache_control = EPHEMERAL_CACHE;
+      result.push({ role: "user", content: [block] });
       continue;
     }
     if (message.role === "user") {
+      const content =
+        typeof message.content === "string"
+          ? message.content
+          : message.content.map((part) => ({
+              type: "text" as const,
+              text: part.text,
+            }));
       result.push({
         role: "user",
-        content:
-          typeof message.content === "string"
-            ? message.content
-            : message.content.map((part) => ({
-                type: "text",
-                text: part.text,
-              })),
+        content: index === cacheIndex ? addTextCacheMarker(content) : content,
       });
       continue;
     }
@@ -70,9 +96,9 @@ function anthropicMessages(messages: ChatMessage[]): JsonObject[] {
     if (typeof message.content === "string" && message.content.length > 0) {
       blocks.push({ type: "text", text: message.content });
     } else if (Array.isArray(message.content)) {
-      blocks.push(
-        ...message.content.map((part) => ({ type: "text", text: part.text })),
-      );
+      for (const part of message.content) {
+        blocks.push({ type: "text", text: part.text });
+      }
     }
     for (const call of message.tool_calls ?? []) {
       blocks.push({
@@ -91,30 +117,32 @@ function anthropicRequestBody(
   request: ChatRequest,
   model: ModelConfig,
   stream: boolean,
+  promptCaching: boolean | undefined,
 ): JsonObject {
-  const system = request.messages
-    .filter((message) => message.role === "system")
-    .map((message) => contentText(message.content))
-    .join("\n");
-  return {
+  let system: string | undefined;
+  for (const message of request.messages) {
+    if (message.role !== "system") continue;
+    const text = contentText(message.content);
+    system = system === undefined ? text : `${system}\n${text}`;
+  }
+  const prefix =
+    promptCaching === false ? -1 : historyCacheIndex(request.messages, true);
+  const caching =
+    promptCaching ?? hasLargeCachePrefix(request.messages, prefix);
+  const body: JsonObject = {
     model: model.model,
     max_tokens: request.maxTokens ?? 1024,
-    messages: anthropicMessages(request.messages),
-    ...(system ? { system } : {}),
-    ...(request.temperature !== undefined
-      ? { temperature: request.temperature }
-      : {}),
-    ...(request.tools
-      ? {
-          tools: request.tools.map((tool) => ({
-            name: tool.name,
-            description: tool.description,
-            input_schema: tool.parameters,
-          })),
-        }
-      : {}),
-    ...(stream ? { stream: true } : {}),
+    messages: anthropicMessages(request.messages, caching ? prefix : -1),
   };
+  if (system) body.system = caching ? addTextCacheMarker(system) : system;
+  if (request.temperature !== undefined) body.temperature = request.temperature;
+  if (request.tools) {
+    body.tools = caching
+      ? anthropicCachedTools(request.tools)
+      : anthropicTools(request.tools);
+  }
+  if (stream) body.stream = true;
+  return body;
 }
 
 export function createAnthropicAdapter(
@@ -125,12 +153,13 @@ export function createAnthropicAdapter(
   const env = options.env ?? process.env;
   const timeoutMs = options.timeoutMs ?? 30_000;
   const baseUrl = provider.baseUrl.replace(/\/+$/, "");
+  const baseHeaders = new Headers(provider.headers);
+  baseHeaders.set("Content-Type", "application/json");
+  baseHeaders.set("anthropic-version", "2023-06-01");
 
   function send(body: JsonObject, accept: string) {
-    const headers = new Headers(provider.headers);
-    headers.set("Content-Type", "application/json");
+    const headers = new Headers(baseHeaders);
     headers.set("Accept", accept);
-    headers.set("anthropic-version", "2023-06-01");
     const apiKey = provider.apiKeyEnv ? env[provider.apiKeyEnv] : undefined;
     if (apiKey) headers.set("x-api-key", apiKey);
     return sendProviderRequest({
@@ -148,7 +177,7 @@ export function createAnthropicAdapter(
     model: ModelConfig,
   ): Promise<ChatResponse> {
     const { response, signal, cleanup } = await send(
-      anthropicRequestBody(request, model, false),
+      anthropicRequestBody(request, model, false, options.promptCaching),
       "application/json",
     );
     try {
@@ -212,7 +241,7 @@ export function createAnthropicAdapter(
     model: ModelConfig,
   ): AsyncGenerator<StreamEvent> {
     const { response, cleanup, signal } = await send(
-      anthropicRequestBody(request, model, true),
+      anthropicRequestBody(request, model, true, options.promptCaching),
       "text/event-stream",
     );
     try {
@@ -224,6 +253,8 @@ export function createAnthropicAdapter(
       let responseModel = model.model;
       let inputTokens: number | undefined;
       let outputTokens: number | undefined;
+      let cacheReadTokens: number | undefined;
+      let cacheWriteTokens: number | undefined;
       let emittedContent = false;
       let messageStopped = false;
       const partialTools = new Map<
@@ -248,16 +279,19 @@ export function createAnthropicAdapter(
             const message = asObject(payload.message);
             if (typeof message.model === "string")
               responseModel = message.model;
-            inputTokens =
-              tokenCount(asObject(message.usage).input_tokens) ?? inputTokens;
+            const usage = asObject(message.usage);
+            inputTokens = tokenCount(usage.input_tokens) ?? inputTokens;
+            cacheReadTokens = cacheReadCount(usage) ?? cacheReadTokens;
+            cacheWriteTokens = cacheWriteCount(usage) ?? cacheWriteTokens;
           } else if (eventType === "content_block_start") {
-            const index = typeof payload.index === "number" ? payload.index : 0;
             const block = asObject(payload.content_block);
             if (block.type === "text" && typeof block.text === "string") {
-              content += block.text;
+              if (block.text) content += block.text;
               emittedContent = true;
               yield { type: "text-delta", text: block.text };
             } else if (block.type === "tool_use") {
+              const index =
+                typeof payload.index === "number" ? payload.index : 0;
               partialTools.set(index, {
                 id: block.id,
                 name: block.name,
@@ -266,16 +300,18 @@ export function createAnthropicAdapter(
               });
             }
           } else if (eventType === "content_block_delta") {
-            const index = typeof payload.index === "number" ? payload.index : 0;
             const delta = asObject(payload.delta);
             if (delta.type === "text_delta" && typeof delta.text === "string") {
-              content += delta.text;
+              if (delta.text) content += delta.text;
               emittedContent = true;
               yield { type: "text-delta", text: delta.text };
             } else if (
               delta.type === "input_json_delta" &&
-              typeof delta.partial_json === "string"
+              typeof delta.partial_json === "string" &&
+              delta.partial_json
             ) {
+              const index =
+                typeof payload.index === "number" ? payload.index : 0;
               const tool = partialTools.get(index);
               if (tool) tool.partialJson += delta.partial_json;
             }
@@ -283,8 +319,11 @@ export function createAnthropicAdapter(
             const delta = asObject(payload.delta);
             if (typeof delta.stop_reason === "string")
               finishReason = delta.stop_reason;
-            outputTokens =
-              tokenCount(asObject(payload.usage).output_tokens) ?? outputTokens;
+            const usage = asObject(payload.usage);
+            inputTokens = tokenCount(usage.input_tokens) ?? inputTokens;
+            outputTokens = tokenCount(usage.output_tokens) ?? outputTokens;
+            cacheReadTokens = cacheReadCount(usage) ?? cacheReadTokens;
+            cacheWriteTokens = cacheWriteCount(usage) ?? cacheWriteTokens;
           } else if (eventType === "message_stop") {
             messageStopped = true;
             break;
@@ -303,9 +342,11 @@ export function createAnthropicAdapter(
       }
 
       const toolCalls: ChatToolCall[] = [];
-      for (const [, tool] of [...partialTools.entries()].sort(
-        ([left], [right]) => left - right,
+      for (const index of [...partialTools.keys()].sort(
+        (left, right) => left - right,
       )) {
+        const tool = partialTools.get(index);
+        if (!tool) continue;
         const toolCall = requireToolCall(
           {
             id: tool.id,
@@ -319,15 +360,19 @@ export function createAnthropicAdapter(
         toolCalls.push(toolCall);
         yield { type: "tool-call", toolCall };
       }
+      const usage = buildUsage(
+        inputTokens,
+        outputTokens,
+        cacheReadTokens,
+        cacheWriteTokens,
+      );
       yield {
         type: "done",
         response: {
           content,
           toolCalls,
           finishReason,
-          ...(inputTokens !== undefined && outputTokens !== undefined
-            ? { usage: { inputTokens, outputTokens } }
-            : {}),
+          ...(usage ? { usage } : {}),
           model: responseModel,
           providerId: provider.id,
         },

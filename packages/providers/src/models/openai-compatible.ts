@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type {
   ChatMessage,
   ChatRequest,
@@ -26,6 +27,53 @@ import {
   unexpectedResponseShape,
   usageFrom,
 } from "./http";
+import {
+  addTextCacheMarker,
+  createToolMapper,
+  hasLargeCachePrefix,
+  historyCacheIndex,
+} from "./prompt-cache";
+
+const openaiTools = createToolMapper((tool) => ({
+  type: "function",
+  function: {
+    name: tool.name,
+    description: tool.description,
+    parameters: tool.parameters,
+  },
+}));
+const serializedArguments = new WeakMap<object, string>();
+
+function isFrozenJson(value: unknown): boolean {
+  if (value === null || typeof value !== "object")
+    return typeof value !== "function";
+  if (!Object.isFrozen(value) || "toJSON" in value) return false;
+  const prototype = Object.getPrototypeOf(value);
+  if (Array.isArray(value)) {
+    if (prototype !== Array.prototype) return false;
+    for (let index = 0; index < value.length; index++) {
+      const property = Object.getOwnPropertyDescriptor(value, index);
+      if (!property || !("value" in property) || !isFrozenJson(property.value))
+        return false;
+    }
+    return true;
+  }
+  if (prototype !== null && prototype !== Object.prototype) return false;
+  for (const key of Object.keys(value)) {
+    const property = Object.getOwnPropertyDescriptor(value, key);
+    if (!property || !("value" in property) || !isFrozenJson(property.value))
+      return false;
+  }
+  return true;
+}
+
+function serializeArguments(args: ChatToolCall["arguments"]): string {
+  const cached = serializedArguments.get(args);
+  if (cached !== undefined) return cached;
+  const json = JSON.stringify(args);
+  if (isFrozenJson(args)) serializedArguments.set(args, json);
+  return json;
+}
 
 function isObject(value: unknown): value is JsonObject {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -35,8 +83,21 @@ function stringValue(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
-function openaiMessages(messages: ChatMessage[]): unknown[] {
-  return messages.map((message) => {
+function openaiMessages(
+  messages: ChatMessage[],
+  prefix: number,
+  system: number,
+): unknown[] {
+  return messages.map((message, index) => {
+    if (
+      (index === prefix || index === system) &&
+      (message.role === "user" || message.role === "system")
+    ) {
+      return {
+        role: message.role,
+        content: addTextCacheMarker(message.content),
+      };
+    }
     if (message.role !== "assistant" || !message.tool_calls) return message;
     return {
       ...message,
@@ -45,7 +106,7 @@ function openaiMessages(messages: ChatMessage[]): unknown[] {
         type: "function",
         function: {
           name: toolCall.name,
-          arguments: JSON.stringify(toolCall.arguments),
+          arguments: serializeArguments(toolCall.arguments),
         },
       })),
     };
@@ -76,15 +137,21 @@ export function createOpenAICompatibleAdapter(
   const env = options.env ?? process.env;
   const timeoutMs = options.timeoutMs ?? 30_000;
   const baseUrl = provider.baseUrl.replace(/\/+$/, "");
+  const hostname = URL.canParse(baseUrl) ? new URL(baseUrl).hostname : "";
+  const openaiEndpoint = hostname === "api.openai.com";
+  const geminiEndpoint =
+    provider.id === "gemini" ||
+    hostname === "generativelanguage.googleapis.com";
+  const baseHeaders = new Headers(provider.headers);
+  for (const [name, value] of Object.entries(options.headers ?? {})) {
+    if (name.toLowerCase() !== "authorization") baseHeaders.set(name, value);
+  }
+  baseHeaders.set("Accept", "application/json");
+  const postHeaders = new Headers(baseHeaders);
+  postHeaders.set("Content-Type", "application/json");
 
   function request(path: string, body?: JsonObject) {
-    const headers = new Headers(provider.headers);
-    for (const [name, value] of Object.entries(options.headers ?? {})) {
-      if (name.toLowerCase() === "authorization") continue;
-      headers.set(name, value);
-    }
-    headers.set("Accept", "application/json");
-    if (body) headers.set("Content-Type", "application/json");
+    const headers = new Headers(body ? postHeaders : baseHeaders);
     const apiKey = provider.apiKeyEnv ? env[provider.apiKeyEnv] : undefined;
     if (apiKey) headers.set("Authorization", `Bearer ${apiKey}`);
     return sendProviderRequest({
@@ -92,7 +159,7 @@ export function createOpenAICompatibleAdapter(
       fetch: fetcher,
       url: `${baseUrl}${path}`,
       headers,
-      ...(body ? { body } : {}),
+      body,
       timeoutMs,
     });
   }
@@ -110,30 +177,54 @@ export function createOpenAICompatibleAdapter(
         { retryable: false },
       );
     }
-    return {
+    let prefix = -1;
+    let system = -1;
+    const caching = options.promptCaching !== false;
+    if (
+      caching &&
+      provider.id === "openrouter" &&
+      /^(anthropic\/|google\/gemini-)/.test(model.model)
+    ) {
+      const candidate = historyCacheIndex(requestData.messages);
+      if (
+        options.promptCaching ||
+        hasLargeCachePrefix(requestData.messages, candidate)
+      ) {
+        prefix = candidate;
+        system = requestData.messages.findIndex(
+          (message) => message.role === "system",
+        );
+      }
+    }
+    const body: JsonObject = {
       model: model.model,
-      messages: openaiMessages(requestData.messages),
-      ...(requestData.tools
-        ? {
-            tools: requestData.tools.map((tool) => ({
-              type: "function",
-              function: {
-                name: tool.name,
-                description: tool.description,
-                parameters: tool.parameters,
-              },
-            })),
-          }
-        : {}),
-      ...(requestData.temperature !== undefined
-        ? { temperature: requestData.temperature }
-        : {}),
-      ...(requestData.maxTokens !== undefined
-        ? { max_tokens: requestData.maxTokens }
-        : {}),
-      ...(seed !== undefined ? { seed } : {}),
-      ...(stream ? { stream: true } : {}),
+      messages: openaiMessages(requestData.messages, prefix, system),
     };
+    if (requestData.tools) body.tools = openaiTools(requestData.tools);
+    if (requestData.temperature !== undefined)
+      body.temperature = requestData.temperature;
+    if (requestData.maxTokens !== undefined)
+      body.max_tokens = requestData.maxTokens;
+    if (seed !== undefined) body.seed = seed;
+    if (caching && !geminiEndpoint) {
+      if (options.promptCacheKey)
+        body.prompt_cache_key = options.promptCacheKey;
+      else if (openaiEndpoint) {
+        const instructions = requestData.messages.filter(
+          (message) => message.role === "system",
+        );
+        if (instructions.length || requestData.tools?.length) {
+          body.prompt_cache_key = createHash("sha256")
+            .update(JSON.stringify([instructions, body.tools]))
+            .digest("hex");
+        }
+      }
+    }
+    if (stream) {
+      body.stream = true;
+      if (openaiEndpoint) body.stream_options = { include_usage: true };
+    }
+    return body;
   }
 
   async function complete(
@@ -267,30 +358,33 @@ export function createOpenAICompatibleAdapter(
           );
           const delta = asObject(choice.delta);
           if (typeof delta.content === "string") {
-            content += delta.content;
+            if (delta.content) content += delta.content;
             emittedContent = true;
             yield { type: "text-delta", text: delta.content };
           }
           if (typeof choice.finish_reason === "string")
             finishReason = choice.finish_reason;
-          usage =
-            usageFrom(payload.usage, "prompt_tokens", "completion_tokens") ??
-            usage;
+          if (payload.usage) {
+            usage =
+              usageFrom(payload.usage, "prompt_tokens", "completion_tokens") ??
+              usage;
+          }
 
           if (Array.isArray(delta.tool_calls)) {
             for (const rawTool of delta.tool_calls) {
               const tool = asObject(rawTool);
               const index = typeof tool.index === "number" ? tool.index : 0;
-              const partial = partialTools.get(index) ?? {
-                id: "",
-                name: "",
-                args: "",
-              };
-              partial.id += stringValue(tool.id) ?? "";
+              let partial = partialTools.get(index);
+              if (!partial) {
+                partial = { id: "", name: "", args: "" };
+                partialTools.set(index, partial);
+              }
               const fn = asObject(tool.function);
-              partial.name += stringValue(fn.name) ?? "";
-              partial.args += stringValue(fn.arguments) ?? "";
-              partialTools.set(index, partial);
+              if (typeof tool.id === "string" && tool.id) partial.id += tool.id;
+              if (typeof fn.name === "string" && fn.name)
+                partial.name += fn.name;
+              if (typeof fn.arguments === "string" && fn.arguments)
+                partial.args += fn.arguments;
             }
           }
         }
@@ -307,9 +401,11 @@ export function createOpenAICompatibleAdapter(
 
       const capped = finishReason === "length" || finishReason === "max_tokens";
       const toolCalls: ChatToolCall[] = [];
-      for (const [, partial] of [...partialTools.entries()].sort(
-        ([left], [right]) => left - right,
+      for (const index of [...partialTools.keys()].sort(
+        (left, right) => left - right,
       )) {
+        const partial = partialTools.get(index);
+        if (!partial) continue;
         if (capped && !partial.args) continue;
         try {
           toolCalls.push(

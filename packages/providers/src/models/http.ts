@@ -5,11 +5,12 @@ import { ProviderError } from "./errors";
 export type JsonObject = Record<string, unknown>;
 
 type Fetcher = NonNullable<AdapterOptions["fetch"]>;
+const EMPTY_OBJECT: JsonObject = Object.freeze({});
 
 export function asObject(value: unknown): JsonObject {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as JsonObject)
-    : {};
+    : EMPTY_OBJECT;
 }
 
 function isJsonObject(value: unknown): value is JsonObject {
@@ -31,7 +32,41 @@ export function tokenCount(value: unknown): number | undefined {
     : undefined;
 }
 
-/** Reads `{ inputTokens, outputTokens }` from a usage object, or nothing unless both counts are reported. */
+function cacheTokenCount(value: unknown): number | undefined {
+  const count = tokenCount(value);
+  return count !== undefined && count >= 0 ? count : undefined;
+}
+
+export function cacheReadCount(usage: JsonObject): number | undefined {
+  return (
+    cacheTokenCount(asObject(usage.prompt_tokens_details).cached_tokens) ??
+    cacheTokenCount(usage.cache_read_input_tokens)
+  );
+}
+
+export function cacheWriteCount(usage: JsonObject): number | undefined {
+  return (
+    cacheTokenCount(asObject(usage.prompt_tokens_details).cache_write_tokens) ??
+    cacheTokenCount(usage.cache_creation_input_tokens)
+  );
+}
+
+export function buildUsage(
+  inputTokens: number | undefined,
+  outputTokens: number | undefined,
+  cacheReadTokens: number | undefined,
+  cacheWriteTokens: number | undefined,
+): ChatResponse["usage"] {
+  if (inputTokens === undefined || outputTokens === undefined) return undefined;
+  const usage: NonNullable<ChatResponse["usage"]> = {
+    inputTokens,
+    outputTokens,
+  };
+  if (cacheReadTokens !== undefined) usage.cacheReadTokens = cacheReadTokens;
+  if (cacheWriteTokens !== undefined) usage.cacheWriteTokens = cacheWriteTokens;
+  return usage;
+}
+
 export function usageFrom(
   raw: unknown,
   inputKey: string,
@@ -40,9 +75,13 @@ export function usageFrom(
   const usage = asObject(raw);
   const inputTokens = tokenCount(usage[inputKey]);
   const outputTokens = tokenCount(usage[outputKey]);
-  return inputTokens !== undefined && outputTokens !== undefined
-    ? { inputTokens, outputTokens }
-    : undefined;
+  if (inputTokens === undefined || outputTokens === undefined) return undefined;
+  return buildUsage(
+    inputTokens,
+    outputTokens,
+    cacheReadCount(usage),
+    cacheWriteCount(usage),
+  );
 }
 
 /*
@@ -171,7 +210,7 @@ export interface ProviderRequest {
   fetch: Fetcher;
   url: string;
   headers: Headers;
-  body?: JsonObject;
+  body?: JsonObject | undefined;
   timeoutMs: number;
 }
 
@@ -189,12 +228,13 @@ export async function sendProviderRequest(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), request.timeoutMs);
   try {
-    const response = await request.fetch(request.url, {
+    const init: RequestInit = {
       method: request.body ? "POST" : "GET",
       headers: request.headers,
-      ...(request.body ? { body: JSON.stringify(request.body) } : {}),
       signal: controller.signal,
-    });
+    };
+    if (request.body) init.body = JSON.stringify(request.body);
+    const response = await request.fetch(request.url, init);
     return {
       response,
       signal: controller.signal,
@@ -302,27 +342,30 @@ export async function* readSseFrames(
 ): AsyncGenerator<SseFrame> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
+  const decodeOptions = { stream: true };
   let buffer = "";
   let eventName = "";
-  let dataLines: string[] = [];
-  const processLine = (rawLine: string): SseFrame | undefined => {
-    const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
-    if (!line) {
-      const frame =
-        dataLines.length > 0
-          ? { event: eventName, data: dataLines.join("\n") }
-          : undefined;
-      eventName = "";
-      dataLines = [];
-      return frame;
+  let data: string | undefined;
+  let extraData: string[] | undefined;
+  const processField = (start: number, end: number) => {
+    if (end - start >= 5 && buffer.startsWith("data:", start)) {
+      const valueStart = start + 5;
+      const field = buffer.slice(
+        buffer.charCodeAt(valueStart) === 32 ? valueStart + 1 : valueStart,
+        end,
+      );
+      if (data === undefined) data = field;
+      else {
+        extraData ??= [data];
+        extraData.push(field);
+      }
+    } else if (end - start >= 6 && buffer.startsWith("event:", start)) {
+      const valueStart = start + 6;
+      eventName = buffer.slice(
+        buffer.charCodeAt(valueStart) === 32 ? valueStart + 1 : valueStart,
+        end,
+      );
     }
-    if (line.startsWith(":")) return undefined;
-    if (line.startsWith("event:")) {
-      eventName = line.slice(6).replace(/^ /, "");
-    } else if (line.startsWith("data:")) {
-      dataLines.push(line.slice(5).replace(/^ /, ""));
-    }
-    return undefined;
   };
 
   let streamDone = false;
@@ -330,24 +373,34 @@ export async function* readSseFrames(
     while (true) {
       const { done, value } = await reader.read();
       if (done) streamDone = true;
-      buffer += done
-        ? decoder.decode()
-        : decoder.decode(value, { stream: true });
-      let newline = buffer.indexOf("\n");
-      while (newline !== -1) {
-        const frame = processLine(buffer.slice(0, newline));
-        buffer = buffer.slice(newline + 1);
-        if (frame) yield frame;
-        newline = buffer.indexOf("\n");
+      buffer += done ? decoder.decode() : decoder.decode(value, decodeOptions);
+      let cursor = 0;
+      for (
+        let newline = buffer.indexOf("\n");
+        newline !== -1;
+        newline = buffer.indexOf("\n", cursor)
+      ) {
+        const end =
+          buffer.charCodeAt(newline - 1) === 13 ? newline - 1 : newline;
+        if (end === cursor) {
+          if (data !== undefined) {
+            yield { event: eventName, data: extraData?.join("\n") ?? data };
+            data = undefined;
+            extraData = undefined;
+          }
+          eventName = "";
+        } else {
+          processField(cursor, end);
+        }
+        cursor = newline + 1;
       }
+      if (cursor) buffer = buffer.slice(cursor);
       if (done) break;
     }
-    if (buffer) {
-      const frame = processLine(buffer);
-      if (frame) yield frame;
-    }
-    if (dataLines.length > 0) {
-      yield { event: eventName, data: dataLines.join("\n") };
+    const end = buffer.endsWith("\r") ? buffer.length - 1 : buffer.length;
+    if (end) processField(0, end);
+    if (data !== undefined) {
+      yield { event: eventName, data: extraData?.join("\n") ?? data };
     }
   } finally {
     if (!streamDone) await reader.cancel().catch(() => undefined);
