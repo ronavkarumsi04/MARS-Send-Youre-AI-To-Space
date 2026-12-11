@@ -5,8 +5,13 @@ import {
   type ShellElement,
   type ShellText,
 } from "../renderer/dom";
-import { type CardControls, renderComponent } from "./components";
+import {
+  type CardControls,
+  type MountedCard,
+  mountComponent,
+} from "./components";
 import { type ChatNode, chatParser, messageParts, prepareCard } from "./parser";
+import type { Component } from "./registry";
 
 const blockTags: Record<string, string> = {
   Paragraph: "p",
@@ -89,6 +94,7 @@ export class StreamRenderer {
     name: string;
     el: ShellElement;
     read?: ReturnType<typeof prepareCard>;
+    card?: { id: string; component: Component; mounted: MountedCard };
     plain?: ShellText;
   }[] = [];
   constructor(
@@ -98,8 +104,37 @@ export class StreamRenderer {
     this.element = h(doc, "div", { class: "gen-message" });
   }
 
+  get content() {
+    return this.text;
+  }
+
+  setControls(controls: Controls) {
+    this.controls = controls;
+    for (const [i, part] of this.parts.entries()) {
+      if (!part.card) continue;
+      const nextControls = controls(part.card.id);
+      if (part.card.mounted.update(nextControls)) continue;
+      const mounted = mountComponent(
+        this.doc,
+        part.card.id,
+        part.card.component,
+        nextControls,
+      );
+      part.card.mounted = mounted;
+      part.el = mounted.element;
+      this.slots[i]?.replaceChildren(mounted.element);
+    }
+  }
+
   append(chunk: string, final = false) {
     if (!chunk && !final) return;
+    if (
+      !chunk &&
+      final &&
+      this.parsedLength === this.text.length &&
+      !this.parts.some((part) => part.name === "loading" || part.plain)
+    )
+      return;
     this.text += chunk;
     const tail = this.parts.at(-1);
     // Only text that cannot change the existing paragraph's Markdown grammar
@@ -136,6 +171,9 @@ export class StreamRenderer {
       const card = read?.(!final && to >= contentEnd, ids);
       const name = card?.kind ?? n.name;
       let el: ShellElement;
+      let mountedCard:
+        | { id: string; component: Component; mounted: MountedCard }
+        | undefined;
       let plain: ShellText | undefined;
       if (
         prev &&
@@ -144,6 +182,7 @@ export class StreamRenderer {
         (prev.to === to || name === "loading")
       ) {
         el = prev.el;
+        mountedCard = prev.card;
         if (to === this.text.length) plain = prev.plain;
       } else if (card?.kind === "loading")
         el = h(
@@ -167,14 +206,16 @@ export class StreamRenderer {
             h(this.doc, "pre", {}, card.raw),
           ),
         );
-      else if (card?.kind === "ready")
-        el = renderComponent(
+      else if (card?.kind === "ready") {
+        const mounted = mountComponent(
           this.doc,
           card.id,
           card.component,
           this.controls(card.id),
         );
-      else if (
+        el = mounted.element;
+        mountedCard = { id: card.id, component: card.component, mounted };
+      } else if (
         !final &&
         name === "Paragraph" &&
         !n.firstChild &&
@@ -192,6 +233,7 @@ export class StreamRenderer {
         name,
         el,
         ...(read && { read }),
+        ...(mountedCard && { card: mountedCard }),
         ...(plain && { plain }),
       });
     }

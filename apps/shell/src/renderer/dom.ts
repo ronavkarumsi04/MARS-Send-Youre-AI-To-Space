@@ -26,6 +26,7 @@ export interface ShellElement {
   removeAttribute(name: string): void;
   append(...nodes: (ShellElement | ShellText)[]): void;
   replaceChildren(...nodes: (ShellElement | ShellText)[]): void;
+  remove?(): void;
   querySelectorAll(selectors: string): ArrayLike<ShellElement>;
   scrollIntoView?(options: { block: "nearest" }): void;
   getBoundingClientRect?(): { top: number; bottom: number };

@@ -23,23 +23,37 @@ export function describeAction({ action }: Interaction) {
       return "Rejected the diff preview";
   }
 }
+export function indexGenUIActions(messages: AssistantSession["messages"]) {
+  const saved = new Map<string, GenUIAction>();
+  for (const m of messages) {
+    if (m.role !== "user" || !m.interaction) continue;
+    saved.set(
+      `${m.interaction.messageIndex}:${m.interaction.action.componentId}`,
+      m.interaction.action,
+    );
+  }
+  return saved;
+}
 export function useGenUIActions(
   messages: AssistantSession["messages"],
   messageIndex: number,
   disabledReason: string | undefined,
   drafts: Map<string, CardDraft>,
   send: (i: Interaction) => void,
+  savedActions?: ReadonlyMap<string, GenUIAction>,
 ) {
   return (id: string): CardControls => {
     const key = messageIndex + ":" + id;
     const draft = drafts.get(key) ?? {};
     drafts.set(key, draft);
-    const saved = messages.findLast(
-      (m) =>
-        m.role === "user" &&
-        m.interaction?.messageIndex === messageIndex &&
-        m.interaction.action.componentId === id,
-    )?.interaction?.action;
+    const saved = savedActions
+      ? savedActions.get(key)
+      : messages.findLast(
+          (m) =>
+            m.role === "user" &&
+            m.interaction?.messageIndex === messageIndex &&
+            m.interaction.action.componentId === id,
+        )?.interaction?.action;
     return {
       disabled: Boolean(disabledReason),
       disabledReason,

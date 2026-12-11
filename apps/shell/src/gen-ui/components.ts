@@ -14,6 +14,36 @@ export type CardControls = {
   draft: CardDraft;
   onDispatchAction: (action: GenUIAction) => void;
 };
+export type MountedCard = {
+  element: ShellElement;
+  update(controls: CardControls): boolean;
+};
+
+export function sameAction(a?: GenUIAction, b?: GenUIAction): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.componentId !== b.componentId || a.event !== b.event)
+    return false;
+  if (a.event === "accept" || a.event === "reject") return true;
+  if (a.event === "choose" && b.event === "choose")
+    return a.payload.id === b.payload.id;
+  if (a.event === "selectRow" && b.event === "selectRow")
+    return a.payload.rowIndex === b.payload.rowIndex;
+  if (a.event === "submit" && b.event === "submit") {
+    const aKeys = Object.keys(a.payload.values);
+    const bKeys = Object.keys(b.payload.values);
+    return (
+      aKeys.length === bKeys.length &&
+      aKeys.every((key) => a.payload.values[key] === b.payload.values[key])
+    );
+  }
+  return false;
+}
+
+function setDisabled(el: ShellElement, flag: boolean) {
+  el.disabled = flag;
+  if (flag) el.setAttribute("disabled", "");
+  else el.removeAttribute("disabled");
+}
 const titles = {
   MetricGrid: "Metrics",
   InteractiveTable: "Data table",
@@ -78,9 +108,9 @@ function table(
   doc: ShellDocument,
   props: Props<"InteractiveTable">,
   id: string,
-  controls: CardControls,
+  state: { current: CardControls },
 ) {
-  const { draft } = controls;
+  const { draft } = state.current;
   const search = h(doc, "input", {
     type: "search",
     placeholder: "Search rows…",
@@ -90,7 +120,9 @@ function table(
   search.value = draft.filter ?? "";
   const body = h(doc, "tbody");
   const header = h(doc, "tr");
+  let rowButtons: { el: ShellElement; selected: boolean }[] = [];
   const paint = () => {
+    const controls = state.current;
     const query = search.value?.toLowerCase() ?? "";
     const rows = props.rows
       .map((row, index) => ({ row, index }))
@@ -107,6 +139,7 @@ function table(
         (a, b) =>
           sort.direction * compareCells(a.row[sort.column], b.row[sort.column]),
       );
+    rowButtons = [];
     body.replaceChildren(
       ...rows.map(({ row, index }) => {
         const selected =
@@ -116,13 +149,14 @@ function table(
           doc,
           selected ? "Selected" : "Select",
           () =>
-            controls.onDispatchAction({
+            state.current.onDispatchAction({
               componentId: id,
               event: "selectRow",
               payload: { rowIndex: index },
             }),
           controls.disabled || selected,
         );
+        rowButtons.push({ el: pick, selected });
         pick.setAttribute(
           "aria-label",
           `${selected ? "Selected" : "Select"} row ${index + 1}`,
@@ -181,33 +215,39 @@ function table(
     paint();
   });
   paint();
-  return h(
-    doc,
-    "div",
-    { class: "gen-table" },
-    search,
-    h(
+  return {
+    element: h(
       doc,
       "div",
-      { class: "gen-overflow" },
-      h(doc, "table", {}, h(doc, "thead", {}, header), body),
+      { class: "gen-table" },
+      search,
+      h(
+        doc,
+        "div",
+        { class: "gen-overflow" },
+        h(doc, "table", {}, h(doc, "thead", {}, header), body),
+      ),
     ),
-  );
+    syncDisabled(disabled: boolean) {
+      for (const { el, selected } of rowButtons)
+        setDisabled(el, disabled || selected);
+    },
+  };
 }
 
 function form(
   doc: ShellDocument,
   props: Props<"ParameterForm">,
   id: string,
-  controls: CardControls,
+  state: { current: CardControls },
 ) {
+  const controls = state.current;
   const submitted =
     controls.saved?.event === "submit"
       ? controls.saved.payload.values
       : undefined;
   controls.draft.values ??= {};
   const values = submitted ?? controls.draft.values;
-  const disabled = controls.disabled || Boolean(submitted);
   const fields = props.fields.map((f) => {
     const input =
       f.type === "select"
@@ -262,45 +302,51 @@ function form(
     input.addEventListener("change", read);
     return h(doc, "label", {}, h(doc, "span", {}, f.label, readout), input);
   });
-  const el = h(
+  const submitButton = h(
     doc,
-    "form",
-    { class: "gen-fields" },
-    ...fields,
-    h(
-      doc,
-      "button",
-      { type: "submit", disabled },
-      submitted ? "Submitted" : "Submit",
-    ),
+    "button",
+    { type: "submit", disabled: controls.disabled || Boolean(submitted) },
+    submitted ? "Submitted" : "Submit",
   );
+  const el = h(doc, "form", { class: "gen-fields" }, ...fields, submitButton);
   el.addEventListener("submit", (e) => {
     e.preventDefault?.();
-    if (!disabled)
-      controls.onDispatchAction({
+    if (!(state.current.disabled || Boolean(submitted)))
+      state.current.onDispatchAction({
         componentId: id,
         event: "submit",
         payload: { values: { ...values } },
       });
   });
-  return el;
+  return {
+    element: el,
+    syncDisabled(disabled: boolean) {
+      setDisabled(submitButton, disabled || Boolean(submitted));
+    },
+  };
 }
 
-export function renderComponent(
+export function mountComponent(
   doc: ShellDocument,
   id: string,
   component: Component,
   controls: CardControls,
-) {
+): MountedCard {
+  const state = { current: controls };
   const title = titles[component.name];
+  const labelEl = h(doc, "span", { class: "gen-label" }, title);
+  const headingEl = component.props.title
+    ? h(doc, "h3", {}, component.props.title)
+    : null;
   const card = h(
     doc,
     "section",
     { class: "gen-card", "aria-label": component.props.title ?? title },
-    h(doc, "span", { class: "gen-label" }, title),
-    component.props.title ? h(doc, "h3", {}, component.props.title) : null,
+    labelEl,
+    headingEl,
   );
   let content: ShellElement;
+  let syncDisabled: ((disabled: boolean) => void) | undefined;
   switch (component.name) {
     case "MetricGrid":
       content = h(
@@ -331,37 +377,59 @@ export function renderComponent(
         ),
       );
       break;
-    case "InteractiveTable":
-      content = table(doc, component.props, id, controls);
+    case "InteractiveTable": {
+      const mounted = table(doc, component.props, id, state);
+      content = mounted.element;
+      syncDisabled = mounted.syncDisabled;
       break;
-    case "ActionGroup":
-      content = h(
-        doc,
-        "div",
-        { class: "gen-buttons" },
-        ...component.props.actions.map((a) =>
-          button(
-            doc,
-            (controls.saved?.event === "choose" &&
-            controls.saved.payload.id === a.id
-              ? "Selected · "
-              : "") + a.label,
-            () =>
-              controls.onDispatchAction({
-                componentId: id,
-                event: "choose",
-                payload: { id: a.id },
-              }),
-            controls.disabled || Boolean(controls.saved),
-          ),
+    }
+    case "ActionGroup": {
+      const buttons = component.props.actions.map((a) =>
+        button(
+          doc,
+          (controls.saved?.event === "choose" &&
+          controls.saved.payload.id === a.id
+            ? "Selected · "
+            : "") + a.label,
+          () =>
+            state.current.onDispatchAction({
+              componentId: id,
+              event: "choose",
+              payload: { id: a.id },
+            }),
+          controls.disabled || Boolean(controls.saved),
         ),
       );
+      content = h(doc, "div", { class: "gen-buttons" }, ...buttons);
+      syncDisabled = (disabled) => {
+        for (const el of buttons)
+          setDisabled(el, disabled || Boolean(state.current.saved));
+      };
       break;
-    case "ParameterForm":
-      content = form(doc, component.props, id, controls);
+    }
+    case "ParameterForm": {
+      const mounted = form(doc, component.props, id, state);
+      content = mounted.element;
+      syncDisabled = mounted.syncDisabled;
       break;
+    }
     case "DiffViewer": {
       const { file, diff } = component.props;
+      const buttons = controls.saved
+        ? []
+        : (["accept", "reject"] as const).map((event) =>
+            button(
+              doc,
+              event === "accept" ? "Accept" : "Reject",
+              () =>
+                state.current.onDispatchAction({
+                  componentId: id,
+                  event,
+                  payload: null,
+                }),
+              controls.disabled,
+            ),
+          );
       content = h(
         doc,
         "div",
@@ -399,34 +467,59 @@ export function renderComponent(
               { class: "gen-outcome" },
               controls.saved.event === "accept" ? "Approved" : "Rejected",
             )
-          : h(
-              doc,
-              "div",
-              { class: "gen-buttons" },
-              ...(["accept", "reject"] as const).map((event) =>
-                button(
-                  doc,
-                  event === "accept" ? "Accept" : "Reject",
-                  () =>
-                    controls.onDispatchAction({
-                      componentId: id,
-                      event,
-                      payload: null,
-                    }),
-                  controls.disabled,
-                ),
-              ),
-            ),
+          : h(doc, "div", { class: "gen-buttons" }, ...buttons),
       );
+      if (buttons.length) {
+        syncDisabled = (disabled) => {
+          for (const el of buttons) setDisabled(el, disabled);
+        };
+      }
       break;
     }
   }
   card.append(content);
-  if (
-    component.name !== "MetricGrid" &&
-    controls.disabledReason &&
-    !controls.saved
-  )
-    card.append(h(doc, "p", { class: "gen-note" }, controls.disabledReason));
-  return card;
+  const baseChildren: ShellElement[] = [
+    labelEl,
+    ...(headingEl ? [headingEl] : []),
+    content,
+  ];
+  let reasonEl: ShellElement | undefined;
+  const syncReason = (next: CardControls) => {
+    if (component.name === "MetricGrid") return;
+    const want = !next.saved ? next.disabledReason : undefined;
+    if (want) {
+      if (reasonEl) {
+        if (reasonEl.textContent !== want) reasonEl.textContent = want;
+      } else {
+        reasonEl = h(doc, "p", { class: "gen-note" }, want);
+        card.append(reasonEl);
+      }
+    } else if (reasonEl) {
+      if (reasonEl.remove) reasonEl.remove();
+      else card.replaceChildren(...baseChildren);
+      reasonEl = undefined;
+    }
+  };
+  syncReason(controls);
+  return {
+    element: card,
+    update(next: CardControls) {
+      const prev = state.current;
+      if (prev.draft !== next.draft || !sameAction(prev.saved, next.saved))
+        return false;
+      state.current = next;
+      if (prev.disabled !== next.disabled) syncDisabled?.(next.disabled);
+      if (prev.disabledReason !== next.disabledReason) syncReason(next);
+      return true;
+    },
+  };
+}
+
+export function renderComponent(
+  doc: ShellDocument,
+  id: string,
+  component: Component,
+  controls: CardControls,
+) {
+  return mountComponent(doc, id, component, controls).element;
 }

@@ -374,3 +374,67 @@ test("system prompt and validation come from the same bounded strict schemas", (
   for (const source of invalid)
     expect(findComponent(source, "bad")).toBeUndefined();
 });
+
+test("StreamRenderer updates card controls in place and remounts only when saved state changes", () => {
+  const { renderer, all, one } = harness();
+  renderer.append([table, diff].join("\n"), true);
+  const tableCard = all("section")[0];
+  const diffCard = all("section")[1];
+  const firstRow = all("tr")[1];
+  const drafts = new Map<string, Record<string, never>>();
+  const draftFor = (id: string) => {
+    const existing = drafts.get(id) ?? {};
+    drafts.set(id, existing);
+    return existing;
+  };
+  const sent: GenUIAction[] = [];
+
+  // Switching to a fresh draft map remounts once, then subsequent disabled/reason updates stay in place.
+  renderer.setControls((id) => ({
+    disabled: true,
+    disabledReason: "Wait for the current reply.",
+    draft: draftFor(id),
+    onDispatchAction: (a) => sent.push(a),
+  }));
+  const mountedTable = all("section")[0];
+  const mountedDiff = all("section")[1];
+  const mountedRow = all("tr")[1];
+  expect(mountedTable).not.toBe(tableCard);
+  expect(mountedDiff).not.toBe(diffCard);
+  expect(mountedRow).not.toBe(firstRow);
+  expect(one("button", "Accept").getAttribute("disabled")).toBe("");
+  expect(renderer.element.textContent).toContain("Wait for the current reply.");
+
+  // Updating disabledReason and re-enabling keeps the exact card and row elements in place.
+  renderer.setControls((id) => ({
+    disabled: false,
+    draft: draftFor(id),
+    onDispatchAction: (a) => sent.push(a),
+  }));
+  expect(all("section")[0]).toBe(mountedTable);
+  expect(all("section")[1]).toBe(mountedDiff);
+  expect(all("tr")[1]).toBe(mountedRow);
+  expect(one("button", "Accept").getAttribute("disabled")).toBeNull();
+  expect(renderer.element.textContent).not.toContain(
+    "Wait for the current reply.",
+  );
+  one("button", "Accept").click();
+  expect(sent).toEqual([
+    { componentId: "patch", event: "accept", payload: null },
+  ]);
+
+  // Recording a saved action on the diff card remounts only the diff card, keeping the table intact.
+  renderer.setControls((id) => ({
+    disabled: false,
+    draft: draftFor(id),
+    saved:
+      id === "patch"
+        ? { componentId: "patch", event: "accept", payload: null }
+        : undefined,
+    onDispatchAction: (a) => sent.push(a),
+  }));
+  expect(all("section")[0]).toBe(mountedTable);
+  expect(all("tr")[1]).toBe(mountedRow);
+  expect(all("section")[1]).not.toBe(mountedDiff);
+  expect(renderer.element.textContent).toContain("Approved");
+});

@@ -1,10 +1,11 @@
 import type { Task } from "@mars/contracts";
 import { type ProjectionEvent, projectTranscript } from "@mars/ui-core";
-import type { CardDraft } from "../gen-ui/components";
+import { type CardDraft, sameAction } from "../gen-ui/components";
 import { StreamRenderer } from "../gen-ui/StreamRenderer";
 import {
   describeAction,
   type Interaction,
+  indexGenUIActions,
   useGenUIActions,
 } from "../gen-ui/useGenUIActions";
 import { CATALOG } from "../runtime/extension-catalog";
@@ -168,6 +169,36 @@ export function createDesktopUI(host: DesktopHost) {
   let chatConsent = false;
   let chatRevision = 0;
   const chatCards = new Map<string, CardDraft>();
+  let chatTranscriptCache:
+    | {
+        sessionId: string;
+        workspace: HTMLElement;
+        conversation: HTMLElement;
+        messagesEl: HTMLElement;
+        composerEl: HTMLElement;
+        pendingRows: HTMLElement[];
+        rows: {
+          role: "user" | "assistant";
+          content: string;
+          interaction?: Interaction | undefined;
+          author: string;
+          avatarKey: string;
+          view?: StreamRenderer | undefined;
+          element: HTMLElement;
+        }[];
+      }
+    | undefined;
+  let adoptedStream: { sessionId: string; view: StreamRenderer } | undefined;
+  const mainEl = el("main", { class: "main-pane", id: "main-content" });
+  let shellSlots:
+    | {
+        bar?: HTMLElement | undefined;
+        rail: HTMLElement;
+        sidebar: HTMLElement;
+        profile: HTMLElement;
+        profileOpen: boolean;
+      }
+    | undefined;
   let pendingChat:
     | {
         id: string;
@@ -373,6 +404,8 @@ export function createDesktopUI(host: DesktopHost) {
     approvals.execute = false;
     chatConsent = false;
     chatCards.clear();
+    chatTranscriptCache = undefined;
+    adoptedStream = undefined;
     render();
   }
   function openSession(id: string) {
@@ -398,7 +431,11 @@ export function createDesktopUI(host: DesktopHost) {
     approvals.write = false;
     approvals.execute = false;
     chatConsent = false;
-    if (changed) chatCards.clear();
+    if (changed) {
+      chatCards.clear();
+      chatTranscriptCache = undefined;
+      adoptedStream = undefined;
+    }
     render();
     void loadDetails();
   }
@@ -799,6 +836,8 @@ export function createDesktopUI(host: DesktopHost) {
       if (disposed || generation !== workspaceGeneration) return;
       if (!result.ok) throw new Error(result.error);
       chats = result.sessions;
+      if (pendingChat?.id === session.id)
+        adoptedStream = { sessionId: pendingChat.id, view: pendingChat.view };
       configured = result.configured;
       configuredProviders = result.configuredProviders ?? configuredProviders;
       activeProvider = result.activeProvider ?? activeProvider;
@@ -815,7 +854,10 @@ export function createDesktopUI(host: DesktopHost) {
       busy = false;
       if (!disposed) {
         render();
+        adoptedStream = undefined;
         void refresh();
+      } else {
+        adoptedStream = undefined;
       }
     }
   }
@@ -872,6 +914,8 @@ export function createDesktopUI(host: DesktopHost) {
         if (disposed || generation !== workspaceGeneration) return;
         if (!r.ok) throw new Error(r.error);
         chats = r.sessions;
+        if (pendingChat?.id === s.id)
+          adoptedStream = { sessionId: pendingChat.id, view: pendingChat.view };
         configured = r.configured;
         configuredProviders = r.configuredProviders ?? configuredProviders;
         activeProvider = r.activeProvider ?? activeProvider;
@@ -931,8 +975,11 @@ export function createDesktopUI(host: DesktopHost) {
       busy = false;
       if (!disposed) {
         render();
+        adoptedStream = undefined;
         await refresh();
         void loadDetails();
+      } else {
+        adoptedStream = undefined;
       }
     }
   }
@@ -1952,55 +1999,167 @@ export function createDesktopUI(host: DesktopHost) {
     const c = chat();
     const pending = pendingChat?.id === sessionId ? pendingChat : undefined;
     if (t) return taskView(t);
-    const conversation = el("div", {
-      class: `conversation ${c || pending ? "has-messages" : ""}`,
-    });
+    const reuseCache =
+      c && chatTranscriptCache?.sessionId === c.id
+        ? chatTranscriptCache
+        : undefined;
+    const conversation =
+      reuseCache?.conversation ??
+      el("div", {
+        class: `conversation ${c || pending ? "has-messages" : ""}`,
+      });
     if (pending) pending.pane = conversation;
     if (c || pending) {
-      conversation.append(
-        el(
-          "div",
-          { class: "messages" },
-          ...(c?.messages ?? []).map((m, index, messages) => {
-            const reply =
-              m.role === "assistant"
-                ? new StreamRenderer(
-                    shellDoc,
-                    useGenUIActions(
-                      messages,
-                      index,
-                      busy
-                        ? "Wait for the current reply."
-                        : !configured
-                          ? "Connect a model to send a response."
-                          : !chatConsent
-                            ? "Approve sharing this conversation and paid Chat usage to respond."
-                            : undefined,
-                      chatCards,
-                      (action) => void interact(action),
-                    ),
-                  )
-                : undefined;
-            reply?.append(m.content, true);
-            return chatMessage(
-              m.role,
-              reply
-                ? (reply.element as unknown as HTMLElement)
-                : m.interaction
-                  ? describeAction(m.interaction)
-                  : m.content,
-            );
-          }),
-          pending ? chatMessage("user", pending.prompt) : null,
-          pending
-            ? chatMessage(
-                "assistant",
-                pending.view.element as unknown as HTMLElement,
+      const bot = activeBot();
+      const userAuthor = data.profile.name;
+      const userAvatarKey = userAuthor.slice(0, 1);
+      const botAuthor = bot.name;
+      const botAvatarKey = `${bot.id}:${bot.name}:${bot.color}`;
+      const disabledReason = busy
+        ? "Wait for the current reply."
+        : !configured
+          ? "Connect a model to send a response."
+          : !chatConsent
+            ? "Approve sharing this conversation and paid Chat usage to respond."
+            : undefined;
+      const messages = c?.messages ?? [];
+      const savedActions = indexGenUIActions(messages);
+      const prevRows = reuseCache?.rows ?? [];
+      const nextRows: NonNullable<typeof chatTranscriptCache>["rows"] = [];
+      const rowElements = messages.map((m, index) => {
+        const author = m.role === "user" ? userAuthor : botAuthor;
+        const avatarKey = m.role === "user" ? userAvatarKey : botAvatarKey;
+        const controls =
+          m.role === "assistant"
+            ? useGenUIActions(
+                messages,
+                index,
+                disabledReason,
+                chatCards,
+                (action) => void interact(action),
+                savedActions,
               )
-            : null,
-        ),
+            : undefined;
+        const prev = prevRows[index];
+        const sameInteraction =
+          prev?.interaction === m.interaction ||
+          (prev?.interaction?.messageIndex === m.interaction?.messageIndex &&
+            sameAction(prev?.interaction?.action, m.interaction?.action));
+        if (
+          prev &&
+          prev.role === m.role &&
+          prev.content === m.content &&
+          prev.author === author &&
+          prev.avatarKey === avatarKey &&
+          sameInteraction
+        ) {
+          if (prev.view && controls) prev.view.setControls(controls);
+          nextRows.push(prev);
+          return prev.element;
+        }
+        let reply: StreamRenderer | undefined;
+        if (m.role === "assistant" && controls) {
+          if (
+            c &&
+            index === messages.length - 1 &&
+            adoptedStream?.sessionId === c.id &&
+            m.content.startsWith(adoptedStream.view.content)
+          ) {
+            reply = adoptedStream.view;
+            adoptedStream = undefined;
+            reply.setControls(controls);
+            reply.append(m.content.slice(reply.content.length), true);
+          } else {
+            reply = new StreamRenderer(shellDoc, controls);
+            reply.append(m.content, true);
+          }
+        }
+        const element = chatMessage(
+          m.role,
+          reply
+            ? (reply.element as unknown as HTMLElement)
+            : m.interaction
+              ? describeAction(m.interaction)
+              : m.content,
+        );
+        nextRows.push({
+          role: m.role,
+          content: m.content,
+          interaction: m.interaction,
+          author,
+          avatarKey,
+          view: reply,
+          element,
+        });
+        return element;
+      });
+      adoptedStream = undefined;
+      const nextPendingRows: HTMLElement[] = pending
+        ? [
+            chatMessage("user", pending.prompt),
+            chatMessage(
+              "assistant",
+              pending.view.element as unknown as HTMLElement,
+            ),
+          ]
+        : [];
+      const nextComposer = composer();
+      const nextDetail =
+        inspectorOpen && !data.mods.includes("focus") ? detailPanel() : null;
+      if (reuseCache) {
+        const messagesEl = reuseCache.messagesEl;
+        for (const oldPending of reuseCache.pendingRows) oldPending.remove();
+        for (let i = 0; i < rowElements.length; i++) {
+          const want = rowElements[i];
+          if (!want) continue;
+          const current = messagesEl.children[i];
+          if (current === want) continue;
+          if (current) messagesEl.insertBefore(want, current);
+          else messagesEl.append(want);
+        }
+        while (messagesEl.children.length > rowElements.length) {
+          messagesEl.lastElementChild?.remove();
+        }
+        if (nextPendingRows.length) messagesEl.append(...nextPendingRows);
+        reuseCache.composerEl.replaceWith(nextComposer);
+        reuseCache.composerEl = nextComposer;
+        reuseCache.pendingRows = nextPendingRows;
+        reuseCache.rows = nextRows;
+        replaceAround(
+          reuseCache.workspace,
+          conversation,
+          nextDetail ? [conversation, nextDetail] : [conversation],
+        );
+        return reuseCache.workspace;
+      }
+      const messagesEl = el(
+        "div",
+        { class: "messages" },
+        ...rowElements,
+        ...nextPendingRows,
       );
+      conversation.append(messagesEl, nextComposer);
+      const workspace = el(
+        "div",
+        { class: "session-workspace" },
+        conversation,
+        nextDetail,
+      );
+      chatTranscriptCache = c
+        ? {
+            sessionId: c.id,
+            workspace,
+            conversation,
+            messagesEl,
+            composerEl: nextComposer,
+            pendingRows: nextPendingRows,
+            rows: nextRows,
+          }
+        : undefined;
+      return workspace;
     } else {
+      chatTranscriptCache = undefined;
+      adoptedStream = undefined;
       const suggestions = [
         [
           "Build something",
@@ -3195,6 +3354,32 @@ export function createDesktopUI(host: DesktopHost) {
       button("Start a session", () => newSession(), "button primary", "plus"),
     );
   }
+  function replaceAround(
+    parent: HTMLElement,
+    anchor: HTMLElement | undefined,
+    next: HTMLElement[],
+  ) {
+    if (!anchor || anchor.parentNode !== parent) {
+      parent.replaceChildren(...next);
+      return;
+    }
+    const anchorIndex = next.indexOf(anchor);
+    if (anchorIndex < 0) {
+      parent.replaceChildren(...next);
+      return;
+    }
+    for (const child of Array.from(parent.children)) {
+      if (child !== anchor) child.remove();
+    }
+    for (let i = 0; i < anchorIndex; i++) {
+      const node = next[i];
+      if (node) parent.insertBefore(node, anchor);
+    }
+    for (let i = anchorIndex + 1; i < next.length; i++) {
+      const node = next[i];
+      if (node) parent.append(node);
+    }
+  }
   function render() {
     if (disposed) return;
     if (page !== "settings") pilotDiagnostics = undefined;
@@ -3269,57 +3454,88 @@ export function createDesktopUI(host: DesktopHost) {
                               ? profilePage()
                               : helpPage();
     const bar = menuBar();
-    root?.replaceChildren(
-      ...(bar ? [bar] : []),
-      rail(),
-      sidebar(),
-      el(
-        "main",
-        { class: "main-pane", id: "main-content" },
-        toolbar(),
-        notice
-          ? el(
-              "div",
-              { class: "notice", role: "status" },
-              el("span", {}, notice),
-              iconButton("Dismiss notification", "close", () => {
-                notice = "";
-                render();
-              }),
-            )
-          : null,
-        !storageAvailable
-          ? el(
-              "div",
-              { class: "notice warning", role: "status" },
-              "Local storage is unavailable. Changes may not survive closing the app.",
-            )
-          : null,
-        content,
-      ),
-      profileOpen
-        ? el(
+    const mainChildren: HTMLElement[] = [toolbar()];
+    if (notice) {
+      mainChildren.push(
+        el(
+          "div",
+          { class: "notice", role: "status" },
+          el("span", {}, notice),
+          iconButton("Dismiss notification", "close", () => {
+            notice = "";
+            render();
+          }),
+        ),
+      );
+    }
+    if (!storageAvailable) {
+      mainChildren.push(
+        el(
+          "div",
+          { class: "notice warning", role: "status" },
+          "Local storage is unavailable. Changes may not survive closing the app.",
+        ),
+      );
+    }
+    if (content) mainChildren.push(content);
+    replaceAround(mainEl, content, mainChildren);
+    const nextRail = rail();
+    const nextSidebar = sidebar();
+    const nextProfile = profileOpen
+      ? el(
+          "div",
+          { class: "profile-menu" },
+          el(
             "div",
-            { class: "profile-menu" },
-            el(
-              "div",
-              { class: "profile-menu-heading" },
-              el("strong", {}, data.profile.name),
-              el("small", { class: "muted" }, data.profile.role),
-            ),
-            button("Profile", () => navigate("profile"), "menu-item"),
-            button("Customizations", () => navigate("customize"), "menu-item"),
-            button("Settings", () => navigate("settings"), "menu-item"),
-            button("Help", () => navigate("help"), "menu-item"),
-            el("div", { class: "menu-footer" }, "MARS · Local workspace"),
-          )
-        : el("span", { hidden: "" }),
+            { class: "profile-menu-heading" },
+            el("strong", {}, data.profile.name),
+            el("small", { class: "muted" }, data.profile.role),
+          ),
+          button("Profile", () => navigate("profile"), "menu-item"),
+          button("Customizations", () => navigate("customize"), "menu-item"),
+          button("Settings", () => navigate("settings"), "menu-item"),
+          button("Help", () => navigate("help"), "menu-item"),
+          el("div", { class: "menu-footer" }, "MARS · Local workspace"),
+        )
+      : el("span", { hidden: "" });
+    if (
+      root &&
+      shellSlots &&
+      mainEl.parentNode === root &&
+      Boolean(bar) === Boolean(shellSlots.bar)
+    ) {
+      if (bar && shellSlots.bar)
+        shellSlots.bar.replaceChildren(...Array.from(bar.childNodes));
+      shellSlots.rail.replaceChildren(...Array.from(nextRail.childNodes));
+      shellSlots.sidebar.replaceWith(nextSidebar);
+      shellSlots.sidebar = nextSidebar;
+      if (profileOpen || shellSlots.profileOpen) {
+        shellSlots.profile.replaceWith(nextProfile);
+        shellSlots.profile = nextProfile;
+        shellSlots.profileOpen = profileOpen;
+      }
+    } else if (root) {
+      root.replaceChildren(
+        ...(bar ? [bar] : []),
+        nextRail,
+        nextSidebar,
+        mainEl,
+        nextProfile,
+      );
+      shellSlots = {
+        bar: bar ?? undefined,
+        rail: nextRail,
+        sidebar: nextSidebar,
+        profile: nextProfile,
+        profileOpen,
+      };
+    }
+    const nextScrollNodes = Array.from(
+      root?.querySelectorAll<HTMLElement>(scrollSelector) ?? [],
     );
     for (const item of scroll) {
-      const node = Array.from(
-        root?.querySelectorAll<HTMLElement>(scrollSelector) ?? [],
-      ).find((n) => n.className === item.className);
-      if (node) node.scrollTop = item.top;
+      const node = nextScrollNodes.find((n) => n.className === item.className);
+      if (node && node.scrollTop !== item.top) node.scrollTop = item.top;
     }
     if (focus) {
       const next = Array.from(
@@ -3400,6 +3616,8 @@ export function createDesktopUI(host: DesktopHost) {
     clearContext();
     chats = [];
     chatCards.clear();
+    chatTranscriptCache = undefined;
+    adoptedStream = undefined;
     chatConsent = false;
     configured = false;
     configuredProviders = [];
@@ -3430,6 +3648,8 @@ export function createDesktopUI(host: DesktopHost) {
     stopExtensions?.();
     stopChatDeltas?.();
     clearPendingChat();
+    chatTranscriptCache = undefined;
+    adoptedStream = undefined;
     ide?.dispose();
     intro?.dispose();
     team.close();
