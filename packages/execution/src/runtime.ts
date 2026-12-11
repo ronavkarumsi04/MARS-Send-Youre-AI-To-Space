@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir, realpath, stat } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
 import {
@@ -27,6 +27,10 @@ import {
   type WorkspaceSearchResult,
 } from "@mars/workspaces";
 import { type AssistantMessage, type as defineSchema } from "@oh-my-pi/pi-ai";
+import {
+  registerCustomApi,
+  unregisterCustomApis,
+} from "@oh-my-pi/pi-ai/api-registry";
 import type { CustomTool, SessionManager } from "@oh-my-pi/pi-coding-agent";
 import { z } from "zod";
 import {
@@ -938,6 +942,8 @@ export async function openRuntimeSession(options: RuntimeSessionOptions) {
     )
     .digest("hex");
   const providerId = `mars-${scopeKey}`;
+  const apiId = `mars-${randomUUID()}`;
+  const releaseApi = () => unregisterCustomApis(apiId);
   const binding = {
     scope_key: scopeKey,
     model_id: selected.id,
@@ -1063,10 +1069,9 @@ export async function openRuntimeSession(options: RuntimeSessionOptions) {
     ...(options.seed !== undefined ? { seed: options.seed } : {}),
   });
   models.registerProvider(providerId, {
-    api: providerId,
+    api: apiId,
     apiKey: "mars-host-managed",
     baseUrl: "https://mars.invalid",
-    streamSimple: bridge,
     models: [
       {
         id: selected.id,
@@ -1196,6 +1201,7 @@ export async function openRuntimeSession(options: RuntimeSessionOptions) {
     const model = models.find(providerId, selected.id);
     if (!model)
       throw new Error("Failed to register the selected execution model.");
+    registerCustomApi(apiId, bridge, apiId);
     created = await createAgentSession({
       cwd,
       agentDir: resolve(stateDir, "agent"),
@@ -1237,8 +1243,8 @@ export async function openRuntimeSession(options: RuntimeSessionOptions) {
       systemPrompt: systemPrompt,
     });
   } catch (error) {
+    releaseApi();
     await closeMcp();
-    models.unregisterProvider(providerId);
     await manager.close();
     await authStorage.close();
     throw error;
@@ -1247,6 +1253,7 @@ export async function openRuntimeSession(options: RuntimeSessionOptions) {
   manager.appendCustomEntry("mars.edit_format", editFormat);
   const journalPath = manager.getSessionFile();
   if (!journalPath) {
+    releaseApi();
     await closeMcp();
     await session.dispose();
     await authStorage.close();
@@ -1309,9 +1316,9 @@ export async function openRuntimeSession(options: RuntimeSessionOptions) {
       JSON.stringify(expectedTools) ||
     registeredTools.some((tool) => !tool)
   ) {
+    releaseApi();
     await closeMcp();
     await session.dispose();
-    models.unregisterProvider(providerId);
     await authStorage.close();
     throw new Error("Execution runtime enabled unexpected tools.");
   }
@@ -1461,7 +1468,7 @@ export async function openRuntimeSession(options: RuntimeSessionOptions) {
       ]);
       const released = await Promise.allSettled([
         observations,
-        Promise.resolve().then(() => models.unregisterProvider(providerId)),
+        Promise.resolve().then(releaseApi),
         Promise.resolve().then(() => authStorage.close()),
       ]);
       if (

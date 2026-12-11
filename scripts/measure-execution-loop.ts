@@ -4,7 +4,9 @@ import { join } from "node:path";
 import { loadModelRegistry } from "../packages/providers/src/index";
 
 // Pass the absolute path to a dependency-installed baseline checkout to compare.
-const source = Bun.argv[2] ?? "..";
+const args = Bun.argv.slice(2);
+const readsOnly = args.includes("--reads-only");
+const source = args.find((arg) => arg !== "--reads-only") ?? "..";
 const { openRuntimeSession, boundPatchSummary } = (await import(
   new URL(`${source}/packages/execution/src/runtime.ts`, import.meta.url).href
 )) as typeof import("../packages/execution/src/runtime");
@@ -171,30 +173,32 @@ try {
   await writeFile(join(cwd, "matches.txt"), wideLine.repeat(200));
   const summary = "A /日本語/🙂.txt\n".repeat(150_000);
   await measure("Session + 4 mock reads (20 ms each)", 1, () => run(true));
-  await measure("Session + 2,000 streamed text deltas", 1, () => run(false));
-  await measure("Workspace search (200 matches, capped output)", 5, () =>
-    searchWorkspaceTree(cwd, { pattern: "needle", max_matches: 200 }),
-  );
-  await measure("Bound UTF-8 patch summary (~3.2 MB)", 20, () =>
-    boundPatchSummary(summary),
-  );
-  const f = await makeFixture();
-  try {
-    const artifact = await f.artifacts.put(
-      context,
-      Buffer.from("updated\n"),
-      "text/plain",
+  if (!readsOnly) {
+    await measure("Session + 2,000 streamed text deltas", 1, () => run(false));
+    await measure("Workspace search (200 matches, capped output)", 5, () =>
+      searchWorkspaceTree(cwd, { pattern: "needle", max_matches: 200 }),
     );
-    await f.provider.write(context, f.workspace, "tracked.txt", artifact);
-    const workspace = await f.provider.discover(context, "task-test");
-    if (!workspace) throw new Error("Workspace fixture disappeared");
-    await measure("Verify workspace patch round trip", 3, async () => {
-      const patch = await f.provider.exportPatch(context, workspace);
-      if (patch.round_trip.status !== "passed")
-        throw new Error(String(patch.round_trip.reason));
-    });
-  } finally {
-    await f.close();
+    await measure("Bound UTF-8 patch summary (~3.2 MB)", 20, () =>
+      boundPatchSummary(summary),
+    );
+    const f = await makeFixture();
+    try {
+      const artifact = await f.artifacts.put(
+        context,
+        Buffer.from("updated\n"),
+        "text/plain",
+      );
+      await f.provider.write(context, f.workspace, "tracked.txt", artifact);
+      const workspace = await f.provider.discover(context, "task-test");
+      if (!workspace) throw new Error("Workspace fixture disappeared");
+      await measure("Verify workspace patch round trip", 3, async () => {
+        const patch = await f.provider.exportPatch(context, workspace);
+        if (patch.round_trip.status !== "passed")
+          throw new Error(String(patch.round_trip.reason));
+      });
+    } finally {
+      await f.close();
+    }
   }
 } finally {
   await rm(root, { recursive: true, force: true });

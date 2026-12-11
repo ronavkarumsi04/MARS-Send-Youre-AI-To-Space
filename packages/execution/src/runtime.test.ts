@@ -17,6 +17,7 @@ import {
 } from "@mars/mcp-client";
 import { loadModelRegistry, ModelRouter } from "@mars/providers";
 import type { Model } from "@oh-my-pi/pi-ai";
+import { getCustomApi } from "@oh-my-pi/pi-ai/api-registry";
 import { AgentSession, SessionManager } from "@oh-my-pi/pi-coding-agent";
 import { startStatefulMcpServer } from "../../mcp-client/src/__fixtures__/stateful-http";
 import { anchorOf } from "./anchored-edit";
@@ -2085,6 +2086,42 @@ test("boundPatchSummary keeps the whole result within the byte limit at a charac
     expect(bytesOf(bounded)).toBeLessThanOrEqual(limit);
     expect(bounded).not.toContain("\uFFFD");
     expect(multibyte.startsWith(bounded)).toBe(true);
+  }
+});
+
+test("disposal removes only the session's custom API registration", async () => {
+  const f = await fixture();
+  const apiOf = (session: RuntimeSession) =>
+    (
+      session.journalSnapshot().entries as {
+        message?: { role: string; api?: string };
+      }[]
+    ).findLast((entry) => entry.message?.role === "assistant")?.message?.api;
+  try {
+    const first = await f.open({
+      fetch: async () => sse({ content: "First reply" }),
+    });
+    const second = await f.open({
+      fetch: async () => sse({ content: "Second reply" }),
+    });
+    expect((await first.run("First run")).content).toBe("First reply");
+    expect((await second.run("Second run")).content).toBe("Second reply");
+    const firstApi = apiOf(first);
+    const secondApi = apiOf(second);
+    if (!firstApi || !secondApi) throw new Error("Missing custom API IDs");
+    expect(firstApi).not.toBe(secondApi);
+    expect(getCustomApi(firstApi)).toBeDefined();
+    expect(getCustomApi(secondApi)).toBeDefined();
+    await first.dispose();
+    expect(getCustomApi(firstApi)).toBeUndefined();
+    expect(getCustomApi(secondApi)).toBeDefined();
+    expect((await second.run("Continue second run")).content).toBe(
+      "Second reply",
+    );
+    await second.dispose();
+    expect(getCustomApi(secondApi)).toBeUndefined();
+  } finally {
+    await f.cleanup();
   }
 });
 
