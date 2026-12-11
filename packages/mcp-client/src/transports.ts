@@ -2,6 +2,7 @@ import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import {
   MCP_PROTOCOL_VERSION,
   type McpServerDescriptor,
+  type McpToolAnnotations,
   type McpToolDescriptor,
   type McpTransportConfig,
   type RawMcpToolCallResult,
@@ -62,6 +63,8 @@ export interface McpRequestOptions {
 export interface McpTransportConnection {
   readonly transportType: "stdio" | "streamable-http";
   readonly origin: string | null;
+  readonly isHealthy?: boolean;
+  setToolsListChangedHandler?(handler: (() => void) | undefined): void;
   initialize(options?: McpRequestOptions): Promise<McpServerDescriptor>;
   listTools(options?: McpRequestOptions): Promise<McpToolDescriptor[]>;
   callTool(
@@ -137,6 +140,29 @@ function compareCodeUnit(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+function parseToolAnnotations(raw: unknown): McpToolAnnotations | undefined {
+  if (!isRecord(raw)) return undefined;
+  const annotations: McpToolAnnotations = {};
+  let hasAny = false;
+  if (typeof raw.readOnlyHint === "boolean") {
+    annotations.readOnlyHint = raw.readOnlyHint;
+    hasAny = true;
+  }
+  if (typeof raw.destructiveHint === "boolean") {
+    annotations.destructiveHint = raw.destructiveHint;
+    hasAny = true;
+  }
+  if (typeof raw.idempotentHint === "boolean") {
+    annotations.idempotentHint = raw.idempotentHint;
+    hasAny = true;
+  }
+  if (typeof raw.openWorldHint === "boolean") {
+    annotations.openWorldHint = raw.openWorldHint;
+    hasAny = true;
+  }
+  return hasAny ? annotations : undefined;
+}
+
 function parseToolsListPage(raw: unknown): {
   tools: McpToolDescriptor[];
   nextCursor: string | undefined;
@@ -163,6 +189,7 @@ function parseToolsListPage(raw: unknown): {
     ) {
       throw new Error("MCP tool descriptor has invalid outputSchema");
     }
+    const annotations = parseToolAnnotations(t.annotations);
     tools.push({
       name: t.name,
       ...(typeof t.description === "string"
@@ -170,6 +197,7 @@ function parseToolsListPage(raw: unknown): {
         : {}),
       inputSchema,
       ...(outputSchema ? { outputSchema } : {}),
+      ...(annotations ? { annotations } : {}),
     });
   }
   const nextCursor =
@@ -255,6 +283,7 @@ export class StdioMcpTransport implements McpTransportConnection {
   private buffer = "";
   private nextId = 1;
   private closed = false;
+  private onToolsListChanged: (() => void) | undefined;
   private readonly pending = new Map<
     number,
     {
@@ -277,6 +306,14 @@ export class StdioMcpTransport implements McpTransportConnection {
         proc.exitCode === null &&
         proc.signalCode === null,
     );
+  }
+
+  get isHealthy(): boolean {
+    return !this.closed && this.isRunning;
+  }
+
+  setToolsListChangedHandler(handler: (() => void) | undefined): void {
+    this.onToolsListChanged = handler;
   }
 
   private start(): void {
@@ -316,11 +353,12 @@ export class StdioMcpTransport implements McpTransportConnection {
 
   private onStdoutData(chunk: string): void {
     this.buffer += chunk;
-    let newlineIdx = this.buffer.indexOf("\n");
+    let start = 0;
+    let newlineIdx = this.buffer.indexOf("\n", start);
     while (newlineIdx !== -1) {
-      const line = this.buffer.slice(0, newlineIdx).trim();
-      this.buffer = this.buffer.slice(newlineIdx + 1);
-      newlineIdx = this.buffer.indexOf("\n");
+      const line = this.buffer.slice(start, newlineIdx).trim();
+      start = newlineIdx + 1;
+      newlineIdx = this.buffer.indexOf("\n", start);
       if (!line) continue;
       let msg: unknown;
       try {
@@ -328,7 +366,15 @@ export class StdioMcpTransport implements McpTransportConnection {
       } catch {
         continue;
       }
-      if (!isRecord(msg) || typeof msg.id !== "number") continue;
+      if (!isRecord(msg)) continue;
+      if (
+        msg.id === undefined &&
+        msg.method === "notifications/tools/list_changed"
+      ) {
+        this.onToolsListChanged?.();
+        continue;
+      }
+      if (typeof msg.id !== "number") continue;
       const entry = this.pending.get(msg.id);
       if (!entry) continue;
       this.pending.delete(msg.id);
@@ -339,6 +385,9 @@ export class StdioMcpTransport implements McpTransportConnection {
       } catch (error) {
         entry.reject(error as Error);
       }
+    }
+    if (start > 0) {
+      this.buffer = start >= this.buffer.length ? "" : this.buffer.slice(start);
     }
   }
 
@@ -510,6 +559,9 @@ export class StdioMcpTransport implements McpTransportConnection {
         resolve();
       });
       try {
+        proc.stdin.end();
+      } catch {}
+      try {
         proc.kill("SIGTERM");
       } catch {
         clearTimeout(killTimer);
@@ -624,6 +676,10 @@ export class StreamableHttpMcpTransport implements McpTransportConnection {
   constructor(config: StreamableHttpTransportConfig) {
     this.config = config;
     this.origin = new URL(config.url).origin;
+  }
+
+  get isHealthy(): boolean {
+    return !this.closed && this.initialized;
   }
 
   private async withPostJsonRpc<T>(

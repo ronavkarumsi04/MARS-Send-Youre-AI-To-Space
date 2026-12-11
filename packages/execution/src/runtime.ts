@@ -1474,19 +1474,17 @@ async function admittedMcpTools(
   sessionSignal: AbortSignal,
 ): Promise<CustomTool[]> {
   const tools: CustomTool[] = [];
-  for (const serverId of await listServerIds()) {
-    sessionSignal.throwIfAborted();
-    let admitted: Awaited<ReturnType<TrustedMcpLoader["admitServer"]>>;
-    try {
-      admitted = await loader.admitServer(
-        context,
-        serverId,
-        "load",
-        sessionSignal,
-      );
-    } catch {
-      continue;
-    }
+  const serverIds = await listServerIds();
+  sessionSignal.throwIfAborted();
+  const outcomes = await loader.admitServers(context, serverIds, {
+    action: "load",
+    signal: sessionSignal,
+  });
+  sessionSignal.throwIfAborted();
+  for (const outcome of outcomes) {
+    if (outcome.status !== "fulfilled") continue;
+    const serverId = outcome.server_id;
+    const admitted = outcome.value;
     if (
       admitted.origin &&
       !admitted.permissions.some(
@@ -1495,7 +1493,8 @@ async function admittedMcpTools(
       )
     )
       continue;
-    for (const { name: tool, inputSchema } of admitted.descriptor.tools) {
+    for (const { name: tool, inputSchema, annotations } of admitted.descriptor
+      .tools) {
       if (
         !admitted.permissions.some(
           (p) => p.capability === "tool.invoke" && p.resource === tool,
@@ -1523,6 +1522,7 @@ async function admittedMcpTools(
               server_id: serverId,
               tool,
               input,
+              ...(annotations?.readOnlyHint ? { read_only: true } : {}),
               ...(admitted.origin ? { target_origin: admitted.origin } : {}),
               ...(admitted.credential_ref
                 ? { credential_ref: admitted.credential_ref }
@@ -1543,7 +1543,38 @@ async function admittedMcpTools(
   return tools;
 }
 
+const MCP_PARAM_CACHE_MAX = 256;
+const mcpToolParametersCache = new Map<string, Record<string, unknown>>();
+
 function mcpToolParameters(
+  schema: Record<string, unknown>,
+): Record<string, unknown> {
+  let cacheKey: string | undefined;
+  try {
+    cacheKey = JSON.stringify(schema);
+  } catch {
+    cacheKey = undefined;
+  }
+  if (cacheKey !== undefined) {
+    const cached = mcpToolParametersCache.get(cacheKey);
+    if (cached) {
+      mcpToolParametersCache.delete(cacheKey);
+      mcpToolParametersCache.set(cacheKey, cached);
+      return structuredClone(cached);
+    }
+  }
+  const projected = projectMcpToolParameters(schema);
+  if (cacheKey !== undefined) {
+    if (mcpToolParametersCache.size >= MCP_PARAM_CACHE_MAX) {
+      const oldest = mcpToolParametersCache.keys().next().value;
+      if (oldest !== undefined) mcpToolParametersCache.delete(oldest);
+    }
+    mcpToolParametersCache.set(cacheKey, structuredClone(projected));
+  }
+  return projected;
+}
+
+function projectMcpToolParameters(
   schema: Record<string, unknown>,
 ): Record<string, unknown> {
   const types = new Set([

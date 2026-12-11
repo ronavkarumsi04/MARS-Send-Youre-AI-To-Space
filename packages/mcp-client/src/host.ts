@@ -22,6 +22,7 @@ import { createTrustedMcpLoader, type TrustedMcpLoader } from "./loader";
 import { McpPackageStore } from "./package-store";
 import { McpEvidenceProbe } from "./probe";
 import { FileMcpRegistry } from "./registry";
+import type { McpSchemaCache } from "./schema-cache";
 import type { McpCredentialResolver } from "./schemas";
 
 export interface HostMcpControlPlaneOptions {
@@ -43,6 +44,8 @@ export interface HostMcpControlPlaneOptions {
   clock?: () => Date;
   policy?: IntegrationTrustOptions["policy"];
   probeTimeoutMs?: number;
+  /** Optional TTL in milliseconds for per-server MCP tool schema caching. */
+  schemaCacheTtlMs?: number;
 }
 
 export interface HostMcpControlPlane {
@@ -51,6 +54,7 @@ export interface HostMcpControlPlane {
   readonly registry: FileMcpRegistry;
   readonly store: FileTrustStore;
   readonly probe: McpEvidenceProbe;
+  readonly schemaCache: McpSchemaCache;
   readonly admin: IntegrationTrustAdmin;
   readonly gate: IntegrationGate;
   readonly loader: TrustedMcpLoader;
@@ -211,6 +215,9 @@ export async function createHostMcpControlPlane(
       ? { credentialResolver: options.credentialResolver }
       : {}),
     probeTimeoutMs,
+    ...(options.schemaCacheTtlMs !== undefined
+      ? { schemaCacheTtlMs: options.schemaCacheTtlMs }
+      : {}),
     getTrustedBaseline: async (ctx, identity) => {
       const requestScope = scopeKey(ctx.scope);
       const { state } = await store.load();
@@ -259,10 +266,16 @@ export async function createHostMcpControlPlane(
 
   const admin: IntegrationTrustAdmin = {
     ...rawAdmin,
-    approve(ctx, request) {
-      return approvalProbeContext.run(request.review_id, () =>
+    async approve(ctx, request) {
+      const result = await approvalProbeContext.run(request.review_id, () =>
         rawAdmin.approve(ctx, request),
       );
+      probe.invalidateSchemaCache(result.integration_id);
+      return result;
+    },
+    async revoke(ctx, request) {
+      await rawAdmin.revoke(ctx, request);
+      probe.invalidateSchemaCache();
     },
   };
 
@@ -271,6 +284,7 @@ export async function createHostMcpControlPlane(
       packageStore,
       gate,
       registry,
+      probe,
       ...(options.credentialResolver
         ? { credentialResolver: options.credentialResolver }
         : {}),
@@ -291,6 +305,7 @@ export async function createHostMcpControlPlane(
     registry,
     store,
     probe,
+    schemaCache: probe.schemaCache,
     admin,
     gate,
     loader: createLoader(),

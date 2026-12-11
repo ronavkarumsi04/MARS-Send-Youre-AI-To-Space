@@ -5,5 +5,6 @@ export { McpPackageStore } from "./package-store";
 export * from "./probe";
 export * from "./registry";
 export * from "./sanitize";
+export * from "./schema-cache";
 export * from "./schemas";
 export * from "./transports";

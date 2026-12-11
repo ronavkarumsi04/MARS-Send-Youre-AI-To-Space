@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import type { RequestContext, Scope } from "@mars/contracts";
 import {
@@ -14,6 +16,7 @@ import { selectMcpAuthentication } from "./credentials";
 import { fromCwd, preparePackageLaunch } from "./package-launch";
 import type { McpPackageStore } from "./package-store";
 import type { McpServerRegistry } from "./registry";
+import { McpSchemaCache } from "./schema-cache";
 import {
   type McpCredentialResolver,
   type McpServerConfig,
@@ -21,7 +24,36 @@ import {
   normalizeOrigin,
   type StdioTransportConfig,
 } from "./schemas";
-import { createMcpTransport } from "./transports";
+import {
+  createMcpTransport,
+  McpConnectionLostError,
+  type McpTransportConnection,
+} from "./transports";
+
+export interface LiveMcpProbeConnection {
+  readonly transport: McpTransportConnection;
+  readonly descriptor: McpServerDescriptor;
+  isHealthy(): boolean;
+  updateDescriptor(descriptor: McpServerDescriptor): void;
+}
+
+export interface ProbeTransportHandoff {
+  readonly serverId: string;
+  readonly transportType: "stdio" | "streamable-http";
+  readonly configSha256: string;
+  readonly dependencySha256: string | null;
+  readonly transport: McpTransportConnection;
+  readonly descriptor: McpServerDescriptor;
+}
+
+export interface ProbeRunContext {
+  getLiveConnection?: (
+    serverId: string,
+    authHeaders?: Record<string, string>,
+  ) => LiveMcpProbeConnection | undefined;
+  onTransportHandoff?: (handoff: ProbeTransportHandoff) => boolean;
+  prewarmedEvidence?: Map<string, SourceEvidence>;
+}
 
 export interface TrustedStdioBaseline {
   evidence: SourceEvidence;
@@ -57,6 +89,17 @@ export interface McpEvidenceProbeOptions {
    * canonical origin are resolved.
    */
   credentialResolver?: McpCredentialResolver;
+  /**
+   * Optional shared per-server tool schema cache. When omitted, a probe-owned
+   * cache is created using `schemaCacheTtlMs` (default `0`, i.e. always refresh
+   * live `tools/list` on every probe while still reusing active transports).
+   */
+  schemaCache?: McpSchemaCache;
+  /**
+   * Optional TTL in milliseconds for caching discovered tool schemas per server
+   * during `observeServer`. Defaults to `0` (strict per-dispatch live refresh).
+   */
+  schemaCacheTtlMs?: number;
 }
 
 export interface ObserveServerOptions {
@@ -205,22 +248,42 @@ function deriveStdioRevision(contentHash: string): string {
 
 export { buildCredentialHeaders } from "./credentials";
 
+function computeAuthCacheKey(headers?: Record<string, string>): string {
+  if (!headers) return "anonymous";
+  const entries = Object.entries(headers).sort(([a], [b]) =>
+    a < b ? -1 : a > b ? 1 : 0,
+  );
+  if (entries.length === 0) return "anonymous";
+  return createHash("sha256").update(JSON.stringify(entries)).digest("hex");
+}
+
 async function probeMcpServerDescriptor(
   server: McpServerConfig,
   timeoutMs = 5_000,
   extraHeaders?: Record<string, string>,
   signal?: AbortSignal,
+  keepTransport?: (
+    transport: McpTransportConnection,
+    descriptor: McpServerDescriptor,
+  ) => boolean,
 ): Promise<McpServerDescriptor> {
   signal?.throwIfAborted();
   const transport = createMcpTransport(server.transport);
+  let handedOff = false;
   try {
-    return await transport.initialize({
+    const descriptor = await transport.initialize({
       timeoutMs,
       ...(signal ? { signal } : {}),
       ...(extraHeaders ? { extraHeaders } : {}),
     });
+    if (keepTransport && !signal?.aborted) {
+      handedOff = keepTransport(transport, descriptor);
+    }
+    return descriptor;
   } finally {
-    await transport.close();
+    if (!handedOff) {
+      await transport.close();
+    }
   }
 }
 
@@ -233,6 +296,7 @@ async function probeMcpServerDescriptor(
  * detected and old grants are superseded.
  */
 export class McpEvidenceProbe implements EvidenceProbe {
+  readonly schemaCache: McpSchemaCache;
   private readonly packageStore: McpPackageStore | undefined;
   private readonly registry: McpServerRegistry;
   private readonly registryScope: string | undefined;
@@ -246,6 +310,7 @@ export class McpEvidenceProbe implements EvidenceProbe {
     | undefined;
   private readonly allowUnapprovedStdioProbe: boolean;
   private readonly credentialResolver: McpCredentialResolver | undefined;
+  private readonly runContext = new AsyncLocalStorage<ProbeRunContext>();
 
   constructor(options: McpEvidenceProbeOptions) {
     this.registry = options.registry;
@@ -256,6 +321,101 @@ export class McpEvidenceProbe implements EvidenceProbe {
     this.getTrustedBaseline = options.getTrustedBaseline;
     this.allowUnapprovedStdioProbe = options.allowUnapprovedStdioProbe ?? false;
     this.credentialResolver = options.credentialResolver;
+    this.schemaCache =
+      options.schemaCache ??
+      new McpSchemaCache({
+        ttlMs: options.schemaCacheTtlMs ?? 0,
+        clock: () => this.clock().getTime(),
+      });
+  }
+
+  runWithContext<T>(
+    context: ProbeRunContext,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    return this.runContext.run(context, fn);
+  }
+
+  invalidateSchemaCache(serverId?: string): void {
+    if (serverId !== undefined) {
+      this.schemaCache.invalidate(serverId);
+    } else {
+      this.schemaCache.invalidateAll();
+    }
+  }
+
+  private async resolveDescriptor(
+    server: McpServerConfig,
+    configSha: string,
+    dependencySha: string | null,
+    extraHeaders: Record<string, string> | undefined,
+    signal: AbortSignal | undefined,
+    allowTransportHandoff: boolean,
+  ): Promise<McpServerDescriptor> {
+    const authKey = computeAuthCacheKey(extraHeaders);
+    const cacheKey = {
+      serverId: server.id,
+      configSha256: configSha,
+      dependencySha256: dependencySha,
+      authKey,
+    };
+    const cached = this.schemaCache.get(cacheKey);
+    if (cached) {
+      return cached.descriptor;
+    }
+
+    const activeContext = this.runContext.getStore();
+    const live = activeContext?.getLiveConnection?.(server.id, extraHeaders);
+    if (live?.isHealthy()) {
+      try {
+        const tools = await live.transport.listTools({
+          timeoutMs: this.probeTimeoutMs,
+          ...(signal ? { signal } : {}),
+        });
+        const refreshed: McpServerDescriptor = {
+          ...live.descriptor,
+          tools,
+        };
+        live.updateDescriptor(refreshed);
+        this.schemaCache.set(
+          cacheKey,
+          refreshed,
+          buildDescriptorHash(refreshed),
+        );
+        return refreshed;
+      } catch (error) {
+        if (signal?.aborted || !(error instanceof McpConnectionLostError)) {
+          throw error;
+        }
+        this.schemaCache.invalidate(server.id);
+      }
+    }
+
+    const keepTransport =
+      allowTransportHandoff && activeContext?.onTransportHandoff
+        ? (
+            transport: McpTransportConnection,
+            descriptor: McpServerDescriptor,
+          ) =>
+            activeContext.onTransportHandoff?.({
+              serverId: server.id,
+              transportType: server.transport.type,
+              configSha256: configSha,
+              dependencySha256: dependencySha,
+              transport,
+              descriptor,
+            }) ?? false
+        : undefined;
+
+    const descriptor = await probeMcpServerDescriptor(
+      server,
+      this.probeTimeoutMs,
+      extraHeaders,
+      signal,
+      keepTransport,
+    );
+    this.schemaCache.set(cacheKey, descriptor, buildDescriptorHash(descriptor));
+    return descriptor;
   }
 
   async observe(
@@ -272,6 +432,15 @@ export class McpEvidenceProbe implements EvidenceProbe {
     }
     if (identity.kind !== "mcp") {
       throw new IntegrationTrustError("evidence_unavailable");
+    }
+    const prewarmed = this.runContext
+      .getStore()
+      ?.prewarmedEvidence?.get(identity.integration_id);
+    if (prewarmed) {
+      this.runContext
+        .getStore()
+        ?.prewarmedEvidence?.delete(identity.integration_id);
+      return prewarmed;
     }
     const server = await this.registry.get(identity.integration_id);
     if (!server) {
@@ -308,15 +477,17 @@ export class McpEvidenceProbe implements EvidenceProbe {
         "probe",
         options?.authorization,
       );
-      const descriptor = await probeMcpServerDescriptor(
+      const configSha = buildConfigHash(server);
+      const descriptor = await this.resolveDescriptor(
         server,
-        this.probeTimeoutMs,
+        configSha,
+        null,
         authentication?.headers,
         signal,
+        server.credential_bindings.length === 0 && !authentication,
       );
       const tools = buildToolEvidence(descriptor);
       const descriptorSha = buildDescriptorHash(descriptor);
-      const configSha = buildConfigHash(server);
       return {
         schema_version: 1,
         kind: "mcp",
@@ -414,11 +585,13 @@ export class McpEvidenceProbe implements EvidenceProbe {
     // Only an explicit discovery or a matched trust baseline reaches publication.
     await launch.install();
     await launch.verifyPublished();
-    const descriptor = await probeMcpServerDescriptor(
+    const descriptor = await this.resolveDescriptor(
       { ...server, transport: launch.config },
-      this.probeTimeoutMs,
+      configSha,
+      dependencySha,
       undefined,
       signal,
+      true,
     );
     const tools = buildToolEvidence(descriptor);
     const descriptorSha = buildDescriptorHash(descriptor);

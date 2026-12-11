@@ -48,11 +48,89 @@ type Entry = { name: string } & (
   | { type: "file"; source: string; hash: string; executable: boolean }
 );
 
-async function digest(path: string, signal?: AbortSignal) {
-  const hash = createHash("sha256");
+const DIGEST_CACHE_MIN_BYTES = 1024 * 1024;
+const DIGEST_CACHE_MAX_ENTRIES = 512;
+const RACY_CLEAN_NS = 1_000_000_000n;
+
+interface CachedDigest {
+  dev: bigint;
+  ino: bigint;
+  size: bigint;
+  mode: bigint;
+  mtimeNs: bigint;
+  ctimeNs: bigint;
+  hash: string;
+}
+
+const largeFileDigestCache = new Map<string, CachedDigest>();
+
+function isRacyClean(meta: { mtimeNs: bigint; ctimeNs: bigint }): boolean {
+  const nowNs = BigInt(Date.now()) * 1_000_000n;
+  return (
+    nowNs - meta.mtimeNs > RACY_CLEAN_NS && nowNs - meta.ctimeNs > RACY_CLEAN_NS
+  );
+}
+
+async function digest(
+  path: string,
+  signal?: AbortSignal,
+  meta?: {
+    dev: bigint;
+    ino: bigint;
+    size: bigint;
+    mode: bigint;
+    mtimeNs: bigint;
+    ctimeNs: bigint;
+  },
+) {
+  signal?.throwIfAborted();
+  if (
+    meta &&
+    meta.size >= BigInt(DIGEST_CACHE_MIN_BYTES) &&
+    isRacyClean(meta)
+  ) {
+    const cached = largeFileDigestCache.get(path);
+    if (
+      cached &&
+      cached.dev === meta.dev &&
+      cached.ino === meta.ino &&
+      cached.size === meta.size &&
+      cached.mode === meta.mode &&
+      cached.mtimeNs === meta.mtimeNs &&
+      cached.ctimeNs === meta.ctimeNs
+    ) {
+      return cached.hash;
+    }
+  }
+  if (meta && meta.size < BigInt(DIGEST_CACHE_MIN_BYTES)) {
+    const bytes = await Bun.file(path).arrayBuffer();
+    signal?.throwIfAborted();
+    return new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
+  }
+  const hash = new Bun.CryptoHasher("sha256");
   for await (const chunk of createReadStream(path, { signal }))
     hash.update(chunk);
-  return hash.digest("hex");
+  const hex = hash.digest("hex");
+  if (
+    meta &&
+    meta.size >= BigInt(DIGEST_CACHE_MIN_BYTES) &&
+    isRacyClean(meta)
+  ) {
+    if (largeFileDigestCache.size >= DIGEST_CACHE_MAX_ENTRIES) {
+      const oldestKey = largeFileDigestCache.keys().next().value;
+      if (oldestKey !== undefined) largeFileDigestCache.delete(oldestKey);
+    }
+    largeFileDigestCache.set(path, {
+      dev: meta.dev,
+      ino: meta.ino,
+      size: meta.size,
+      mode: meta.mode,
+      mtimeNs: meta.mtimeNs,
+      ctimeNs: meta.ctimeNs,
+      hash: hex,
+    });
+  }
+  return hex;
 }
 
 export interface PackageSource {
@@ -131,7 +209,7 @@ export class McpPackageStore {
         throw new Error(
           "MCP package exceeds the file limit; select a smaller folder.",
         );
-      let meta = await lstat(path);
+      let meta = await lstat(path, { bigint: true });
       if (meta.isSymbolicLink()) {
         const target = await realpath(path);
         if ([...excluded].some((data) => within(data, target)))
@@ -149,14 +227,14 @@ export class McpPackageStore {
             `MCP package link leaves the selected folder: ${name}`,
           );
         path = target;
-        meta = await lstat(path);
+        meta = await lstat(path, { bigint: true });
       }
       if (meta.isDirectory()) {
         if (name) entries.push({ name, type: "directory" });
         for (const child of (await readdir(path)).sort())
           await walk(join(path, child), join(name, child));
       } else if (meta.isFile()) {
-        bytes += meta.size;
+        bytes += Number(meta.size);
         if (bytes > 512 * 1024 * 1024)
           throw new Error(
             "MCP package exceeds 512 MiB; select a smaller folder.",
@@ -165,8 +243,8 @@ export class McpPackageStore {
           name,
           type: "file",
           source: path,
-          hash: await digest(path, signal),
-          executable: Boolean(meta.mode & 0o111),
+          hash: await digest(path, signal, meta),
+          executable: Boolean(meta.mode & 0o111n),
         });
       } else throw new Error(`Not a regular MCP package file: ${name}`);
     };

@@ -158,11 +158,19 @@ export type McpTransportConfig = z.infer<typeof McpTransportConfigSchema>;
 export type McpServerConfig = z.infer<typeof McpServerConfigSchema>;
 export type McpRegistryState = z.infer<typeof McpRegistryStateSchema>;
 
+export interface McpToolAnnotations {
+  readOnlyHint?: boolean | undefined;
+  destructiveHint?: boolean | undefined;
+  idempotentHint?: boolean | undefined;
+  openWorldHint?: boolean | undefined;
+}
+
 export interface McpToolDescriptor {
   name: string;
   description?: string | undefined;
   inputSchema: Record<string, unknown>;
   outputSchema?: Record<string, unknown> | undefined;
+  annotations?: McpToolAnnotations | undefined;
 }
 
 export interface McpServerDescriptor {
