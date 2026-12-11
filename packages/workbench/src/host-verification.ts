@@ -32,6 +32,8 @@ import {
 import { WorkspaceRefSchema } from "./protocol";
 
 const MAX_VERIFICATION_RECORDS = 50;
+const MAX_CACHED_CHECKS = 256;
+const CHECK_CONCURRENCY = 4;
 const CHECK_LOGS_OPERATION = "verification.check_logs";
 /** Fragments of the text-form tool-call syntax some models emit instead of a structured call. */
 const TEXTUAL_TOOL_CALL = /<function=[A-Za-z0-9_]+>|<\/?tool_call>/;
@@ -44,6 +46,36 @@ function textualToolCallDiagnostic(content: string): string | null {
 
 type FileContentCheck = Extract<RequiredCheck, { kind: "file_content" }>;
 type HostTestCheck = Extract<RequiredCheck, { kind: "host_test" }>;
+type CheckTail = Omit<VerificationCheckLogs["checks"][number], "check_index">;
+interface CheckOutcome {
+  result: VerificationCheckResult;
+  log?: CheckTail;
+}
+type ReuseCheck = (
+  input: readonly unknown[] | null,
+  run: (capture: (log: CheckTail) => void) => Promise<VerificationCheckResult>,
+) => Promise<CheckOutcome>;
+type CandidatePatch = { sha256: string; paths: string[] };
+
+const checkCaches = new WeakMap<VerificationHost, Map<string, CheckOutcome>>();
+
+async function checkInOrder<T, R>(
+  checks: readonly T[],
+  run: (check: T) => Promise<R>,
+): Promise<R[]> {
+  const remaining = checks.entries();
+  const results: R[] = [];
+  await Promise.all(
+    Array.from(
+      { length: Math.min(checks.length, CHECK_CONCURRENCY) },
+      async () => {
+        for (const [index, check] of remaining)
+          results[index] = await run(check);
+      },
+    ),
+  );
+  return results;
+}
 
 function expectedDigest(check: FileContentCheck): string {
   return (
@@ -153,7 +185,7 @@ export interface VerificationHost {
   scope: Scope;
   store: DurableTaskStore;
   workspace: Pick<WorkspaceHost, "reopen" | "read"> &
-    Partial<Pick<WorkspaceHost, "diff">> & {
+    Partial<Pick<WorkspaceHost, "diff" | "cacheHostTestResults">> & {
       runCheck?(
         context: RequestContext,
         workspace: WorkspaceRef,
@@ -262,13 +294,14 @@ export async function verifyCandidate(
       } satisfies VerificationEvidenceRecord),
     );
   }
-  const checks: VerificationCheckResult[] = [];
   const reasons: string[] = [];
-  let patch: { sha256: string; paths: string[] } | null = null;
+  let patch: CandidatePatch | null = null;
   try {
     if (host.workspace.diff) {
       const diff = await withTimeout(
-        host.workspace.diff(context, candidate),
+        host.workspace.diff(context, candidate, {
+          requireCurrentRevision: true,
+        }),
         REQUIRED_CHECK_DEFAULT_TIMEOUT_MS,
       );
       patch = {
@@ -279,22 +312,67 @@ export async function verifyCandidate(
   } catch {
     patch = null;
   }
-  for (const [checkIndex, check] of requiredChecks.entries()) {
-    const result =
-      check.kind === "file_content"
-        ? await runFileContentCheck(host, context, candidate, check)
-        : await runHostTestCheck(
-            host,
-            context,
-            candidate,
-            check,
-            patch,
-            task.task_id,
-            (log) => checkLogs.push({ check_index: checkIndex, ...log }),
-          );
+  const cache = checkCaches.get(host) ?? new Map<string, CheckOutcome>();
+  checkCaches.set(host, cache);
+  const pendingCache = new Map<string, CheckOutcome>();
+  const reuse: ReuseCheck = async (input, run) => {
+    const key =
+      patch &&
+      input &&
+      sha256(
+        JSON.stringify([
+          task.task_id,
+          candidate.provider,
+          candidate.workspace_id,
+          candidate.revision,
+          patch.sha256,
+          ...input,
+        ]),
+      );
+    const cached = key ? cache.get(key) : undefined;
+    if (cached) {
+      const tail =
+        cached.log &&
+        (await host
+          .scrubOutput?.(context, task.task_id, cached.log.output_tail)
+          .catch(() => ""));
+      return {
+        result: { ...cached.result, duration_ms: 0 },
+        ...(tail && cached.log
+          ? { log: { ...cached.log, output_tail: tail.slice(-OUTPUT_TAIL) } }
+          : {}),
+      };
+    }
+    let log: CheckTail | undefined;
+    const result = await run((tail) => {
+      log = tail;
+    });
+    const outcome = { result, ...(log ? { log } : {}) };
+    // Docker reserves exit 125 for runner failures.
+    if (key && result.status !== "inconclusive" && result.exit_code !== 125)
+      pendingCache.set(key, outcome);
+    return outcome;
+  };
+  const outcomes = await checkInOrder(requiredChecks, (check) =>
+    check.kind === "file_content"
+      ? reuse([check.kind, check.path, expectedDigest(check)], () =>
+          runFileContentCheck(host, context, candidate, check),
+        )
+      : runHostTestCheck(
+          host,
+          context,
+          candidate,
+          check,
+          patch,
+          task.task_id,
+          reuse,
+        ),
+  );
+  const checks = outcomes.map(({ result, log }, checkIndex) => {
     if (result.reason) reasons.push(result.reason);
-    checks.push(result);
-  }
+    if (log) checkLogs.push({ check_index: checkIndex, ...log });
+    return result;
+  });
   const patchUnreadable = Boolean(host.workspace.diff) && patch === null;
   if (patchUnreadable) {
     reasons.push(
@@ -314,9 +392,21 @@ export async function verifyCandidate(
       host.workspace.reopen(context, task.task_id),
       REQUIRED_CHECK_DEFAULT_TIMEOUT_MS,
     );
-    if (after.revision !== candidate.revision) {
+    if (
+      after.revision !== candidate.revision ||
+      after.workspace_id !== candidate.workspace_id ||
+      after.provider !== candidate.provider
+    ) {
       verdict = "inconclusive";
       reasons.push("Workspace revision changed while checks were running");
+    } else {
+      for (const [key, outcome] of pendingCache) {
+        cache.set(key, outcome);
+        if (cache.size > MAX_CACHED_CHECKS) {
+          const oldest = cache.keys().next().value;
+          if (oldest !== undefined) cache.delete(oldest);
+        }
+      }
     }
   } catch {
     verdict = "inconclusive";
@@ -404,12 +494,10 @@ async function runHostTestCheck(
   context: RequestContext,
   candidate: WorkspaceRef,
   check: HostTestCheck,
-  patch: { paths: string[] } | null,
+  patch: CandidatePatch | null,
   taskId: string,
-  captureTail: (
-    log: Omit<VerificationCheckLogs["checks"][number], "check_index">,
-  ) => void,
-): Promise<VerificationCheckResult> {
+  reuse: ReuseCheck,
+): Promise<CheckOutcome> {
   const began = Date.now();
   const result = (
     status: VerificationCheckResult["status"],
@@ -428,54 +516,105 @@ async function runHostTestCheck(
   });
   const definition = host.checks?.find((entry) => entry.id === check.check_id);
   if (!definition)
-    return result(
-      "inconclusive",
-      `Host check ${check.check_id} is no longer defined`,
-    );
+    return {
+      result: result(
+        "inconclusive",
+        `Host check ${check.check_id} is no longer defined`,
+      ),
+    };
   let resolved: Awaited<ReturnType<typeof resolveHostCheck>>;
   try {
     resolved = await resolveHostCheck(definition);
   } catch {
-    return result(
-      "inconclusive",
-      `Host check ${check.check_id} protected files are unreadable`,
-    );
+    return {
+      result: result(
+        "inconclusive",
+        `Host check ${check.check_id} protected files are unreadable`,
+      ),
+    };
   }
   if (check.definition_sha256 && resolved.sha256 !== check.definition_sha256)
-    return result(
-      "inconclusive",
-      `Host check ${check.check_id} changed since launch`,
-    );
+    return {
+      result: result(
+        "inconclusive",
+        `Host check ${check.check_id} changed since launch`,
+      ),
+    };
   const touched = (patch?.paths ?? []).filter((path) =>
     checkOwnsPath(definition, path),
   );
   if (touched.length)
-    return result(
-      "failed",
-      `Candidate changed paths owned by host check ${check.check_id}: ${touched.slice(0, 10).join(", ")}`,
-    );
-  if (!host.workspace.runCheck)
-    return result(
-      "inconclusive",
-      `Sandbox unavailable for host check ${check.check_id}`,
-    );
+    return {
+      result: result(
+        "failed",
+        `Candidate changed paths owned by host check ${check.check_id}: ${touched.slice(0, 10).join(", ")}`,
+      ),
+    };
+  const runCheck = host.workspace.runCheck?.bind(host.workspace);
+  if (!runCheck)
+    return {
+      result: result(
+        "inconclusive",
+        `Sandbox unavailable for host check ${check.check_id}`,
+      ),
+    };
   const timeoutMs = Math.min(
     check.timeout_ms ?? definition.timeout_ms,
     definition.timeout_ms,
   );
+  const run = (captureTail: (log: CheckTail) => void) =>
+    runSandboxCheck(
+      (signal) =>
+        runCheck(context, candidate, {
+          argv: definition.argv,
+          overlay: resolved.overlay,
+          exclude: definition.exclude_paths,
+          ...(resolved.readonlyMounts.length > 0
+            ? { readonlyMounts: resolved.readonlyMounts }
+            : {}),
+          timeoutMs,
+          signal,
+        }),
+      { candidate, checkId: check.check_id, timeoutMs },
+      (output) => host.scrubOutput?.(context, taskId, output),
+      result,
+      captureTail,
+    );
+  // Read-only bind mounts and non-isolated providers may expose mutable inputs.
+  return reuse(
+    resolved.readonlyMounts.length ||
+      host.workspace.cacheHostTestResults === false
+      ? null
+      : [
+          check.kind,
+          check.check_id,
+          resolved.sha256,
+          timeoutMs,
+          check.definition_sha256 ?? sha256(JSON.stringify(check)),
+        ],
+    run,
+  );
+}
+
+async function runSandboxCheck(
+  runCheck: (signal: AbortSignal) => Promise<CheckRunResult>,
+  {
+    candidate,
+    checkId,
+    timeoutMs,
+  }: { candidate: WorkspaceRef; checkId: string; timeoutMs: number },
+  scrubOutput: (output: string) => Promise<string> | undefined,
+  result: (
+    status: VerificationCheckResult["status"],
+    reason: string | null,
+    extra?: Partial<VerificationCheckResult>,
+  ) => VerificationCheckResult,
+  captureTail: (log: CheckTail) => void,
+): Promise<VerificationCheckResult> {
   const controller = new AbortController();
   try {
     const run = await withTimeout(
-      host.workspace.runCheck(context, candidate, {
-        argv: definition.argv,
-        overlay: resolved.overlay,
-        exclude: definition.exclude_paths,
-        ...(resolved.readonlyMounts.length > 0
-          ? { readonlyMounts: resolved.readonlyMounts }
-          : {}),
-        timeoutMs,
-        signal: controller.signal,
-      }),
+      runCheck(controller.signal),
       timeoutMs + 5_000,
     );
     const digest = createHash("sha256")
@@ -486,9 +625,9 @@ async function runHostTestCheck(
     const output = [decoder.decode(run.stdout), decoder.decode(run.stderr)]
       .filter(Boolean)
       .join("\n");
-    const tail = (
-      await host.scrubOutput?.(context, taskId, output).catch(() => "")
-    )?.slice(-OUTPUT_TAIL);
+    const tail = (await scrubOutput(output)?.catch(() => ""))?.slice(
+      -OUTPUT_TAIL,
+    );
     if (tail)
       captureTail({
         output_tail: tail,
@@ -499,7 +638,11 @@ async function runHostTestCheck(
       output_sha256: digest,
       observed_sha256: digest,
     };
-    if (run.workspace.revision !== candidate.revision)
+    if (
+      run.workspace.revision !== candidate.revision ||
+      run.workspace.workspace_id !== candidate.workspace_id ||
+      run.workspace.provider !== candidate.provider
+    )
       return result(
         "inconclusive",
         "Check ran against another revision",
@@ -508,19 +651,19 @@ async function runHostTestCheck(
     if (run.timed_out)
       return result(
         "inconclusive",
-        `Host check ${check.check_id} timed out after ${timeoutMs} ms`,
+        `Host check ${checkId} timed out after ${timeoutMs} ms`,
         extra,
       );
     if (run.cancelled)
       return result(
         "inconclusive",
-        `Host check ${check.check_id} was cancelled`,
+        `Host check ${checkId} was cancelled`,
         extra,
       );
     if (run.exit_code === 0) return result("passed", null, extra);
     return result(
       "failed",
-      `Host check ${check.check_id} exited ${run.exit_code}`,
+      `Host check ${checkId} exited ${run.exit_code}`,
       extra,
     );
   } catch (error) {
@@ -528,14 +671,14 @@ async function runHostTestCheck(
     if (error instanceof CheckTimeoutError)
       return result(
         "inconclusive",
-        `Host check ${check.check_id} timed out after ${timeoutMs} ms`,
+        `Host check ${checkId} timed out after ${timeoutMs} ms`,
       );
     const code = errorCodeOf(error);
     return result(
       "inconclusive",
       code === "sandbox_unavailable"
-        ? `Sandbox unavailable for host check ${check.check_id}`
-        : `Verifier unavailable for host check ${check.check_id}`,
+        ? `Sandbox unavailable for host check ${checkId}`
+        : `Verifier unavailable for host check ${checkId}`,
     );
   }
 }

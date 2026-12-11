@@ -1430,6 +1430,11 @@ export async function createRemoteWorkspaceProvider(
 
     diff(context, workspace, diffOptions): Promise<WorkspaceDiff> {
       return withWorkspace(context, workspace, async (row) => {
+        if (
+          diffOptions?.requireCurrentRevision &&
+          workspace.revision !== row.revision
+        )
+          throw new RevisionConflictError();
         const base = await loadCheckpoint(
           context,
           row,

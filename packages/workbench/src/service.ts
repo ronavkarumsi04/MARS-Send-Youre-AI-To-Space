@@ -749,6 +749,7 @@ export async function createWorkbenchService(
         stop: provider.stop.bind(provider),
         diff: provider.diff.bind(provider),
         ...(canExecute ? { runCheck: provider.runCheck.bind(provider) } : {}),
+        ...(remoteProvider ? { cacheHostTestResults: false as const } : {}),
         exportPatch: provider.exportPatch.bind(provider),
         ...("search" in provider
           ? { search: provider.search.bind(provider) }

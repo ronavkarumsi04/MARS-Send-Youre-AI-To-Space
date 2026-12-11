@@ -178,6 +178,11 @@ export function defineProviderConformance(
           ["src/new/c.sh", "added"],
         ]);
         expect(diff.files[2]?.patch).toContain("new file mode 100755");
+        expect(
+          await code(
+            fx.provider.diff(context, ws, { requireCurrentRevision: true }),
+          ),
+        ).toBe("revision_conflict");
         expect(await code(fx.provider.remove(context, after, "src/b.ts"))).toBe(
           "not_found",
         );

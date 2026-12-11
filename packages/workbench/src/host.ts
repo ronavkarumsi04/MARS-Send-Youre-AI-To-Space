@@ -220,7 +220,11 @@ export interface WorkspaceHost extends ExecutionProvider {
   search?: LocalWorkspaceProvider["search"];
   reopen(context: RequestContext, taskId: string): Promise<WorkspaceRef>;
   cwd(context: RequestContext, workspace: WorkspaceRef): Promise<string>;
-  diff(context: RequestContext, workspace: WorkspaceRef): Promise<DiffResult>;
+  diff(
+    context: RequestContext,
+    workspace: WorkspaceRef,
+    options?: Parameters<LocalWorkspaceProvider["diff"]>[2],
+  ): Promise<DiffResult>;
   write(
     context: RequestContext,
     workspace: WorkspaceRef,
@@ -236,6 +240,8 @@ export interface WorkspaceHost extends ExecutionProvider {
   ): Promise<void>;
   /** Runs a host check on a disposable copy of the candidate; absent means no sandbox. */
   runCheck?: LocalWorkspaceProvider["runCheck"];
+  /** Opt out when commands can see inputs outside the candidate and protected definition. */
+  cacheHostTestResults?: false;
   /** Exact candidate patch bytes plus a reconstruction proof; absent means no export. */
   exportPatch?: LocalWorkspaceProvider["exportPatch"];
 }

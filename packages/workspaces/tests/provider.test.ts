@@ -2663,6 +2663,91 @@ test("runCheck refuses a stale candidate revision and reports a missing sandbox"
   }
 });
 
+test("simultaneous host checks have separate disposable trees and stop cancels both", async () => {
+  const dirs: string[] = [];
+  const bothRunning = Promise.withResolvers<void>();
+  const fixture = await makeFixture({
+    git: false,
+    runner: createStubRunner(async (request) => {
+      dirs.push(request.workspaceDir);
+      if (dirs.length === 2) bothRunning.resolve();
+      if (!request.signal.aborted)
+        await new Promise<void>((resolve) =>
+          request.signal.addEventListener("abort", () => resolve(), {
+            once: true,
+          }),
+        );
+      return { cancelled: true };
+    }),
+  });
+  const controller = new AbortController();
+  const runs = ["first", "second"].map((arg) =>
+    fixture.provider.runCheck(context, fixture.workspace, {
+      argv: [arg],
+      overlay: [],
+      timeoutMs: 5000,
+      signal: controller.signal,
+    }),
+  );
+  const finished = Promise.all(runs);
+  try {
+    const running = await Promise.race([
+      bothRunning.promise.then(() => true),
+      Bun.sleep(2500).then(() => false),
+    ]);
+    expect(running).toBe(true);
+    expect(new Set(dirs).size).toBe(2);
+    await fixture.provider.stop(context, fixture.workspace);
+    expect((await finished).map((result) => result.cancelled)).toEqual([
+      true,
+      true,
+    ]);
+    expect(dirs.map((dir) => existsSync(dir))).toEqual([false, false]);
+  } finally {
+    controller.abort();
+    await fixture.close();
+    await finished.catch(() => undefined);
+  }
+});
+
+test("preparing sibling workspaces preserves snapshot identity, modes and independent bytes", async () => {
+  const fixture = await makeFixture({ git: false });
+  try {
+    const other = await fixture.provider.prepare(context, "sibling-task");
+    const firstTree = await fixture.provider.workspacePath(
+      context,
+      fixture.workspace,
+    );
+    const otherTree = await fixture.provider.workspacePath(context, other);
+    const digest = async (path: string) =>
+      (await snapshotTree(path, { limits: DEFAULT_WORKSPACE_LIMITS })).digest;
+    expect(await digest(firstTree)).toBe(await digest(fixture.sourceRoot));
+    expect(await digest(otherTree)).toBe(await digest(firstTree));
+    expect((await lstat(join(firstTree, "run.sh"))).mode & 0o777).toBe(0o755);
+    expect((await lstat(join(firstTree, "tracked.txt"))).mode & 0o777).toBe(
+      0o644,
+    );
+    for (const tree of [firstTree, otherTree]) {
+      expect(existsSync(join(tree, ".env"))).toBe(false);
+      expect(existsSync(join(tree, "passwd-link"))).toBe(false);
+      expect(existsSync(join(tree, "node_modules"))).toBe(false);
+    }
+    await mkdir(join(firstTree, "untracked-empty"));
+    await expect(
+      fixture.provider.diff(context, fixture.workspace, {
+        requireCurrentRevision: true,
+      }),
+    ).rejects.toBeInstanceOf(WorkspaceModifiedError);
+    await writeFile(join(firstTree, "tracked.txt"), "workspace only");
+    for (const tree of [otherTree, fixture.sourceRoot])
+      expect(await readFile(join(tree, "tracked.txt"), "utf8")).toBe(
+        "baseline tracked\n",
+      );
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("exportPatch reports a binary edit as unsupported and its round trip as unavailable, never passed", async () => {
   const fixture = await makeFixture();
   try {

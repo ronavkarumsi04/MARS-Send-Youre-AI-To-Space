@@ -65,6 +65,7 @@ import {
   compareStrings,
   DEFAULT_WORKSPACE_LIMITS,
   ensureDirectory,
+  forEachTreeEntry,
   materializeSnapshot,
   snapshotTree,
   type TreeFile,
@@ -255,7 +256,17 @@ export async function createLocalWorkspaceProvider(
   const { lostWorkspaces, unreadableWorkspaces } = recoveryState;
   const locks = new Map<string, Mutex>();
   const prepareMutex = createMutex();
-  const activeRuns = new Map<string, ActiveRun>();
+  const activeRuns = new Map<string, Set<ActiveRun>>();
+  const registerRun = (workspaceId: string, active: ActiveRun) => {
+    const runs = activeRuns.get(workspaceId) ?? new Set<ActiveRun>();
+    activeRuns.set(workspaceId, runs);
+    runs.add(active);
+    return () => {
+      runs.delete(active);
+      if (!runs.size) activeRuns.delete(workspaceId);
+      active.resolveDone();
+    };
+  };
   const now = options.now ?? (() => new Date());
   const inFlight = new Set<Promise<unknown>>();
   let closed = false;
@@ -997,157 +1008,178 @@ export async function createLocalWorkspaceProvider(
       });
     },
     async runCheck(context, workspace, request) {
-      return withWorkspace(context, workspace, async (current) => {
-        if (workspace.revision !== current.revision)
-          throw new RevisionConflictError();
-        if (!isValidArgv(request.argv))
-          throw new WorkspacePolicyError("Invalid command arguments");
-        if (!Number.isSafeInteger(request.timeoutMs) || request.timeoutMs <= 0)
-          throw new WorkspacePolicyError("Invalid check timeout");
-        const readonlyMounts = request.readonlyMounts ?? [];
-        const seenMountTargets: string[] = [];
-        for (const mount of readonlyMounts) {
-          if (!isSafeReadonlyMountTarget(mount.target))
-            throw new WorkspacePolicyError("Invalid readonly mount target");
-          if (!isSafeDockerWorkspacePath(mount.source))
-            throw new WorkspacePolicyError("Invalid readonly mount source");
-          if (
-            seenMountTargets.some(
-              (existing) =>
-                existing === mount.target ||
-                existing.startsWith(`${mount.target}/`) ||
-                mount.target.startsWith(`${existing}/`),
+      const sandbox = options.sandbox;
+      const readonlyMounts = request.readonlyMounts ?? [];
+      let copy: string | undefined;
+      let unregister: (() => void) | undefined;
+      const controller = new AbortController();
+      const abort = (): void => controller.abort(request.signal?.reason);
+      try {
+        const prepared = await withWorkspace(
+          context,
+          workspace,
+          async (current) => {
+            if (workspace.revision !== current.revision)
+              throw new RevisionConflictError();
+            if (!isValidArgv(request.argv))
+              throw new WorkspacePolicyError("Invalid command arguments");
+            if (
+              !Number.isSafeInteger(request.timeoutMs) ||
+              request.timeoutMs <= 0
             )
-          )
-            throw new WorkspacePolicyError(
-              "Overlapping readonly mount targets",
-            );
-          let info: Awaited<ReturnType<typeof lstat>>;
-          try {
-            info = await lstat(mount.source);
-          } catch {
-            throw new WorkspacePolicyError("Readonly mount source is missing");
-          }
-          if (info.isSymbolicLink() || !info.isDirectory())
-            throw new WorkspacePolicyError(
-              "Readonly mount source must be a directory",
-            );
-          if (
-            request.overlay.some((file) => {
-              const overlayPath = validateRelativePath(
-                file.path,
-                limits,
-                extraIgnores,
-              );
-              return (
-                overlayPath === mount.target ||
-                overlayPath.startsWith(`${mount.target}/`) ||
-                mount.target.startsWith(`${overlayPath}/`)
-              );
-            })
-          )
-            throw new WorkspacePolicyError(
-              "Readonly mount target overlaps a protected overlay file",
-            );
-          seenMountTargets.push(mount.target);
-        }
-        if (!options.sandbox)
-          throw new SandboxUnavailableError("No sandbox is configured");
-        const snapshot = await treeSnapshot(current, true, true);
-        if (snapshot.digest !== current.tree_digest)
-          throw new WorkspaceModifiedError();
-        try {
-          await options.sandbox.verify();
-        } catch (error) {
-          if (error instanceof SandboxUnavailableError) throw error;
-          throw new SandboxUnavailableError("Sandbox verification failed", {
-            cause: error,
-          });
-        }
-        // The copy holds only snapshot files (ignored secrets never leave the
-        // candidate) and lives outside every workspace tree.
-        const copy = await mkdtemp(join(tmpdir(), "mars-check-"));
-        try {
-          const place = async (
-            path: string,
-            data: Uint8Array,
-            mode: number,
-          ) => {
-            const target = await resolveSafePath(
-              copy,
-              validateRelativePath(path, limits, extraIgnores),
-            );
-            await mkdir(dirname(target), { recursive: true });
-            await rm(target, { force: true });
-            await writeFile(target, data, { mode });
-          };
-          const excluded = (path: string) =>
-            (request.exclude ?? []).some((rule) =>
-              rule.endsWith("/") ? path.startsWith(rule) : path === rule,
-            );
-          for (const file of snapshot.files)
-            if (file.data && !excluded(file.path))
-              await place(file.path, file.data, file.mode);
-          for (const file of request.overlay)
-            await place(file.path, file.data, 0o644);
-          for (const mount of readonlyMounts) {
-            const mountPoint = await resolveSafePath(copy, mount.target);
-            await mkdir(mountPoint, { recursive: true });
-          }
-          const timeoutMs = Math.min(request.timeoutMs, limits.maxExecutionMs);
-          const controller = new AbortController();
-          const completion = createDeferred();
-          const active: ActiveRun = {
-            controller,
-            done: completion.promise,
-            resolveDone: completion.resolve,
-          };
-          activeRuns.set(current.workspace_id, active);
-          const abort = (): void => controller.abort(request.signal?.reason);
-          request.signal?.addEventListener("abort", abort, { once: true });
-          if (request.signal?.aborted) abort();
-          if (closed) controller.abort(new Error("Provider closed"));
-          try {
-            const result = await options.sandbox.run({
-              workspaceDir: copy,
-              argv: [...request.argv],
-              ...(readonlyMounts.length > 0 ? { readonlyMounts } : {}),
-              timeoutMs,
-              maxOutputBytes: limits.maxOutputBytes,
-              signal: controller.signal,
-              runId: newToken(),
-              labels: {
-                "mars.workspace": current.workspace_id,
-                "mars.check": "1",
-                ...rootLabels,
-              },
+              throw new WorkspacePolicyError("Invalid check timeout");
+            const seenMountTargets: string[] = [];
+            for (const mount of readonlyMounts) {
+              if (!isSafeReadonlyMountTarget(mount.target))
+                throw new WorkspacePolicyError("Invalid readonly mount target");
+              if (!isSafeDockerWorkspacePath(mount.source))
+                throw new WorkspacePolicyError("Invalid readonly mount source");
+              if (
+                seenMountTargets.some(
+                  (existing) =>
+                    existing === mount.target ||
+                    existing.startsWith(`${mount.target}/`) ||
+                    mount.target.startsWith(`${existing}/`),
+                )
+              )
+                throw new WorkspacePolicyError(
+                  "Overlapping readonly mount targets",
+                );
+              let info: Awaited<ReturnType<typeof lstat>>;
+              try {
+                info = await lstat(mount.source);
+              } catch {
+                throw new WorkspacePolicyError(
+                  "Readonly mount source is missing",
+                );
+              }
+              if (info.isSymbolicLink() || !info.isDirectory())
+                throw new WorkspacePolicyError(
+                  "Readonly mount source must be a directory",
+                );
+              if (
+                request.overlay.some((file) => {
+                  const overlayPath = validateRelativePath(
+                    file.path,
+                    limits,
+                    extraIgnores,
+                  );
+                  return (
+                    overlayPath === mount.target ||
+                    overlayPath.startsWith(`${mount.target}/`) ||
+                    mount.target.startsWith(`${overlayPath}/`)
+                  );
+                })
+              )
+                throw new WorkspacePolicyError(
+                  "Readonly mount target overlaps a protected overlay file",
+                );
+              seenMountTargets.push(mount.target);
+            }
+            if (!sandbox)
+              throw new SandboxUnavailableError("No sandbox is configured");
+            const completion = createDeferred();
+            unregister = registerRun(current.workspace_id, {
+              controller,
+              done: completion.promise,
+              resolveDone: completion.resolve,
             });
-            return {
-              workspace: currentRef(current),
-              exit_code: result.timedOut
-                ? 124
-                : result.cancelled
-                  ? 130
-                  : result.exitCode,
-              stdout: result.stdout.subarray(0, limits.maxOutputBytes),
-              stderr: result.stderr.subarray(0, limits.maxOutputBytes),
-              output_truncated:
-                result.stdoutTruncated ||
-                result.stderrTruncated ||
-                result.stdout.byteLength > limits.maxOutputBytes ||
-                result.stderr.byteLength > limits.maxOutputBytes,
-              timed_out: result.timedOut,
-              cancelled: result.cancelled,
+            request.signal?.addEventListener("abort", abort, { once: true });
+            if (request.signal?.aborted) abort();
+            const snapshot = await treeSnapshot(current, true, true);
+            if (snapshot.digest !== current.tree_digest)
+              throw new WorkspaceModifiedError();
+            // The copy holds only snapshot files (ignored secrets never leave the
+            // candidate) and lives outside every workspace tree.
+            const destination = await mkdtemp(join(tmpdir(), "mars-check-"));
+            copy = destination;
+            const place = async (
+              path: string,
+              data: Uint8Array,
+              mode: number,
+            ) => {
+              const target = await resolveSafePath(
+                destination,
+                validateRelativePath(path, limits, extraIgnores),
+              );
+              await mkdir(dirname(target), { recursive: true });
+              await rm(target, { force: true });
+              await writeFile(target, data, { mode });
             };
-          } finally {
-            request.signal?.removeEventListener("abort", abort);
-            activeRuns.delete(current.workspace_id);
-            active.resolveDone();
+            const excluded = (path: string) =>
+              (request.exclude ?? []).some((rule) =>
+                rule.endsWith("/") ? path.startsWith(rule) : path === rule,
+              );
+            const files = snapshot.files.filter((file) => !excluded(file.path));
+            await forEachTreeEntry(files, async (file) =>
+              resolveSafePath(
+                destination,
+                validateRelativePath(file.path, limits, extraIgnores),
+              ),
+            );
+            await materializeSnapshot(destination, { files, directories: [] });
+            for (const file of request.overlay)
+              await place(file.path, file.data, 0o644);
+            for (const mount of readonlyMounts) {
+              const mountPoint = await resolveSafePath(
+                destination,
+                mount.target,
+              );
+              await mkdir(mountPoint, { recursive: true });
+            }
+            return { current, destination, sandbox };
+          },
+        );
+        const { current, destination } = prepared;
+        if (!controller.signal.aborted) {
+          try {
+            await prepared.sandbox.verify();
+          } catch (error) {
+            if (error instanceof SandboxUnavailableError) throw error;
+            throw new SandboxUnavailableError("Sandbox verification failed", {
+              cause: error,
+            });
           }
-        } finally {
-          await rm(copy, { recursive: true, force: true });
         }
-      });
+        const result = await prepared.sandbox.run({
+          workspaceDir: destination,
+          argv: [...request.argv],
+          ...(readonlyMounts.length > 0 ? { readonlyMounts } : {}),
+          timeoutMs: Math.min(request.timeoutMs, limits.maxExecutionMs),
+          maxOutputBytes: limits.maxOutputBytes,
+          signal: controller.signal,
+          runId: newToken(),
+          labels: {
+            "mars.workspace": current.workspace_id,
+            "mars.check": "1",
+            ...rootLabels,
+          },
+        });
+        return {
+          workspace: currentRef(current),
+          exit_code: result.timedOut
+            ? 124
+            : result.cancelled
+              ? 130
+              : result.exitCode,
+          stdout: result.stdout.subarray(0, limits.maxOutputBytes),
+          stderr: result.stderr.subarray(0, limits.maxOutputBytes),
+          output_truncated:
+            result.stdoutTruncated ||
+            result.stderrTruncated ||
+            result.stdout.byteLength > limits.maxOutputBytes ||
+            result.stderr.byteLength > limits.maxOutputBytes,
+          timed_out: result.timedOut,
+          cancelled: result.cancelled,
+        };
+      } finally {
+        request.signal?.removeEventListener("abort", abort);
+        try {
+          if (copy) await rm(copy, { recursive: true, force: true });
+        } finally {
+          unregister?.();
+        }
+      }
     },
     async exportPatch(context, workspace, exportOptions) {
       return withWorkspace(context, workspace, async (current) => {
@@ -1336,7 +1368,7 @@ export async function createLocalWorkspaceProvider(
           done: completion.promise,
           resolveDone: completion.resolve,
         };
-        activeRuns.set(current.workspace_id, active);
+        const unregister = registerRun(current.workspace_id, active);
         const externalSignal = executeOptions?.signal;
         const abortExternal = (): void =>
           controller.abort(externalSignal?.reason);
@@ -1426,8 +1458,7 @@ export async function createLocalWorkspaceProvider(
           };
         } finally {
           externalSignal?.removeEventListener("abort", abortExternal);
-          activeRuns.delete(current.workspace_id);
-          active.resolveDone();
+          unregister();
         }
       });
     },
@@ -1528,6 +1559,11 @@ export async function createLocalWorkspaceProvider(
     },
     async diff(context, workspace, diffOptions): Promise<WorkspaceDiff> {
       return withWorkspace(context, workspace, async (current) => {
+        if (
+          diffOptions?.requireCurrentRevision &&
+          workspace.revision !== current.revision
+        )
+          throw new RevisionConflictError();
         const checkpoint =
           diffOptions?.base ?? (await baselineRef(context, current));
         const { files: baseFiles } = await getCheckpoint(
@@ -1536,6 +1572,11 @@ export async function createLocalWorkspaceProvider(
           checkpoint,
         );
         const currentSnapshot = await treeSnapshot(current, true, true);
+        if (
+          diffOptions?.requireCurrentRevision &&
+          currentSnapshot.digest !== current.tree_digest
+        )
+          throw new WorkspaceModifiedError();
         return createWorkspaceDiff(baseFiles, currentSnapshot.files);
       });
     },
@@ -1643,22 +1684,25 @@ export async function createLocalWorkspaceProvider(
     },
     async stop(context, workspace) {
       const meta = await assertWorkspace(context, workspace);
-      const active = activeRuns.get(meta.workspace_id);
-      if (!active) return;
-      active.controller.abort(new Error("Workspace execution stopped"));
-      await active.done;
+      const runs = [...(activeRuns.get(meta.workspace_id) ?? [])];
+      for (const active of runs)
+        active.controller.abort(new Error("Workspace execution stopped"));
+      await Promise.all(runs.map((active) => active.done));
     },
     async close() {
       if (closing) return closing;
       if (closed) return;
       closed = true;
-      for (const active of activeRuns.values())
-        active.controller.abort(new Error("Provider closed"));
+      for (const runs of activeRuns.values())
+        for (const active of runs)
+          active.controller.abort(new Error("Provider closed"));
       closing = (async () => {
         try {
           await Promise.allSettled([...inFlight]);
           await Promise.all(
-            [...activeRuns.values()].map((active) => active.done),
+            [...activeRuns.values()].flatMap((runs) =>
+              [...runs].map((active) => active.done),
+            ),
           );
         } finally {
           await releaseLock();

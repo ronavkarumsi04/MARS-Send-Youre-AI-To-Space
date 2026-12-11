@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
+import { constants, type Dirent, type Stats } from "node:fs";
 import {
   chmod,
   lstat,
   mkdir,
+  open,
   readdir,
-  readFile,
   writeFile,
 } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
@@ -74,6 +74,82 @@ export function compareStrings(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
+const TREE_IO_CONCURRENCY = 16;
+
+export async function forEachTreeEntry<T>(
+  entries: readonly T[],
+  processEntry: (entry: T) => Promise<unknown>,
+): Promise<void> {
+  for (let offset = 0; offset < entries.length; offset += TREE_IO_CONCURRENCY) {
+    const results = await Promise.allSettled(
+      entries.slice(offset, offset + TREE_IO_CONCURRENCY).map(processEntry),
+    );
+    for (const result of results) {
+      if (result.status === "rejected") throw result.reason;
+    }
+  }
+}
+
+async function readTreeFile(
+  absolute: string,
+  path: string,
+  stat: Stats,
+  includeData: boolean,
+): Promise<TreeFile> {
+  const handle = await open(
+    absolute,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
+  try {
+    const current = await handle.stat();
+    if (
+      !current.isFile() ||
+      current.dev !== stat.dev ||
+      current.ino !== stat.ino ||
+      current.size !== stat.size ||
+      current.mode !== stat.mode
+    )
+      throw new IntegrityError(
+        `Workspace file changed during snapshot: ${path}`,
+      );
+    const hash = createHash("sha256");
+    const data = includeData ? Buffer.allocUnsafe(stat.size) : new Uint8Array();
+    const buffer = includeData
+      ? data
+      : Buffer.allocUnsafe(Math.min(stat.size, 64 * 1024));
+    let offset = 0;
+    while (offset < stat.size) {
+      const start = includeData ? offset : 0;
+      const { bytesRead } = await handle.read(
+        buffer,
+        start,
+        Math.min(buffer.byteLength - start, stat.size - offset),
+        offset,
+      );
+      if (!bytesRead)
+        throw new IntegrityError(
+          `Workspace file changed during snapshot: ${path}`,
+        );
+      hash.update(buffer.subarray(start, start + bytesRead));
+      offset += bytesRead;
+    }
+    const after = await handle.stat();
+    if (after.size !== stat.size || after.ctimeMs !== stat.ctimeMs)
+      throw new IntegrityError(
+        `Workspace file changed during snapshot: ${path}`,
+      );
+    return {
+      path,
+      mode: (stat.mode & 0o111) !== 0 ? 493 : 420,
+      size: stat.size,
+      sha256: hash.digest("hex"),
+      data,
+    };
+  } finally {
+    await handle.close();
+  }
+}
+
 export async function snapshotTree(
   root: string,
   options: TreeOptions,
@@ -81,74 +157,89 @@ export async function snapshotTree(
   const files: TreeFile[] = [];
   const directories: string[] = [];
   let totalBytes = 0;
+  let fileCount = 0;
   const enforce = options.enforceLimits !== false;
-  const walk = async (absolute: string, parent: string): Promise<void> => {
-    const entries = await readdir(absolute, { withFileTypes: true });
-    entries.sort((a, b) => compareStrings(a.name, b.name));
-    for (const entry of entries) {
-      const path = parent ? `${parent}/${entry.name}` : entry.name;
-      if (isIgnored(path, options.extraIgnores)) continue;
-      if (path.includes("\\") || hasUnsupportedPathCharacters(path)) {
-        if (options.tolerateUnsupportedNames) {
-          options.skipped?.push({ path, reason: "unsupported-name" });
-          continue;
+  const pendingFiles: { absolute: string; path: string; stat: Stats }[] = [];
+  const flushFiles = async () => {
+    await forEachTreeEntry(pendingFiles, async ({ absolute, path, stat }) => {
+      files.push(
+        await readTreeFile(absolute, path, stat, options.includeData !== false),
+      );
+    });
+    pendingFiles.length = 0;
+  };
+  const list = async (absolute: string) =>
+    (await readdir(absolute, { withFileTypes: true })).sort((a, b) =>
+      compareStrings(a.name, b.name),
+    );
+  const inspect = async (absolute: string, parent: string, entry: Dirent) => {
+    const path = parent ? `${parent}/${entry.name}` : entry.name;
+    if (isIgnored(path, options.extraIgnores)) return null;
+    if (path.includes("\\") || hasUnsupportedPathCharacters(path)) {
+      if (options.tolerateUnsupportedNames)
+        return { path, skipped: "unsupported-name" } as const;
+      throw new WorkspacePolicyError(
+        "Workspace path contains unsupported characters",
+      );
+    }
+    if (
+      enforce &&
+      (Buffer.byteLength(path, "utf8") > options.limits.maxPathBytes ||
+        path.split("/").length > options.limits.maxDepth)
+    ) {
+      throw new LimitExceededError(`Path exceeds limits: ${path}`);
+    }
+    const absoluteEntry = join(absolute, entry.name);
+    const stat = await lstat(absoluteEntry);
+    if (stat.isSymbolicLink()) return { path, skipped: "symlink" } as const;
+    if (isSecret(path)) return { path, skipped: "ignored-secret" } as const;
+    if (stat.isDirectory())
+      return {
+        path,
+        absolute: absoluteEntry,
+        children: await list(absoluteEntry),
+      };
+    if (!stat.isFile()) return { path, skipped: "special" } as const;
+    return { path, absolute: absoluteEntry, stat };
+  };
+  const walk = async (absolute: string, parent: string, entries: Dirent[]) => {
+    for (
+      let offset = 0;
+      offset < entries.length;
+      offset += TREE_IO_CONCURRENCY
+    ) {
+      const inspected = await Promise.allSettled(
+        entries
+          .slice(offset, offset + TREE_IO_CONCURRENCY)
+          .map((entry) => inspect(absolute, parent, entry)),
+      );
+      for (const result of inspected) {
+        if (result.status === "rejected") throw result.reason;
+        const entry = result.value;
+        if (!entry) continue;
+        if (entry.skipped) {
+          options.skipped?.push({ path: entry.path, reason: entry.skipped });
+        } else if (entry.children) {
+          directories.push(entry.path);
+          await walk(entry.absolute, entry.path, entry.children);
+        } else {
+          const { path, stat } = entry;
+          if (stat.size > options.limits.maxFileBytes && enforce)
+            throw new LimitExceededError(`File exceeds maxFileBytes: ${path}`);
+          totalBytes += stat.size;
+          fileCount++;
+          if (fileCount > options.limits.maxFiles && enforce)
+            throw new LimitExceededError("Workspace exceeds maxFiles");
+          if (totalBytes > options.limits.maxTotalBytes && enforce)
+            throw new LimitExceededError("Workspace exceeds maxTotalBytes");
+          pendingFiles.push(entry);
+          if (pendingFiles.length === TREE_IO_CONCURRENCY) await flushFiles();
         }
-        throw new WorkspacePolicyError(
-          "Workspace path contains unsupported characters",
-        );
       }
-      if (
-        enforce &&
-        (Buffer.byteLength(path, "utf8") > options.limits.maxPathBytes ||
-          path.split("/").length > options.limits.maxDepth)
-      ) {
-        throw new LimitExceededError(`Path exceeds limits: ${path}`);
-      }
-      const absoluteEntry = join(absolute, entry.name);
-      const stat = await lstat(absoluteEntry);
-      if (stat.isSymbolicLink()) {
-        options.skipped?.push({ path, reason: "symlink" });
-        continue;
-      }
-      if (isSecret(path)) {
-        options.skipped?.push({ path, reason: "ignored-secret" });
-        continue;
-      }
-      if (stat.isDirectory()) {
-        directories.push(path);
-        await walk(absoluteEntry, path);
-        continue;
-      }
-      if (!stat.isFile()) {
-        options.skipped?.push({ path, reason: "special" });
-        continue;
-      }
-      if (stat.size > options.limits.maxFileBytes && enforce) {
-        throw new LimitExceededError(`File exceeds maxFileBytes: ${path}`);
-      }
-      totalBytes += stat.size;
-      if (files.length + 1 > options.limits.maxFiles && enforce) {
-        throw new LimitExceededError("Workspace exceeds maxFiles");
-      }
-      if (totalBytes > options.limits.maxTotalBytes && enforce) {
-        throw new LimitExceededError("Workspace exceeds maxTotalBytes");
-      }
-      let data = new Uint8Array();
-      let digest: string;
-      if (options.includeData !== false) {
-        data = await readFile(absoluteEntry);
-        digest = sha256(data);
-      } else {
-        const hash = createHash("sha256");
-        for await (const chunk of createReadStream(absoluteEntry))
-          hash.update(chunk);
-        digest = hash.digest("hex");
-      }
-      const mode = (stat.mode & 0o111) !== 0 ? 493 : 420;
-      files.push({ path, mode, size: stat.size, sha256: digest, data });
     }
   };
-  await walk(root, "");
+  await walk(root, "", await list(root));
+  await flushFiles();
   files.sort((a, b) => compareStrings(a.path, b.path));
   directories.sort(compareStrings);
   const lines = [
@@ -183,18 +274,22 @@ export function assertArtifactBytes(
 
 export async function materializeSnapshot(
   destination: string,
-  snapshot: TreeSnapshot,
+  snapshot: Pick<TreeSnapshot, "directories" | "files">,
 ): Promise<void> {
   await mkdir(destination, { recursive: true, mode: 0o700 });
-  for (const directory of snapshot.directories) {
-    await mkdir(join(destination, directory), { recursive: true, mode: 0o700 });
-  }
-  for (const file of snapshot.files) {
+  const directories = new Set(snapshot.directories);
+  for (const file of snapshot.files) directories.add(dirname(file.path));
+  directories.delete(".");
+  const parents = new Set([...directories].map((path) => dirname(path)));
+  const leaves = [...directories].filter((path) => !parents.has(path));
+  await forEachTreeEntry(leaves, (path) =>
+    mkdir(join(destination, path), { recursive: true, mode: 0o700 }),
+  );
+  await forEachTreeEntry(snapshot.files, async (file) => {
     const target = join(destination, file.path);
-    await mkdir(dirname(target), { recursive: true, mode: 0o700 });
     await writeFile(target, file.data, { mode: file.mode });
     await chmod(target, file.mode);
-  }
+  });
 }
 
 export async function ensureDirectory(path: string): Promise<void> {

@@ -211,7 +211,11 @@ export interface LocalWorkspaceProvider extends ExecutionProvider {
   diff(
     context: RequestContext,
     workspace: WorkspaceRef,
-    options?: { base?: CheckpointRef },
+    options?: {
+      base?: CheckpointRef;
+      /** Reject stale refs and any disk state not accounted for by the revision. */
+      requireCurrentRevision?: boolean;
+    },
   ): Promise<WorkspaceDiff>;
   discover(
     context: RequestContext,
