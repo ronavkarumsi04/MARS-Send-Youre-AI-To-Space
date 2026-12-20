@@ -240,6 +240,19 @@ async function resolveProviderOptions(
   return { sourceRoot, rootDir, providerId, limits, extraIgnores };
 }
 
+async function privateScratchDirectory(prefix: string): Promise<string> {
+  if (process.platform !== "win32") return mkdtemp(join(tmpdir(), prefix));
+  // A shared Windows TEMP may grant other users access through inheritance.
+  const parent = await realpath(tmpdir());
+  const path = join(parent, prefix + newToken());
+  if (!isAbsoluteHostPath(path) || !(await ensurePrivateStateDirectory(path))) {
+    throw new WorkspacePolicyError(
+      "Scratch directory requires a private Windows ACL",
+    );
+  }
+  return path;
+}
+
 export async function createLocalWorkspaceProvider(
   options: LocalWorkspaceProviderOptions,
 ): Promise<LocalWorkspaceProvider> {
@@ -1078,7 +1091,7 @@ export async function createLocalWorkspaceProvider(
         }
         // The copy holds only snapshot files (ignored secrets never leave the
         // candidate) and lives outside every workspace tree.
-        const copy = await mkdtemp(join(tmpdir(), "mars-check-"));
+        const copy = await privateScratchDirectory("mars-check-");
         try {
           const place = async (
             path: string,
@@ -1193,7 +1206,7 @@ export async function createLocalWorkspaceProvider(
           })),
           ...binary.map((path) => ({ path, reason: "binary content" })),
         ];
-        const scratch = await mkdtemp(join(tmpdir(), "mars-export-"));
+        const scratch = await privateScratchDirectory("mars-export-");
         const roundTrip = async (): Promise<{
           status: "passed" | "failed" | "unavailable";
           reason: string | null;

@@ -135,6 +135,15 @@ test("private provider roots support nested search and reject public Windows ACL
     sourceRoot,
     artifacts: createInMemoryArtifactStore(),
     sandbox: createStubRunner(async ({ workspaceDir }) => {
+      expect(
+        await hasPrivateStateAccess(workspaceDir, await stat(workspaceDir)),
+      ).toBe(true);
+      if (process.platform === "win32") {
+        const overlay = join(workspaceDir, "protected.ts");
+        expect(await hasPrivateStateAccess(overlay, await stat(overlay))).toBe(
+          true,
+        );
+      }
       expect(existsSync(join(workspaceDir, "src", "one.ts"))).toBe(
         process.platform !== "win32",
       );
@@ -163,7 +172,9 @@ test("private provider roots support nested search and reject public Windows ACL
         argv: ["test"],
         timeoutMs: 1000,
         exclude: ["SRC/"],
-        overlay: [],
+        overlay: [
+          { path: "protected.ts", data: new TextEncoder().encode("check") },
+        ],
       });
       expect(check.exit_code).toBe(0);
     } finally {
