@@ -147,6 +147,9 @@ test("shell password words include concatenated and escaped segments", () => {
 test("quoted scripts preserve commands and URLs preserve query parameters", () => {
   for (const line of [
     "bash -c 'export PASSWORD=inert && echo done'",
+    "sh -ce 'export PASSWORD=inert && echo done'",
+    "bash --noprofile --norc -c 'export PASSWORD=inert && echo done'",
+    "bash -c -e 'export PASSWORD=inert && echo done'",
     'sh -c "PASSWORD=inert;echo done"',
     'curl "https://example.test/?x=1&password=inert&mode=debug"',
   ]) {

@@ -179,6 +179,13 @@ function inShellFence(text: string, offset: number) {
   return shellFence.test(line);
 }
 
+function startsScript(prefix: string) {
+  const options = /\b(?:bash|sh|zsh|ksh)((?:[ \t]+--?[\w-]+)+)[ \t]+$/.exec(
+    prefix,
+  )?.[1];
+  return !!options && /(?:^|\s)-[a-zA-Z]*c[a-zA-Z]*(?:\s|$)/.test(options);
+}
+
 // A shell word can concatenate bare, escaped and quoted segments. Only
 // an unquoted separator ends the assignment, not one inside a segment.
 function shellWordEnd(text: string, lineStart: number, start: number) {
@@ -213,11 +220,7 @@ function shellWordEnd(text: string, lineStart: number, start: number) {
           ? end - 1
           : end;
     } else if (ch === "'" || ch === '"' || ch === "`") {
-      if (
-        i < start &&
-        !script &&
-        /\b(?:bash|sh|zsh|ksh)\s+-\w*c\s+$/.test(text.slice(lineStart, i))
-      )
+      if (i < start && !script && startsScript(text.slice(lineStart, i)))
         script = ch;
       else quote = ch;
     } else if (i >= start) {
