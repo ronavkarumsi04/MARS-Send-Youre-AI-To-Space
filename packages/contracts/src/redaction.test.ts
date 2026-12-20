@@ -93,6 +93,8 @@ test("an empty credential does not consume the next setting", () => {
     "password=\r\n \r\nexport service_url=https://example.test",
     "password=\n\nworker_count=4",
     "password:\n\n  username: alice",
+    "password:\n  verify_ssl: false",
+    "password:\n\n  cache: true",
     "password:\n\n  endpoint: https://example.test",
     "password:\n\n  endpoint: example.test",
     "password:\n\n  user: alice\n  enabled: true",
@@ -109,12 +111,20 @@ test("an empty credential does not consume the next setting", () => {
     "TOKEN=\n\nPASSWORD=[redacted]\nMODE=debug",
   );
   expect(redactSecrets("Password:\n  fixture-canary")).not.toContain("canary");
+  for (const text of [
+    "PASSWORD=\nabc=123",
+    "PASSWORD=\n\np4ss=123",
+    "Password:\n  p4ss: 123",
+  ]) {
+    expect(redactSecrets(text)).not.toContain("123");
+  }
   for (const wrapped of [
     "Password:\n  p4ss=wrapped-canary",
     "Password:\n  example: wrapped-canary",
     "Password:\n\n  wrapped-canary",
     "Password:\nMODE=wrapped-canary",
     "PASSWORD=\nwrapped=fixture-canary",
+    "PASSWORD=\nwrapped=false-canary",
     "PASSWORD=\n  MODE=wrapped-canary",
     "PASSWORD=\nwrapped: fixture-canary",
   ]) {
@@ -125,17 +135,26 @@ test("an empty credential does not consume the next setting", () => {
   }
 });
 
-test("an empty credential never consumes a following credential label", () => {
-  for (const text of [
-    "token=\n\npassword: opaque-canary",
-    "token=\r\n  DB_PASSWORD: opaque-canary",
-    "token:\n  API key = opaque-canary",
-    "token=\n\n**Password:** opaque-canary",
-    'token=\n"password": "opaque-canary"',
-  ]) {
-    expect(redactSecrets(text)).toBe(
-      text.replace("opaque-canary", "[redacted]"),
-    );
+test("blank settings never consume the next credential label", () => {
+  for (const blank of ["TOKEN=", "api_key:", "token:\n\n  client_secret="]) {
+    for (const gap of ["\n", "\n\n", "\r\n \r\n  "]) {
+      for (const field of [
+        "password: inert-placeholder",
+        "PASSWORD = inert-placeholder",
+        'DB_PASSWORD="inert-placeholder"',
+        "**Password:** inert-placeholder",
+        '"password": "inert-placeholder"',
+        "access token: inert-placeholder",
+        "API key = inert-placeholder",
+        "DB_PASSWORD: inert-placeholder",
+        "--password inert-placeholder",
+      ]) {
+        const input = blank + gap + field;
+        const safe = redactSecrets(input);
+        expect(safe).toBe(input.replace("inert-placeholder", "[redacted]"));
+        expect(redactSecrets(safe)).toBe(safe);
+      }
+    }
   }
 });
 
@@ -160,6 +179,18 @@ test("quoted authorization headers preserve shell arguments and surrounding JSON
 });
 
 test("diff context is not a folded header continuation", () => {
+  for (const text of [
+    "- Authorization: Basic header-canary\n- Next step\n- Finish",
+    "- Request\n  Cookie: id=header-canary\n- Next step",
+    "@@ -1,2 +1,2 @@\n   authorization: header-canary\n-  port: 42\n+  port: 44",
+    "+  Cookie: id=header-canary\n+  username: alice",
+  ]) {
+    const expected = text.replace(/: .*canary/, ": [redacted]");
+    expect(redactSecrets(text)).toBe(expected);
+    expect(JSON.parse(redactSecrets(JSON.stringify({ diff: text }))).diff).toBe(
+      expected,
+    );
+  }
   for (const patch of [
     "-Cookie: id=old\n+  mode: debug\n  session=folded-canary\n unchanged",
     "+Authorization: Basic new\r\n-  mode: debug\r\n+\tfolded-canary\r\n unchanged",
@@ -195,7 +226,10 @@ test("diff context is not a folded header continuation", () => {
   for (const patch of [
     "-Cookie: old=1;\n+Cookie: new=2;\n  session=folded-canary\n unchanged",
     "+Cookie:\r\n \tsession=folded-canary\r\n unchanged",
+    "+Cookie: id=1;\n+  \n+  session=folded-canary\n unchanged",
+    "-Cookie: id=1;\r\n \t\r\n  session=folded-canary\n unchanged",
     "-Set-Cookie: id=1;\n-\tmore=folded-canary\n unchanged",
+    "-  Cookie: id=1;\n-    more=folded-canary\n unchanged",
     " Cookie: id=1;\n-\told=folded-canary\n+\tnew=folded-canary\n unchanged",
     "+Authorization: MyScheme\n+ folded-canary\n unchanged",
   ]) {
