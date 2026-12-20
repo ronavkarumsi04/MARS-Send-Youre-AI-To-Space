@@ -21,6 +21,7 @@ import {
   type ToolCall,
   toolWireSchema,
 } from "@oh-my-pi/pi-ai";
+import { OUTLINE_HINT } from "./read-summary";
 
 export interface BudgetLedger {
   deadline: number;
@@ -144,6 +145,35 @@ const TOOL_POLICY =
 const WITHHELD_RESULT =
   "[Untrusted tool result withheld: suspected prompt injection.]";
 
+// Exclude only the originating tool's fixed navigation hint from comparison.
+// The rest of the result, including file previews and graph labels, is scanned.
+function evidenceForScan(tool: string, content: string): string {
+  switch (tool) {
+    case "mars_read":
+      if (content.endsWith(OUTLINE_HINT))
+        return content.slice(0, -OUTLINE_HINT.length);
+      return content.replace(
+        /\[line \d+ truncated; use (?:mars_edit range replacement|mars_apply_patch|mars_replace) or mars_execute to inspect; continue with offset=\d+\]$/,
+        "",
+      );
+    case "mars_graph_build":
+      return content.replace(/; use mars_graph_query to explore\.$/, "");
+    case "mars_graph_query":
+      return content.replace(
+        /; run mars_graph_build (?:first\.|to rebuild\. No stale answer is given\.)$/,
+        "",
+      );
+    case "mars_loop":
+    case "mars_watch_evidence":
+      return content.replaceAll(
+        "visual critique is advisory, never deterministic verification; use mars_verify for a verified result",
+        " ",
+      );
+    default:
+      return content;
+  }
+}
+
 export function toChatRequest(
   context: Context,
   options: { workspaceRoots?: readonly string[] } = {},
@@ -159,7 +189,9 @@ export function toChatRequest(
     if (message.role === "toolResult") {
       hasResults = true;
       const content = redact(textContent(message.content));
-      const withheld = hasPromptInjection(content);
+      const withheld = hasPromptInjection(
+        evidenceForScan(message.toolName, content),
+      );
       answerOnly ||= withheld;
       messages.push({
         role: "tool",
@@ -397,10 +429,9 @@ export function createModelBridge(options: ModelBridgeOptions) {
               partial: output,
             });
           } else if (event.type === "tool-call") {
-            // A provider can emit calls even when the request advertises none.
-            if (
-              !request.tools?.some((tool) => tool.name === event.toolCall.name)
-            )
+            // The SDK rejects unknown names with a recoverable tool error.
+            // In answer-only mode even registered tools must not reach it.
+            if (!request.tools?.length)
               throw new Error("Model requested an unavailable tool.");
             toolCalls.push({
               type: "toolCall",
