@@ -90,6 +90,15 @@ test("native search paths become repository paths only on their own drive", () =
 });
 
 test("host comparison keys fold Windows case but not POSIX case", () => {
+  for (const [left, right] of [
+    ["İ", "i\u0307"],
+    ["ß", "ss"],
+  ] as const) {
+    expect(workspacePathKey(left, "win32")).not.toBe(
+      workspacePathKey(right, "win32"),
+    );
+  }
+  expect(workspacePathKey("ΟΣ", "win32")).toBe(workspacePathKey("οσ", "win32"));
   expect(workspacePathsOverlap("Tests", "tests/one.ts", "win32")).toBe(true);
   expect(workspacePathsOverlap("tests/one.ts", "Tests", "win32")).toBe(true);
   expect(workspacePathsOverlap("Tests", "tests/one.ts", "linux")).toBe(false);

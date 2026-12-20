@@ -61,7 +61,17 @@ export function workspacePathKey(
   path: string,
   platform = process.platform,
 ): string {
-  return platform === "win32" ? path.toLowerCase() : path;
+  if (platform !== "win32") return path;
+  // NTFS upcases individual UTF-16 units, never expanding a name (ß ≠ ss).
+  const upper = path.toUpperCase();
+  if (upper.length === path.length) return upper;
+  return path
+    .split("")
+    .map((unit) => {
+      const folded = unit.toUpperCase();
+      return folded.length === 1 ? folded : unit;
+    })
+    .join("");
 }
 
 export function workspacePathsOverlap(
