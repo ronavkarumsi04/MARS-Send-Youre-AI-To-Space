@@ -26,10 +26,43 @@ const assignment = new RegExp(
 );
 const negatedStatus =
   /^not[ \t]+(?:required|needed|configured|set|provided)\.?[ \t]*(?:\r?\n|$)/i;
-// Unquoted passphrases can contain spaces. Stop before an adjacent
-// assignment so its value is still recognized by the general matcher.
-const passphrase =
-  /((?:\b|_)(?:password|passwd)[*_]{0,2}\s*:[*_]{0,2}\s*)(?!\[redacted\]|[\s"'\\])[^\r\n"\\<>]+?(?=[ \t,;][\w-]+[ \t]*[:=]|[\r\n"\\<>]|$)/gi;
+
+function maskAssignments(text: string) {
+  let out = "";
+  let cursor = 0;
+  let passphrase = false;
+  // Only extend an unquoted password through the gap before the next
+  // assignment. Its label and value must be processed together.
+  function gap(end: number) {
+    const between = text.slice(cursor, end);
+    if (!passphrase || /^[\s*_]*$/.test(between)) return between;
+    return between.replace(
+      /^[ \t]+[^\r\n"\\<>]*/,
+      end < text.length ? " " : "",
+    );
+  }
+  for (const match of text.matchAll(assignment)) {
+    const [raw, prefix, value] = match;
+    if (!prefix || !value) continue;
+    out += gap(match.index);
+    cursor = match.index + raw.length;
+    passphrase = false;
+    if (
+      prefix.includes(":") &&
+      negatedStatus.test(text.slice(match.index + prefix.length))
+    ) {
+      out += raw;
+      continue;
+    }
+    const quote = /^(?:\\"|["'])/.exec(value)?.[0] ?? "";
+    out += prefix + quote + MASK + quote;
+    passphrase =
+      !quote &&
+      value !== MASK &&
+      /(?:password|passwd)[*_]{0,2}\s*:/i.test(prefix);
+  }
+  return out + gap(text.length);
+}
 
 export function isCredentialField(name: string) {
   return sensitiveField.test(name);
@@ -56,37 +89,11 @@ export function redactSecrets(
   }
   out = out
     .replace(/(https?:\/\/)[^/\s@]+@/gi, "$1[redacted]@")
-    .replace(/(\bcookie:\s*)[^\r\n"']+/gi, "$1[redacted]")
-    .replace(
-      passphrase,
-      (match, prefix: string, offset: number, source: string) =>
-        negatedStatus.test(source.slice(offset + prefix.length))
-          ? match
-          : prefix + MASK,
-    )
-    .replace(
-      assignment,
-      (
-        match,
-        prefix: string,
-        value: string,
-        offset: number,
-        source: string,
-      ) => {
-        // A negated requirement is prose, not a credential assignment.
-        if (
-          prefix.includes(":") &&
-          negatedStatus.test(source.slice(offset + prefix.length))
-        )
-          return match;
-        const quote = /^(?:\\"|["'])/.exec(value)?.[0] ?? "";
-        return prefix + quote + MASK + quote;
-      },
-    )
-    .replace(
-      /\b(?:Bearer\s+(?!(?:authentication|auth|tokens?)(?![a-z0-9._~+/=-]))[a-z0-9._~+/=-]+|Basic\s+(?!authentication(?![a-z0-9._~+/=-]))[a-z0-9._~+/=-]{8,})/gi,
-      MASK,
-    );
+    .replace(/(\bcookie:\s*)[^\r\n"']+/gi, "$1[redacted]");
+  out = maskAssignments(out).replace(
+    /\b(?:Bearer\s+(?!(?:authentication|auth|tokens?)(?![a-z0-9._~+/=-]))[a-z0-9._~+/=-]+|Basic\s+(?!authentication(?![a-z0-9._~+/=-]))[a-z0-9._~+/=-]{8,})/gi,
+    MASK,
+  );
   for (const pattern of tokens) out = out.replace(pattern, MASK);
   return out;
 }
