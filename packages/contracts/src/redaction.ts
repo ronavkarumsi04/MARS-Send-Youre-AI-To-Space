@@ -116,6 +116,8 @@ function startsSetting(prefix: string, rest: string) {
   if (isCredentialField(key)) return true;
   const scalar = value.trimEnd();
   return (
+    (/^endpoint$/i.test(key) &&
+      /^(?:https?:\/\/)?[\w.-]+(?::\d+)?(?:\/\S*)?$/i.test(scalar)) ||
     /^(?:\d+|true|false|null)$/i.test(scalar) ||
     (/^(?:(?:host|user)(?:name)?|mode)$/i.test(key) && /^[\w.-]+$/.test(scalar))
   );

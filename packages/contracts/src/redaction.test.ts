@@ -93,6 +93,8 @@ test("an empty credential does not consume the next setting", () => {
     "password=\r\n \r\nexport service_url=https://example.test",
     "password=\n\nworker_count=4",
     "password:\n\n  username: alice",
+    "password:\n\n  endpoint: https://example.test",
+    "password:\n\n  endpoint: example.test",
     "password:\n\n  user: alice\n  enabled: true",
     "token=\n  \nexport MODE=debug",
     "password:\r\n  \r\n  host: example.test",
