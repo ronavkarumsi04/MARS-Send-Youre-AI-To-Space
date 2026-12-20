@@ -51,9 +51,10 @@ function maskHeaders(text: string): string {
     }
     return out + line.slice(cursor);
   }
-  // A +/- diff line ends before the next context line, even if indented.
+  // In a diff, a folded value is a line whose content after the marker is
+  // indented. Unindented context after a +/- header is unrelated.
   return text.replace(
-    /^[+-][ \t]*(?:(?:set-)?cookie|(?:proxy-)?authorization):[^\r\n]*|(?:(?<![\p{L}\p{N}_])|(?=["'\x60](?:(?:set-)?cookie|(?:proxy-)?authorization):))(["'\x60])(?:\\.|(?!\1)[^\\\r\n])*\1(?![\p{L}\p{N}_])|\b(?:cookie|authorization):[^\r\n]*(?:\r?\n[ \t][^\r\n]*)*/gimu,
+    /^[+-][ \t]*(?:(?:set-)?cookie|(?:proxy-)?authorization):[^\r\n]*(?:\r?\n[+\- ][ \t]+\S[^\r\n]*)*|(?:(?<![\p{L}\p{N}_])|(?=["'\x60](?:(?:set-)?cookie|(?:proxy-)?authorization):))(["'\x60])(?:\\.|(?!\1)[^\\\r\n])*\1(?![\p{L}\p{N}_])|\b(?:cookie|authorization):[^\r\n]*(?:\r?\n[ \t][^\r\n]*)*/gimu,
     (match, quote: string | undefined) => {
       if (!quote) return header(match);
       if (quote === '"' && /\\[rn]/.test(match)) {
@@ -74,15 +75,15 @@ function maskHeaders(text: string): string {
 }
 
 function startsSetting(prefix: string, rest: string) {
-  // A blank line separates configuration blocks. Immediately after the
-  // label, require stronger evidence: a password can itself contain = or :.
-  if (/\n[ \t]*\r?\n[ \t]*$/.test(prefix))
-    return /^(?:export[ \t]+)?[a-z_][\w.-]*[ \t]*(?:=|:[ \t])/i.test(rest);
-  if (/=[ \t]*\r?\n$/.test(prefix))
+  // Blank lines alone don't distinguish a setting from a wrapped password.
+  // Require a top-level env assignment or a recognizable YAML scalar.
+  if (/=\s*\n$/.test(prefix))
     return /^(?:export[ \t]+)?[A-Z_][A-Z0-9_]*[ \t]*=[ \t]*[^=\s]/.test(rest);
   return (
-    /:[ \t]*\r?\n[ \t]*$/.test(prefix) &&
-    /^[a-z_][\w.-]*:[ \t]+(?:\d+|true|false|null)[ \t]*(?:\r?\n|$)/i.test(rest)
+    /:\s*\n[ \t]*$/.test(prefix) &&
+    /^(?:[a-z_][\w.-]*:[ \t]+(?:\d+|true|false|null)|host:[ \t]+[\w.-]+)[ \t]*(?:\r?\n|$)/i.test(
+      rest,
+    )
   );
 }
 

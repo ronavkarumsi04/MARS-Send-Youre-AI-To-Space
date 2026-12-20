@@ -112,6 +112,9 @@ test("an empty credential does not consume the next setting", () => {
     "PASSWORD=\nwrapped: fixture-canary",
   ]) {
     expect(redactSecrets(wrapped)).not.toContain("canary");
+    expect(redactSecrets(wrapped.replace("\n", "\r\n \r\n"))).not.toContain(
+      "canary",
+    );
   }
 });
 
@@ -141,8 +144,7 @@ test("diff context is not a folded header continuation", () => {
     "-  Proxy-Authorization: Basic header-canary",
     "+Cookie: key=header-canary",
   ]) {
-    const patch =
-      "@@ -1 +1,2 @@\n" + line + "\r\n unchanged\r\n   indented\n+next";
+    const patch = "@@ -1 +1,2 @@\n" + line + "\r\n unchanged\r\n next\n+next";
     const expected = patch.replace(/: .*canary/, ": [redacted]");
     expect(redactSecrets(patch)).toBe(expected);
     const card = JSON.stringify({ diff: patch, file: "headers.txt" });
@@ -153,6 +155,20 @@ test("diff context is not a folded header continuation", () => {
       "Authorization: MyScheme header-canary\n folded-canary\nNext: ok",
     ),
   ).toBe("Authorization: [redacted]\nNext: ok");
+  for (const patch of [
+    "-Cookie: old=1;\n+Cookie: new=2;\n  session=folded-canary\n unchanged",
+    "+Cookie:\r\n \tsession=folded-canary\r\n unchanged",
+    "-Set-Cookie: id=1;\n-\tmore=folded-canary\n unchanged",
+    "+Authorization: MyScheme\n+ folded-canary\n unchanged",
+  ]) {
+    const safe = redactSecrets(patch);
+    expect(safe).not.toContain("canary");
+    expect(safe).toEndWith("\n unchanged");
+    expect(redactSecrets(safe)).toBe(safe);
+    expect(
+      JSON.parse(redactSecrets(JSON.stringify({ diff: patch }))).diff,
+    ).toBe(safe);
+  }
 });
 
 test("complete cookie headers and PEM blocks are scrubbed before field matching", () => {
