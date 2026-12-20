@@ -40,6 +40,7 @@ test("credential contexts survive arbitrary delta cuts, including whitespace and
     "hello Bearer opaque-canary\n",
     'hello {"api\\u005fkey":"opaque-canary"}\n',
     "hello -----BEGIN PRIVATE KEY-----\nopaque-canary\n-----END PRIVATE KEY-----\n",
+    "-----BEGIN PRIVATE KEY-----\n</gen-ui>\nopaque-canary\n-----END PRIVATE KEY-----\n",
   ]) {
     const deltas: string[] = [];
     const send = chatDeltaFilter([], (text) => deltas.push(text));

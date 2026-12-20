@@ -40,6 +40,8 @@ export function chatDeltaFilter(
   let remaining = 32000;
   return (chunk: string, final = false) => {
     pending += chunk;
+    // A closing card tag cannot terminate a multi-line private key.
+    if (!final && pending.includes("-----BEGIN")) return;
     let end = pending.length;
     if (!final && !pending.endsWith("</gen-ui>")) {
       if (!/\s/.test(chunk)) return;
