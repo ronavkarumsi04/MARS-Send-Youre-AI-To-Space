@@ -88,6 +88,8 @@ test("an empty credential does not consume the next setting", () => {
   for (const text of [
     "PASSWORD=\nMODE=debug",
     "password: \r\n  port: 443",
+    "password:\nmax_connections: 100",
+    "db:\n  password:\n  pool-size: 10",
     "PASSWORD=\n\nMODE=debug",
     "PASSWORD=\n\nmode=debug",
     "password=\r\n \r\nexport service_url=https://example.test",
@@ -115,6 +117,7 @@ test("an empty credential does not consume the next setting", () => {
     "PASSWORD=\nabc=123",
     "PASSWORD=\n\np4ss=123",
     "Password:\n  p4ss: 123",
+    "password:\np4ss: 123",
   ]) {
     expect(redactSecrets(text)).not.toContain("123");
   }
@@ -132,6 +135,19 @@ test("an empty credential does not consume the next setting", () => {
     expect(redactSecrets(wrapped.replace("\n", "\r\n \r\n"))).not.toContain(
       "canary",
     );
+  }
+});
+
+test("a wrapped quoted value starting with a label is one credential", () => {
+  for (const quote of ["'", '"']) {
+    for (const inner of [
+      "token=first inert-tail",
+      "API key: first inert-tail",
+    ]) {
+      const input =
+        "Password:\r\n\r\n  " + quote + inner + quote + "\nMODE=debug";
+      expect(redactSecrets(input)).toBe(input.replace(inner, "[redacted]"));
+    }
   }
 });
 

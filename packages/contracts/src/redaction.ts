@@ -22,8 +22,10 @@ export function hasCredentialContext(prefix: string) {
   return pendingCredential.test(prefix);
 }
 const assignedField = String.raw`${field}["']?[*_]{0,2}\s*[:=][*_]{0,2}`;
+// A quoted label closes before the separator. Otherwise the entire
+// quoted string is the previous field's value, even if it starts "token=".
 const followingCredential = new RegExp(
-  String.raw`^(?:--${field}\s|[+*_"'\x60-]{0,4}(?:[\w.-]+[_.-])?${assignedField})`,
+  String.raw`^(?:--${field}\s|[+*_\x60-]{0,4}(["']?)(?:[\w.-]+[_.-])?${field}\1[*_]{0,2}\s*[:=])`,
   "i",
 );
 const assignment = new RegExp(
@@ -130,7 +132,8 @@ function startsSetting(prefix: string, rest: string) {
   return (
     (/^endpoint$/i.test(key) &&
       /^(?:https?:\/\/)?[\w.-]+(?::\d+)?(?:\/\S*)?$/i.test(scalar)) ||
-    (/(?:^|[_-])(?:port|count|timeout|limit|retries)$/i.test(key) &&
+    ((/(?:^|[_-])(?:port|count|timeout|limit|retries)$/i.test(key) ||
+      (!env && /^[a-z]+(?:[_.-][a-z]+)+$/i.test(key))) &&
       /^\d+$/.test(scalar)) ||
     ((!env || /(?:^|[_-])(?:enabled|disabled|debug)$/i.test(key)) &&
       /^(?:true|false)$/i.test(scalar)) ||
