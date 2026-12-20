@@ -10,12 +10,13 @@ const tokens = [
   /(?<![a-z0-9])(?:sk-|xai-|gsk_|AIza|nvapi-|hf_|glpat-|npm_|csk-)[a-z0-9_-]{16,}/gi,
   /\beyJ[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+/gi,
 ];
-const passcode =
-  "(?:pass[ _-]?code|otp|(?:one[ _-]?time|otp|mfa|2fa|auth|access|login|security|verification|recovery|backup)[ _-]?(?:code|pin|pass[ _-]?code|password))";
+const codePrefix =
+  "(?:one[ _-]?time|otp|mfa|2fa|auth|access|login|security|verification|recovery|backup)";
+const passcode = `(?:pass[ _-]?code|otp|${codePrefix}[ _-]?(?:code|pin|pass[ _-]?code|password))`;
 const field = String.raw`(?:api[ _-]?key|(?:access|auth|refresh|id|session|private|api|security)?[ _-]?token|(?:client[ _-]?)?secret|password|passwd|${passcode}|authorization|cookie|aws_secret_access_key)`;
 const sensitiveField = new RegExp(`(?:^|[_-])${field}$`, "i");
 const pendingCredential = new RegExp(
-  String.raw`(?:\b|_)(?:${field}[*_]{0,2}(?:\s*[:=]|\s*$)|(?:bearer|basic|api|access|auth|refresh|session|client|private|security|id)\s*$)|[?&](?:key|sig|signature)=|--\w`,
+  String.raw`(?:\b|_)(?:${field}[*_]{0,2}(?:\s*[:=]|\s*$)|(?:bearer|basic|api|refresh|session|client|private|id|pass|one|${codePrefix}(?:[ _-]?pass)?)\s*$)|[?&](?:key|sig|signature)=|--\w`,
   "i",
 );
 
@@ -180,16 +181,50 @@ function inShellFence(text: string, offset: number) {
 
 // A shell word can concatenate bare, escaped and quoted segments. Only
 // an unquoted separator ends the assignment, not one inside a segment.
-function shellWordEnd(text: string, start: number) {
+function shellWordEnd(text: string, lineStart: number, start: number) {
   let quote = "";
-  let i = start;
+  let script = "";
+  let i = lineStart;
+  let enclosing = false;
+  let depth = 0;
   for (; i < text.length; i++) {
+    if (i === start) enclosing = !!quote;
     const ch = text.charAt(i);
-    if (ch === "\\" && quote !== "'") i++;
+    if (ch === script) {
+      if (i >= start) break;
+      script = "";
+    } else if (ch === "\\" && quote !== "'") i++;
     else if (quote) {
-      if (ch === quote) quote = "";
-    } else if (ch === "'" || ch === '"' || ch === "`") quote = ch;
-    else if (/[\s;&|<>]/.test(ch)) break;
+      if (ch === quote) {
+        // Preserve the enclosing argument's closing quote.
+        if (enclosing) break;
+        quote = "";
+      }
+    } else if (
+      i < start &&
+      ch === "#" &&
+      (i === lineStart || /[\s;&|()]/.test(text.charAt(i - 1)))
+    ) {
+      // Quotes in shell comments are prose, not multiline strings.
+      const end = text.indexOf("\n", start);
+      return end < 0
+        ? text.length
+        : text.charAt(end - 1) === "\r"
+          ? end - 1
+          : end;
+    } else if (ch === "'" || ch === '"' || ch === "`") {
+      if (
+        i < start &&
+        !script &&
+        /\b(?:bash|sh|zsh|ksh)\s+-\w*c\s+$/.test(text.slice(lineStart, i))
+      )
+        script = ch;
+      else quote = ch;
+    } else if (i >= start) {
+      if (ch === "(") depth++;
+      else if (ch === ")" && depth) depth--;
+      else if (!depth && /[\s;&|<>()]/.test(ch)) break;
+    }
   }
   return Math.min(i, text.length);
 }
@@ -218,7 +253,33 @@ function maskAssignments(text: string) {
   return result + maskBlock(text.slice(start));
 }
 
+// A here-document is data, even inside a shell fence. In particular,
+// whitespace in a dotenv password is not the start of a new command.
+function hereDocLines(text: string) {
+  const literal = new Set<number>();
+  if (!text.includes("<<")) return literal;
+  const delimiters: { marker: string; stripTabs: boolean }[] = [];
+  for (const line of text.matchAll(/^[^\r\n]*/gm)) {
+    const pending = delimiters[0];
+    if (pending) {
+      const body = pending.stripTabs ? line[0].replace(/^\t+/, "") : line[0];
+      if (body === pending.marker) delimiters.shift();
+      else literal.add(line.index);
+      continue;
+    }
+    for (const match of line[0].matchAll(
+      /(?<!<)<<-?[ \t]*(?:"([^"]+)"|'([^']+)'|\\?([^\s<>&;|()]+))/g,
+    )) {
+      const marker = match[1] ?? match[2] ?? match[3];
+      if (marker)
+        delimiters.push({ marker, stripTabs: match[0].startsWith("<<-") });
+    }
+  }
+  return literal;
+}
+
 function maskBlock(text: string) {
+  const literalLines = hereDocLines(text);
   let out = "";
   let cursor = 0;
   let tailBoundary: RegExp | undefined;
@@ -264,6 +325,15 @@ function maskBlock(text: string) {
       out += raw;
       continue;
     }
+    // Keep the numeric type in serialized JSON, just as in redactData.
+    if (
+      /"\s*:\s*$/.test(prefix) &&
+      /^-?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(value) &&
+      /^\s*[,}]/.test(text.slice(cursor))
+    ) {
+      out += prefix + "0";
+      continue;
+    }
     const quote = /^(?:\\"|["'])/.exec(value)?.[0] ?? "";
     const line = text.slice(
       text.lastIndexOf("\n", match.index - 1) + 1,
@@ -272,10 +342,12 @@ function maskBlock(text: string) {
     if (
       value !== MASK &&
       /^[\w -]+=$/i.test(prefix) &&
-      /(?:^|\s)[\w]*$/.test(line) &&
+      !literalLines.has(match.index - line.length) &&
+      /(?:^|[\s'";&|()])\w*$/.test(line) &&
+      !/\?[^\s'"]*&[\w-]*$/.test(line) &&
       (/^\s*\$[ \t]+/.test(line) || inShellFence(text, match.index))
     ) {
-      const end = shellWordEnd(text, next);
+      const end = shellWordEnd(text, match.index - line.length, next);
       const wrapper = end === cursor ? quote : "";
       out += prefix + wrapper + MASK + wrapper;
       fields.lastIndex = cursor = end;

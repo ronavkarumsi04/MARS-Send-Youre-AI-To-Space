@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { redactData, redactSecrets } from "./redaction";
+import { hasCredentialContext, redactData, redactSecrets } from "./redaction";
 
 test("display redaction covers provider tokens, headers, assignments and opaque literals", () => {
   for (const sample of [
@@ -84,6 +84,44 @@ test("display redaction covers provider tokens, headers, assignments and opaque 
   }
 });
 
+test("here-document bodies are literal data, not shell commands", () => {
+  for (const marker of ["EOF", "'EOF'", '"EOF"', "\\EOF", "-EOF"]) {
+    const example = [
+      "~~~bash",
+      "cat > .env <<" + marker,
+      "PASSWORD=first inert-tail",
+      "MODE=debug",
+      "EOF",
+      "PASSWORD=second && echo done",
+      "~~~",
+    ].join("\r\n");
+    const safe = redactSecrets(example);
+    expect(safe).toBe(
+      example
+        .replace("first inert-tail", "[redacted]")
+        .replace("second", "[redacted]"),
+    );
+    expect(redactSecrets(safe)).toBe(safe);
+  }
+});
+
+test("a shell argument's closing quote is not part of the password", () => {
+  for (const quote of ["'", '"']) {
+    for (const prefix of ["$ ", "```bash\n"]) {
+      const example =
+        prefix +
+        "echo " +
+        quote +
+        "export PASSWORD=inert-value" +
+        quote +
+        " && echo done\nMore instructions.";
+      expect(redactSecrets(example)).toBe(
+        example.replace("inert-value", "[redacted]"),
+      );
+    }
+  }
+});
+
 test("shell password words include concatenated and escaped segments", () => {
   for (const word of [
     'first"; inert-tail"',
@@ -95,6 +133,47 @@ test("shell password words include concatenated and escaped segments", () => {
     for (const prompt of ["$ ", "```bash\n"]) {
       const command = prompt + "export DB_PASSWORD=" + word + " && npm start";
       expect(redactSecrets(command)).toBe(command.replace(word, "[redacted]"));
+    }
+  }
+});
+
+test("quoted scripts preserve commands and URLs preserve query parameters", () => {
+  for (const line of [
+    "bash -c 'export PASSWORD=inert && echo done'",
+    'sh -c "PASSWORD=inert;echo done"',
+    'curl "https://example.test/?x=1&password=inert&mode=debug"',
+  ]) {
+    const command = "$ " + line;
+    expect(redactSecrets(command)).toBe(command.replace("inert", "[redacted]"));
+  }
+});
+
+test("shell comment punctuation never consumes the following command", () => {
+  for (const comment of ["# don't share", 'echo done # avoid "printing']) {
+    const script =
+      "```sh\r\n" + comment + " PASSWORD=inert\r\necho next\r\n```";
+    expect(redactSecrets(script)).toBe(script.replace("inert", "[redacted]"));
+  }
+});
+
+test("compact shell arrays preserve the closing parenthesis", () => {
+  for (const word of ["inert", "'inert'", '"inert"']) {
+    const command = "$ vars=(PASSWORD=" + word + ") && echo done";
+    expect(redactSecrets(command)).toBe(command.replace("inert", "[redacted]"));
+  }
+  expect(redactSecrets("$ PASSWORD=$(echo inert) && echo done")).toBe(
+    "$ PASSWORD=[redacted] && echo done",
+  );
+});
+
+test("compact shell commands preserve adjacent command boundaries", () => {
+  for (const separator of [";", "&&", "||", "|", "&"]) {
+    const command =
+      "true" + separator + "PASSWORD=inert-value" + separator + "echo done";
+    for (const example of ["$ " + command, "```sh\n" + command + "\n```"]) {
+      expect(redactSecrets(example)).toBe(
+        example.replace("inert-value", "[redacted]"),
+      );
     }
   }
 });
@@ -142,10 +221,19 @@ test("numeric passcodes are not public YAML settings", () => {
     "verification_code",
     "backup_code",
     "security_pin",
+    "verification code",
+    "one time pass code",
+    "2FA code",
+    "otp",
   ]) {
     const input = "password:\n  " + label + ": 123456";
     expect(redactSecrets(input)).toBe(input.replace("123456", "[redacted]"));
-    expect(redactData({ [label]: 123456 })).toEqual({ [label]: 0 });
+    const data = { [label]: 123456, count: 27, port: 8080 };
+    const safe = { ...data, [label]: 0 };
+    expect(redactData(data)).toEqual(safe);
+    expect(JSON.parse(redactSecrets(JSON.stringify(data)))).toEqual(safe);
+    for (const cut of label.matchAll(/ /g))
+      expect(hasCredentialContext(label.slice(0, cut.index + 1))).toBe(true);
   }
 });
 
