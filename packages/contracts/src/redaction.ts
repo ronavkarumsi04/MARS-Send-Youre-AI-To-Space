@@ -267,6 +267,10 @@ function hereDocLines(text: string) {
   const literal = new Set<number>();
   if (!text.includes("<<")) return literal;
   const delimiters: { marker: string; stripTabs: boolean }[] = [];
+  const redirect =
+    /(?<!<)<<-?[ \t]*(?:"([^"]+)"|'([^']+)'|\\?([^\s<>&;|()]+))/y;
+  let quote = "";
+  let script = "";
   for (const line of text.matchAll(/^[^\r\n]*/gm)) {
     const pending = delimiters[0];
     if (pending) {
@@ -275,10 +279,31 @@ function hereDocLines(text: string) {
       else literal.add(line.index);
       continue;
     }
-    // Consume escaped characters and quoted arguments before looking for <<.
-    for (const match of line[0].matchAll(
-      /\\.|"(?:[^"\\]|\\.)*"|'[^']*'|(?<!<)<<-?[ \t]*(?:"([^"]+)"|'([^']+)'|\\?([^\s<>&;|()]+))/g,
-    )) {
+    // Quotes can span command lines; apostrophes in comments cannot close them.
+    const source = line[0];
+    if (shellFence.test(source)) quote = script = "";
+    for (let i = 0; i < source.length; i++) {
+      const ch = source.charAt(i);
+      if (ch === "\\" && quote !== "'") {
+        i++;
+        continue;
+      }
+      if (quote) {
+        if (ch === quote) quote = "";
+        continue;
+      }
+      if (ch === "'" || ch === '"') {
+        if (ch === script) script = "";
+        else if (!script && startsScript(source.slice(0, i))) script = ch;
+        else quote = ch;
+        continue;
+      }
+      if (ch === "#" && (!i || /[\s;&|()]/.test(source.charAt(i - 1)))) break;
+      if (ch !== "<") continue;
+      redirect.lastIndex = i;
+      const match = redirect.exec(source);
+      if (!match) continue;
+      i = redirect.lastIndex - 1;
       const marker = match[1] ?? match[2] ?? match[3];
       if (marker)
         delimiters.push({ marker, stripTabs: match[0].startsWith("<<-") });
@@ -311,6 +336,16 @@ function maskBlock(text: string) {
   for (let match = fields.exec(text); match; match = fields.exec(text)) {
     const [raw, prefix, value] = match;
     if (!prefix) {
+      // A quoted shell argument or password fragment is not a JSON value.
+      let before = match.index - 1;
+      while (before >= 0 && /\s/.test(text.charAt(before))) before--;
+      if (
+        (before >= 0 && !":[,".includes(text.charAt(before))) ||
+        (tailBoundary && !/[\r\n]/.test(text.slice(cursor, match.index)))
+      ) {
+        fields.lastIndex = match.index + 1;
+        continue;
+      }
       try {
         const decoded: string = JSON.parse(raw);
         const safe = maskAssignments(decoded);

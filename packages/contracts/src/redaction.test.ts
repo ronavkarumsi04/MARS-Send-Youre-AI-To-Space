@@ -84,6 +84,58 @@ test("display redaction covers provider tokens, headers, assignments and opaque 
   }
 });
 
+test("a quoted newline escape does not split an unquoted password", () => {
+  for (const value of [
+    'first"opaque-canary\\n"last',
+    'first "opaque-canary\\r\\n" last',
+    'first,"opaque-canary\\n"last',
+  ]) {
+    const input = "PASSWORD=" + value + "\nMODE=debug";
+    const safe = "PASSWORD=[redacted]\nMODE=debug";
+    expect(redactSecrets(input)).toBe(safe);
+    expect(JSON.parse(redactSecrets(JSON.stringify({ diff: input })))).toEqual({
+      diff: safe,
+    });
+  }
+});
+
+test("heredocs after a multiline quoted argument protect the entire value", () => {
+  for (const quote of ["'", '"']) {
+    const nested =
+      "~~~bash\nbash -c " +
+      quote +
+      "cat <<EOF\nPASSWORD=first opaque-canary\nEOF\n" +
+      quote +
+      "\n~~~";
+    expect(redactSecrets(nested)).toBe(
+      nested.replace("first opaque-canary", "[redacted]"),
+    );
+    const input = [
+      "~~~bash",
+      "echo " + quote + "hello",
+      "world" + quote + " <<EOF # don't echo " + quote,
+      "PASSWORD=first opaque-canary",
+      "EOF",
+      "PASSWORD=other && echo done",
+      "~~~",
+    ].join("\n");
+    expect(redactSecrets(input)).toBe(
+      input
+        .replace("first opaque-canary", "[redacted]")
+        .replace("other", "[redacted]"),
+    );
+  }
+});
+
+test("newline escapes in quoted scripts retain shell command boundaries", () => {
+  for (const command of [
+    "$ bash -c \"PASSWORD=inert && printf 'done\\n'\"",
+    "$ sh -ce \"export DB_PASSWORD=inert; printf 'done\\r\\n'\"",
+  ]) {
+    expect(redactSecrets(command)).toBe(command.replace("inert", "[redacted]"));
+  }
+});
+
 test("printing a quoted here-document marker does not open a body", () => {
   for (const marker of ['"<<EOF"', "'<<EOF'", '"foo <<EOF bar"', "\\<\\<EOF"]) {
     const input = `~~~bash\necho ${marker}\nPASSWORD=inert && echo done\n~~~`;
