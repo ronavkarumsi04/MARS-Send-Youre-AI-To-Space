@@ -39,7 +39,16 @@ export function renderCodeDiff(
     context: 3,
     headerOptions: OMIT_HEADERS,
   });
-  const lines = before === after ? [] : patch.split(/\r?\n/).slice(0, -1);
+  const showCR =
+    patch.includes("\r") &&
+    [before, after].some((text) => /(?<!\r)\n|\r(?!\n)/.test(text));
+  const lines =
+    before === after
+      ? []
+      : patch
+          .replaceAll("\r", showCR ? "␍" : "")
+          .split("\n")
+          .slice(0, -1);
   return h(
     doc,
     "div",
@@ -58,6 +67,9 @@ export function renderCodeDiff(
     lines.length
       ? diffBlock(doc, file, lines)
       : h(doc, "p", { class: "gen-note" }, "No changes"),
+    showCR
+      ? h(doc, "p", { class: "gen-note" }, "␍ marks a carriage return.")
+      : null,
   );
 }
 

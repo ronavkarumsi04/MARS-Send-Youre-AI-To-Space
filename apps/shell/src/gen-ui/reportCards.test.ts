@@ -61,6 +61,17 @@ test("CodeDiff counts literal +++ and --- lines inside hunks as changes", () => 
   expect(findAll(root, (el) => el.tagName === "SCRIPT")).toHaveLength(0);
 });
 
+test("CodeDiff makes a change in line endings visible in either direction", () => {
+  for (const [before, after, expected] of [
+    ["a\r\n", "a\n", "-a␍\n+a\n"],
+    ["a\n", "a\r\n", "-a\n+a␍\n"],
+  ] as const) {
+    const root = render(block("CodeDiff", { file: "f", before, after }));
+    expect(root.textContent).toContain(expected);
+    expect(root.textContent).toContain("␍ marks a carriage return");
+  }
+});
+
 test("CodeDiff preserves blank lines, empty sides and final newline markers", () => {
   for (const [before, after, expected] of [
     ["", "  x\n\n", "+  x\n+\n"],
