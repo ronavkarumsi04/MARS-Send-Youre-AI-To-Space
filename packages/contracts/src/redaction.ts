@@ -21,8 +21,10 @@ const pendingCredential = new RegExp(
 export function hasCredentialContext(prefix: string) {
   return pendingCredential.test(prefix);
 }
+// A credential may wrap to the next line, but not into another setting.
+const notNextSetting = String.raw`(?![ \t]*[\r\n]\s*(?:export[ \t]+)?[a-z_][\w.-]*[ \t]*(?:=[ \t]*[^=\s]|:[ \t]))`;
 const assignment = new RegExp(
-  String.raw`((?:(?:\b|_)(?!cookie:)${field}["']?[*_]{0,2}\s*[:=][*_]{0,2}|[?&](?:key|sig|signature)=|--${field}\s)\s*)(\\"(?:[^"\\]|\\[^"])*(?:\\"|$)|"(?:[^"\\]|\\.)*(?:"|$)|'[^']*(?:'|$)|(?:(?:Bearer|Basic|Token)\s+)?(?:\[redacted\]|[^\s"'&,;<>}]+))`,
+  String.raw`((?:(?:\b|_)(?!cookie:)${field}["']?[*_]{0,2}\s*[:=][*_]{0,2}${notNextSetting}|[?&](?:key|sig|signature)=|--${field}\s)\s*)(\\"(?:[^"\\]|\\[^"])*(?:\\"|$)|"(?:[^"\\]|\\.)*(?:"|$)|'[^']*(?:'|$)|(?:(?:Bearer|Basic|Token)\s+)?(?:\[redacted\]|[^\s"'&,;<>}]+))`,
   "gi",
 );
 const negatedStatus =

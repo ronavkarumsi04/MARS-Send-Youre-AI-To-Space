@@ -72,6 +72,16 @@ test("display redaction covers provider tokens, headers, assignments and opaque 
   }
 });
 
+test("an empty credential does not consume the next setting", () => {
+  for (const text of ["PASSWORD=\nMODE=debug", "password: \r\n  port: 443"]) {
+    expect(redactSecrets(text)).toBe(text);
+  }
+  expect(redactSecrets("PASSWORD=\nTOKEN=fixture-canary\nMODE=debug")).toBe(
+    "PASSWORD=\nTOKEN=[redacted]\nMODE=debug",
+  );
+  expect(redactSecrets("Password:\n  fixture-canary")).not.toContain("canary");
+});
+
 test("complete cookie headers and PEM blocks are scrubbed before field matching", () => {
   const cookie = 'Cookie: id="opaque-canary"; second=more-canary';
   const curl = "curl -H'Cookie:' https://example.test";
