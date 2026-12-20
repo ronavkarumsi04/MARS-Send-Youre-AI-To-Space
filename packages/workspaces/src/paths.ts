@@ -63,8 +63,7 @@ export function workspacePathKey(
 ): string {
   if (platform !== "win32") return path;
   // NTFS upcases individual UTF-16 units, never expanding a name (ß ≠ ss).
-  const upper = path.toUpperCase();
-  if (upper.length === path.length) return upper;
+  if (/^[\x20-\x7e]*$/.test(path)) return path.toUpperCase();
   return path
     .split("")
     .map((unit) => {

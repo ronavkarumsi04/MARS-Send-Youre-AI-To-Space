@@ -93,6 +93,7 @@ test("host comparison keys fold Windows case but not POSIX case", () => {
   for (const [left, right] of [
     ["İ", "i\u0307"],
     ["ß", "ss"],
+    ["\u{10400}", "\u{10428}"],
   ] as const) {
     expect(workspacePathKey(left, "win32")).not.toBe(
       workspacePathKey(right, "win32"),
