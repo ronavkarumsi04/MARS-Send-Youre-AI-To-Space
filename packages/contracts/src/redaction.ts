@@ -21,7 +21,7 @@ export function hasCredentialContext(prefix: string) {
   return pendingCredential.test(prefix);
 }
 const assignment = new RegExp(
-  String.raw`((?:(?:\b|_)${field}["']?\s*[:=]|[?&](?:key|sig|signature)=|--${field}\s)\s*)("(?:[^"\\]|\\.)*(?:"|$)|'[^']*(?:'|$)|(?:(?:Bearer|Basic|Token)\s+)?(?:\[redacted\]|[^\s"'&,;<>}]+))`,
+  String.raw`((?:(?:\b|_)${field}["']?\s*[:=]|[?&](?:key|sig|signature)=|--${field}\s)\s*)(\\"(?:[^"\\]|\\[^"])*(?:\\"|$)|"(?:[^"\\]|\\.)*(?:"|$)|'[^']*(?:'|$)|(?:(?:Bearer|Basic|Token)\s+)?(?:\[redacted\]|[^\s"'&,;<>}]+))`,
   "gi",
 );
 
@@ -52,11 +52,7 @@ export function redactSecrets(
     .replace(/(https?:\/\/)[^/\s@]+@/gi, "$1[redacted]@")
     .replace(/(\bcookie:\s*)[^\r\n"']+/gi, "$1[redacted]")
     .replace(assignment, (_match, prefix: string, value: string) => {
-      const quote = value.startsWith('"')
-        ? '"'
-        : value.startsWith("'")
-          ? "'"
-          : "";
+      const quote = /^(?:\\"|["'])/.exec(value)?.[0] ?? "";
       return prefix + quote + MASK + quote;
     })
     .replace(

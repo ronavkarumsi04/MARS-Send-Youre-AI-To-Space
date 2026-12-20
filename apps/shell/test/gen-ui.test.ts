@@ -130,6 +130,16 @@ test("Gen UI scrubs streamed Markdown, decoded cards and malformed raw fallbacks
   expect(root.textContent).toContain("after");
 });
 
+test("quoted credentials in a diff keep the card interactive", () => {
+  const { renderer, root } = harness();
+  const diff = '+password = "example-canary"\n+keep';
+  renderer.append(block("DiffViewer", "quoted", { file: "ok.ts", diff }), true);
+  expect(root.textContent).not.toContain("example-canary");
+  expect(root.textContent).toContain("keep");
+  expect(root.textContent).toContain("Accept");
+  expect(root.textContent).not.toContain("View Raw Data");
+});
+
 test("streams Markdown and multiple inline cards at arbitrary token boundaries", () => {
   const { renderer, root, one, all } = harness();
   const parts = [
