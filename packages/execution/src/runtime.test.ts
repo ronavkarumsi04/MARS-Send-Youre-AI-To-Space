@@ -1541,6 +1541,83 @@ test("cancellation aborts the provider request, stops workspace execution and fo
   }
 }, 30000);
 
+test("an oversized command result is compacted for dispatch without rewriting the journal", async () => {
+  const f = await fixture(16_000);
+  const requests: Record<string, unknown>[] = [];
+  const task = { ...f.task, budget: { ...f.task.budget, max_tokens: 100_000 } };
+  try {
+    const session = await f.open({
+      task,
+      approvals: { read: false, write: false, execute: true },
+      tools: {
+        ...f.tools,
+        execute: async () => ({
+          exit_code: 1,
+          stdout: `${"building\n".repeat(5000)}journal-only-marker\n${"running\n".repeat(2000)}`,
+          stderr: `(fail) invoice replay at ${f.cwd}/test.ts`,
+        }),
+      },
+      fetch: async (_url, init) => {
+        requests.push(JSON.parse(String(init?.body)));
+        return requests.length === 1
+          ? sse(
+              {
+                tool_calls: [
+                  {
+                    index: 0,
+                    id: "check",
+                    type: "function",
+                    function: {
+                      name: "mars_execute",
+                      arguments: JSON.stringify({ argv: ["bun", "test"] }),
+                    },
+                  },
+                ],
+              },
+              "tool_calls",
+            )
+          : sse({ content: "The test failed." });
+      },
+    });
+    const result = await session.run(f.task.request);
+    expect(result.status).toBe("completed");
+    expect(requests).toHaveLength(2);
+    const wire = JSON.stringify(requests[1]);
+    expect(wire).toContain(f.task.request);
+    expect(wire).toContain(
+      `(fail) invoice replay at ${WORKSPACE_PLACEHOLDER}/test.ts`,
+    );
+    expect(wire).not.toContain(f.cwd);
+    expect(wire).not.toContain("journal-only-marker");
+    expect(JSON.stringify(session.journalSnapshot())).toContain(
+      "journal-only-marker",
+    );
+    expect(result.usage.reserved_tokens).toBeLessThan(32_000);
+    await session.dispose();
+    const resumed = await f.open({
+      task,
+      sessionFile: session.journalPath,
+      approvals: { read: false, write: false, execute: true },
+      fetch: async (_url, init) => {
+        requests.push(JSON.parse(String(init?.body)));
+        return sse({ content: "Investigating." });
+      },
+    });
+    const next = await resumed.run("Investigate without changing the tests.");
+    expect(next.status).toBe("completed");
+    const replay = JSON.stringify(requests[2]);
+    expect(replay).toContain(f.task.request);
+    expect(replay).toContain("Investigate without changing the tests.");
+    expect(replay).toContain("(fail) invoice replay");
+    expect(replay).not.toContain("journal-only-marker");
+    expect(next.usage.reserved_tokens).toBeGreaterThan(
+      result.usage.reserved_tokens,
+    );
+  } finally {
+    await f.cleanup();
+  }
+}, 30000);
+
 test("pre-dispatch reservation and persistence failure fail closed without provider calls", async () => {
   const f = await fixture();
   let calls = 0;

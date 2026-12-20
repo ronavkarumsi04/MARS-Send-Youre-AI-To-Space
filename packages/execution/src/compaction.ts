@@ -1,0 +1,228 @@
+import type { ChatMessage, ChatRequest } from "@mars/contracts";
+
+type Assistant = Extract<ChatMessage, { role: "assistant" }>;
+type Tool = Extract<ChatMessage, { role: "tool" }>;
+
+export function jsonBytes(value: unknown): number {
+  return Buffer.byteLength(JSON.stringify(value));
+}
+
+function text(message: ChatMessage) {
+  const content = message.content;
+  return typeof content === "string"
+    ? content
+    : (content?.map((part) => part.text).join("") ?? "");
+}
+
+function excerpt(value: string, limit: number) {
+  if (value.length <= limit) return value;
+  const half = Math.floor(limit / 2);
+  return `${value.slice(0, half)} … ${value.slice(-half)}`.replace(
+    /\p{Surrogate}/gu,
+    "",
+  );
+}
+
+const diagnostic =
+  /\b(?:fail(?:ed|ure|ures)?|error|assertionerror|not ok)\b|[✗✕×]/i;
+
+function commandOutput(content: string) {
+  try {
+    const { exit_code, stdout, stderr } = JSON.parse(content);
+    if (
+      typeof exit_code === "number" &&
+      typeof stdout === "string" &&
+      typeof stderr === "string"
+    )
+      return { exit_code, stdout, stderr };
+  } catch {
+    // Tool refusals and interrupted calls can be plain text.
+  }
+}
+
+function toolPreview(
+  result: Tool,
+  output: ReturnType<typeof commandOutput>,
+): Tool {
+  const content = text(result);
+  if (content.length <= 640) return result;
+  if (output) {
+    const { exit_code, stdout, stderr } = output;
+    const diagnostics = [...stderr.split("\n"), ...stdout.split("\n")]
+      .filter((line) => diagnostic.test(line))
+      .slice(0, 6)
+      .map((line) => excerpt(line, 180));
+    return {
+      ...result,
+      content: JSON.stringify({
+        exit_code,
+        compacted: true,
+        diagnostics,
+        stderr: excerpt(stderr, 180),
+        stdout: excerpt(stdout, 180),
+      }),
+    };
+  }
+  return {
+    ...result,
+    content: `[compacted tool output; re-read before editing]\n${excerpt(content, 400)}`,
+  };
+}
+
+const decision =
+  /\b(?:decisions?|decided|chose|chosen|agreed|settled on|instead of|rather than|(?:we|I)(?:'ll| will) (?:use|keep)|must|do not)\b/i;
+
+function assistantNote(message: Assistant) {
+  const lines = text(message)
+    .split("\n")
+    .filter((line) => decision.test(line))
+    .slice(-3);
+  const paths: string[] = [];
+  let edited = false;
+  for (const { name, arguments: args } of message.tool_calls ?? []) {
+    if (name === "mars_apply_patch" && typeof args.patch === "string") {
+      for (const match of args.patch.matchAll(
+        /^\*\*\* (?:Add File|Delete File|Update File|Move to): (.+)$/gm,
+      )) {
+        paths.push(match[1] ?? "");
+      }
+      edited = true;
+    } else if (
+      typeof args.path === "string" &&
+      /^mars_(?:read|edit|write|replace|delete|grep)$/.test(name)
+    ) {
+      paths.push(args.path);
+      if (name !== "mars_read" && name !== "mars_grep") edited = true;
+    }
+  }
+  const content = lines.map((line) => excerpt(line.trim(), 320));
+  if (paths.length)
+    content.push(
+      `Tool targets (not proof of success): ${JSON.stringify(paths.slice(0, 8))}`,
+    );
+  if (!content.length) return;
+  return {
+    kind: lines.length ? "decision" : edited ? "edit" : "read",
+    message: {
+      role: "assistant",
+      content: `[Compacted assistant history]\n${content.join("\n")}`,
+    } satisfies Assistant,
+  };
+}
+
+interface Exchange {
+  original: ChatMessage[];
+  selected?: ChatMessage[];
+  preview?: ChatMessage[];
+  note?: ReturnType<typeof assistantNote>;
+  superseded?: boolean;
+  failed?: boolean;
+}
+
+// Keep a parallel call and all its results together, even if results arrive
+// out of order. Never move a tool response into a higher-authority message.
+function exchanges(messages: ChatMessage[]): Exchange[] {
+  const groups: Exchange[] = [];
+  for (const message of messages) {
+    const last = groups.at(-1);
+    if (message.role === "tool" && last?.original[0]?.role === "assistant")
+      last.original.push(message);
+    else groups.push({ original: [message] });
+  }
+  return groups;
+}
+
+function prepareHistory(newestFirst: Exchange[]) {
+  const seenNotes = new Set<string>();
+  const seenCommands = new Set<string>();
+  for (const group of newestFirst) {
+    const [first, ...results] = group.original;
+    if (first?.role !== "assistant") continue;
+    const note = assistantNote(first);
+    if (note && !seenNotes.has(note.message.content)) {
+      seenNotes.add(note.message.content);
+      group.note = note;
+    }
+    const commands = new Map<string, string>();
+    for (const call of first.tool_calls ?? []) {
+      if (call.name === "mars_execute")
+        commands.set(call.id, JSON.stringify(call.arguments.argv));
+    }
+    if (!commands.size && group !== newestFirst[0]) continue;
+    group.superseded =
+      commands.size > 0 &&
+      [...commands.values()].every((key) => seenCommands.has(key));
+    if (group.superseded) continue;
+    group.preview = [first];
+    for (const result of results) {
+      if (result.role !== "tool") continue;
+      const key = commands.get(result.tool_call_id);
+      const output = key ? commandOutput(text(result)) : undefined;
+      if (key && !seenCommands.has(key) && output && output.exit_code !== 0)
+        group.failed = true;
+      group.preview.push(toolPreview(result, output));
+    }
+    for (const key of commands.values()) seenCommands.add(key);
+  }
+}
+
+function cost(messages: ChatMessage[]) {
+  // In a non-empty messages array each entry adds its JSON and one comma,
+  // except the first (accounted for once in the empty envelope).
+  return jsonBytes(messages) - 1;
+}
+
+/** A request-only projection. The journal remains the source on every turn. */
+export function compactRequest(
+  request: ChatRequest,
+  maxBytes: number,
+  fullBytes = jsonBytes(request),
+): ChatRequest | undefined {
+  if (fullBytes <= maxBytes) return request;
+  const groups = exchanges(request.messages);
+  let remaining = maxBytes - jsonBytes({ ...request, messages: [] }) + 1;
+  function select(group: Exchange, messages: ChatMessage[]) {
+    if (group.selected === messages) return true;
+    const delta = cost(messages) - (group.selected ? cost(group.selected) : 0);
+    if (delta > remaining) return false;
+    group.selected = messages;
+    remaining -= delta;
+    return true;
+  }
+  // Never summarize away instructions, including steering and approvals.
+  for (const group of groups) {
+    const first = group.original[0];
+    if (first?.role !== "assistant" && !select(group, group.original)) return;
+  }
+
+  const newestFirst = groups.toReversed();
+  prepareHistory(newestFirst);
+  const latest = newestFirst[0];
+  if (latest?.preview && !select(latest, latest.preview)) return;
+
+  // Don't let successful commands crowd out failures or decisions.
+  for (const group of newestFirst) {
+    if (group.preview && group.failed) select(group, group.preview);
+  }
+  for (const kind of ["decision", "edit"]) {
+    for (const group of newestFirst) {
+      if (group.note?.kind === kind && !group.selected)
+        select(group, [group.note.message]);
+    }
+  }
+  for (const group of newestFirst) {
+    if (group.superseded) continue;
+    if (!select(group, group.original)) {
+      if (group.preview) select(group, group.preview);
+      break;
+    }
+  }
+  let reads = 0;
+  for (const group of newestFirst) {
+    if (group.note?.kind !== "read" || group.selected) continue;
+    if (select(group, [group.note.message])) reads++;
+    if (reads >= 8) break;
+  }
+  const messages = groups.flatMap((group) => group.selected ?? []);
+  return messages.length ? { ...request, messages } : undefined;
+}
