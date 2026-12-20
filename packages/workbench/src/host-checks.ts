@@ -11,7 +11,12 @@ import {
   isInsideOrEqual,
   resolveForSafety,
 } from "@mars/contracts/path-containment";
-import type { SandboxReadonlyMount } from "@mars/workspaces";
+import {
+  type SandboxReadonlyMount,
+  workspaceExclusionMatcher,
+  workspacePathKey,
+  workspacePathsOverlap,
+} from "@mars/workspaces";
 import { z } from "zod";
 
 const relativePath = z
@@ -194,11 +199,8 @@ export async function resolveHostCheck(
   const readonlyMounts = await Promise.all(
     definition.readonly_mounts.map(async (entry) => {
       if (
-        definition.protected_files.some(
-          (file) =>
-            file.path === entry.path ||
-            file.path.startsWith(`${entry.path}/`) ||
-            entry.path.startsWith(`${file.path}/`),
+        definition.protected_files.some((file) =>
+          workspacePathsOverlap(file.path, entry.path),
         )
       ) {
         throw new Error(
@@ -246,14 +248,17 @@ export async function resolveHostCheck(
 export function checkOwnsPath(
   definition: HostCheckDefinition,
   path: string,
+  platform = process.platform,
 ): boolean {
+  const key = workspacePathKey(path, platform);
   return (
-    definition.protected_files.some((entry) => entry.path === path) ||
-    definition.readonly_mounts.some(
-      (entry) => entry.path === path || path.startsWith(`${entry.path}/`),
+    definition.protected_files.some(
+      (entry) => workspacePathKey(entry.path, platform) === key,
     ) ||
-    definition.exclude_paths.some((rule) =>
-      rule.endsWith("/") ? path.startsWith(rule) : path === rule,
-    )
+    definition.readonly_mounts.some((entry) => {
+      const mount = workspacePathKey(entry.path, platform);
+      return mount === key || key.startsWith(`${mount}/`);
+    }) ||
+    workspaceExclusionMatcher(definition.exclude_paths, platform)(path)
   );
 }

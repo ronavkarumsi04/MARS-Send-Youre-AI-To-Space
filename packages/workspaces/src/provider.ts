@@ -14,7 +14,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import {
   type ArtifactRef,
   ArtifactRefSchema,
@@ -27,6 +27,7 @@ import {
 } from "@mars/contracts";
 import { sha256 } from "@mars/contracts/canonical";
 import { isInsideOrEqual } from "@mars/contracts/path-containment";
+import { ensurePrivateStateDirectory } from "@mars/contracts/private-state";
 import { z } from "zod";
 import { createWorkspaceDiff } from "./diff";
 import { isSafeDockerWorkspacePath } from "./docker-host";
@@ -40,7 +41,14 @@ import {
   WorkspaceNotFoundError,
   WorkspacePolicyError,
 } from "./errors";
-import { resolveSafePath, validateRelativePath } from "./paths";
+import {
+  isAbsoluteHostPath,
+  resolveSafePath,
+  validateRelativePath,
+  workspaceExclusionMatcher,
+  workspacePathKey,
+  workspacePathsOverlap,
+} from "./paths";
 import { isSafeReadonlyMountTarget, isValidArgv } from "./sandbox";
 import { searchWorkspaceTree } from "./search";
 import {
@@ -165,7 +173,10 @@ interface ResolvedProviderOptions {
 async function resolveProviderOptions(
   options: LocalWorkspaceProviderOptions,
 ): Promise<ResolvedProviderOptions> {
-  if (!isAbsolute(options.rootDir) || !isAbsolute(options.sourceRoot)) {
+  if (
+    !isAbsoluteHostPath(options.rootDir) ||
+    !isAbsoluteHostPath(options.sourceRoot)
+  ) {
     throw new WorkspacePolicyError(
       "rootDir and sourceRoot must be absolute paths",
     );
@@ -181,8 +192,39 @@ async function resolveProviderOptions(
       "rootDir and sourceRoot must not contain one another",
     );
   }
-  await mkdir(requestedRoot, { recursive: true, mode: 0o700 });
+  if (process.platform === "win32") {
+    // TEMP can contain 8.3 aliases. Use the long path for ACL validation,
+    // but never canonicalize a junction or symlink into a trusted root.
+    if (workspacePathKey(rootCandidate) !== workspacePathKey(requestedRoot)) {
+      for (
+        let path = requestedRoot;
+        path !== dirname(path);
+        path = dirname(path)
+      ) {
+        try {
+          if ((await lstat(path)).isSymbolicLink())
+            throw new WorkspacePolicyError("rootDir cannot contain links");
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        }
+      }
+    }
+    if (
+      !isAbsoluteHostPath(rootCandidate) ||
+      !(await ensurePrivateStateDirectory(rootCandidate))
+    ) {
+      throw new WorkspacePolicyError("rootDir must have a private Windows ACL");
+    }
+  } else {
+    await mkdir(requestedRoot, { recursive: true, mode: 0o700 });
+  }
   const rootDir = await realDirectory(options.rootDir, "rootDir");
+  if (
+    process.platform === "win32" &&
+    workspacePathKey(rootDir) !== workspacePathKey(rootCandidate)
+  ) {
+    throw new WorkspacePolicyError("rootDir changed during ACL validation");
+  }
   if (
     isInsideOrEqual(rootDir, sourceRoot) ||
     isInsideOrEqual(sourceRoot, rootDir)
@@ -191,7 +233,7 @@ async function resolveProviderOptions(
       "rootDir and sourceRoot must not contain one another",
     );
   }
-  await chmod(rootDir, 0o700);
+  if (process.platform !== "win32") await chmod(rootDir, 0o700);
   if (options.sandbox && !isSafeDockerWorkspacePath(rootDir)) {
     throw new WorkspacePolicyError(
       "rootDir contains characters unsafe for Docker mount arguments",
@@ -222,6 +264,19 @@ async function resolveProviderOptions(
     );
   }
   return { sourceRoot, rootDir, providerId, limits, extraIgnores };
+}
+
+async function privateScratchDirectory(prefix: string): Promise<string> {
+  if (process.platform !== "win32") return mkdtemp(join(tmpdir(), prefix));
+  // A shared Windows TEMP may grant other users access through inheritance.
+  const parent = await realpath(tmpdir());
+  const path = join(parent, prefix + newToken());
+  if (!isAbsoluteHostPath(path) || !(await ensurePrivateStateDirectory(path))) {
+    throw new WorkspacePolicyError(
+      "Scratch directory requires a private Windows ACL",
+    );
+  }
+  return path;
 }
 
 export async function createLocalWorkspaceProvider(
@@ -915,7 +970,10 @@ export async function createLocalWorkspaceProvider(
           throw new WorkspacePolicyError("executable must be a boolean");
         }
         const currentSnapshot = await treeSnapshot(current, true, false);
-        const prior = currentSnapshot.files.find((file) => file.path === path);
+        const key = workspacePathKey(path);
+        const prior = currentSnapshot.files.find(
+          (file) => workspacePathKey(file.path) === key,
+        );
         const fileCount = currentSnapshot.files.length + (prior ? 0 : 1);
         const totalBytes =
           currentSnapshot.totalBytes - (prior?.size ?? 0) + data.byteLength;
@@ -945,7 +1003,7 @@ export async function createLocalWorkspaceProvider(
           await handle.writeFile(data);
           await options.testHooks?.writePhase?.("before-sync");
           await handle.sync();
-          await handle.chmod(mode);
+          if (process.platform !== "win32") await handle.chmod(mode);
           await handle.close();
           handle = undefined;
         } catch (error) {
@@ -1012,11 +1070,8 @@ export async function createLocalWorkspaceProvider(
           if (!isSafeDockerWorkspacePath(mount.source))
             throw new WorkspacePolicyError("Invalid readonly mount source");
           if (
-            seenMountTargets.some(
-              (existing) =>
-                existing === mount.target ||
-                existing.startsWith(`${mount.target}/`) ||
-                mount.target.startsWith(`${existing}/`),
+            seenMountTargets.some((existing) =>
+              workspacePathsOverlap(existing, mount.target),
             )
           )
             throw new WorkspacePolicyError(
@@ -1039,11 +1094,7 @@ export async function createLocalWorkspaceProvider(
                 limits,
                 extraIgnores,
               );
-              return (
-                overlayPath === mount.target ||
-                overlayPath.startsWith(`${mount.target}/`) ||
-                mount.target.startsWith(`${overlayPath}/`)
-              );
+              return workspacePathsOverlap(overlayPath, mount.target);
             })
           )
             throw new WorkspacePolicyError(
@@ -1066,7 +1117,7 @@ export async function createLocalWorkspaceProvider(
         }
         // The copy holds only snapshot files (ignored secrets never leave the
         // candidate) and lives outside every workspace tree.
-        const copy = await mkdtemp(join(tmpdir(), "mars-check-"));
+        const copy = await privateScratchDirectory("mars-check-");
         try {
           const place = async (
             path: string,
@@ -1081,10 +1132,7 @@ export async function createLocalWorkspaceProvider(
             await rm(target, { force: true });
             await writeFile(target, data, { mode });
           };
-          const excluded = (path: string) =>
-            (request.exclude ?? []).some((rule) =>
-              rule.endsWith("/") ? path.startsWith(rule) : path === rule,
-            );
+          const excluded = workspaceExclusionMatcher(request.exclude ?? []);
           for (const file of snapshot.files)
             if (file.data && !excluded(file.path))
               await place(file.path, file.data, file.mode);
@@ -1176,7 +1224,7 @@ export async function createLocalWorkspaceProvider(
           })),
           ...binary.map((path) => ({ path, reason: "binary content" })),
         ];
-        const scratch = await mkdtemp(join(tmpdir(), "mars-export-"));
+        const scratch = await privateScratchDirectory("mars-export-");
         const roundTrip = async (): Promise<{
           status: "passed" | "failed" | "unavailable";
           reason: string | null;
@@ -1193,7 +1241,7 @@ export async function createLocalWorkspaceProvider(
             const target = join(tree, file.path);
             await mkdir(dirname(target), { recursive: true });
             await writeFile(target, file.data, { mode: file.mode });
-            await chmod(target, file.mode);
+            if (process.platform !== "win32") await chmod(target, file.mode);
           }
           if (patch.byteLength > 0) {
             const patchFile = join(scratch, "candidate.patch");
@@ -1251,7 +1299,7 @@ export async function createLocalWorkspaceProvider(
           const proof = await roundTrip();
           const destination = exportOptions?.destination;
           const destinationRoot =
-            destination && isAbsolute(destination)
+            destination && isAbsoluteHostPath(destination)
               ? await realDirectory(destination, "Patch destination").catch(
                   () => null,
                 )
@@ -1737,7 +1785,8 @@ async function resolveWorkspaceTree(
       }
     }
     const resolved = await realpath(tree);
-    if (resolved !== tree) throw new IntegrityError("workspace state lost");
+    if (workspacePathKey(resolved) !== workspacePathKey(tree))
+      throw new IntegrityError("workspace state lost");
     return resolved;
   } catch (error) {
     if (error instanceof IntegrityError) throw error;
@@ -2132,9 +2181,10 @@ function validateManifestPaths(
         { cause: error },
       );
     }
-    if (dirs.has(directory))
+    const key = workspacePathKey(directory);
+    if (dirs.has(key))
       throw new IntegrityError("Checkpoint contains duplicate directories");
-    dirs.add(directory);
+    dirs.add(key);
   }
   for (let index = 1; index < manifest.directories.length; index += 1) {
     const previous = manifest.directories[index - 1];
@@ -2151,12 +2201,13 @@ function validateManifestPaths(
         cause: error,
       });
     }
-    if (files.has(file.path) || dirs.has(file.path)) {
+    const key = workspacePathKey(file.path);
+    if (files.has(key) || dirs.has(key)) {
       throw new IntegrityError(
         "Checkpoint contains duplicate or conflicting paths",
       );
     }
-    files.set(file.path, file);
+    files.set(key, file);
     if (file.blob.byte_length > limits.maxFileBytes) {
       throw new IntegrityError("Checkpoint file exceeds maxFileBytes");
     }

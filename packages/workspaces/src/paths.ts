@@ -1,13 +1,14 @@
 import { lstat } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
-import { isSecretPath, relativePathProblem } from "@mars/contracts";
+import { join, posix, win32 } from "node:path";
+import {
+  hasUnsupportedPathCharacters,
+  isSecretPath,
+  relativePathProblem,
+} from "@mars/contracts";
 import { WorkspacePolicyError } from "./errors";
 import type { WorkspaceLimits } from "./tree";
 
-export {
-  hasUnsupportedPathCharacters,
-  isSecretPath as isSecret,
-} from "@mars/contracts";
+export { isSecretPath as isSecret } from "@mars/contracts";
 
 export const ignoredNames = new Set([
   ".git",
@@ -24,6 +25,88 @@ export const ignoredNames = new Set([
   ".gradle",
   ".terraform",
 ]);
+
+// Win32 aliases device names even with extensions or spaces before the dot.
+const windowsDevice =
+  /^(?:con|conin\$|conout\$|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]) *(?:\.|$)/i;
+
+function isWindowsSegment(segment: string): boolean {
+  return !/[<>:"|?*]|[. ]$/.test(segment) && !windowsDevice.test(segment);
+}
+
+export function isAbsoluteHostPath(
+  path: string,
+  platform = process.platform,
+): boolean {
+  if (platform !== "win32") return posix.isAbsolute(path);
+  // win32.isAbsolute also accepts current-drive roots and device namespaces.
+  return (
+    /^[A-Za-z]:[\\/]/.test(path) &&
+    !hasUnsupportedPathCharacters(path) &&
+    path.slice(3).split(/[\\/]/).every(isWindowsSegment)
+  );
+}
+
+export function isSupportedWorkspacePath(
+  path: string,
+  platform = process.platform,
+): boolean {
+  return (
+    relativePathProblem(path) === null &&
+    (platform !== "win32" || path.split("/").every(isWindowsSegment))
+  );
+}
+
+export function workspacePathKey(
+  path: string,
+  platform = process.platform,
+): string {
+  if (platform !== "win32") return path;
+  // NTFS upcases individual UTF-16 units, never expanding a name (ß ≠ ss).
+  if (/^[\x20-\x7e]*$/.test(path)) return path.toUpperCase();
+  return path
+    .split("")
+    .map((unit) => {
+      const folded = unit.toUpperCase();
+      return folded.length === 1 ? folded : unit;
+    })
+    .join("");
+}
+
+export function workspacePathsOverlap(
+  left: string,
+  right: string,
+  platform = process.platform,
+): boolean {
+  const a = workspacePathKey(left, platform);
+  const b = workspacePathKey(right, platform);
+  return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+}
+
+export function workspaceExclusionMatcher(
+  patterns: readonly string[],
+  platform = process.platform,
+): (path: string) => boolean {
+  const rules = patterns.map((rule) => workspacePathKey(rule, platform));
+  return (path) => {
+    const key = workspacePathKey(path, platform);
+    return rules.some((rule) =>
+      rule.endsWith("/") ? key.startsWith(rule) : key === rule,
+    );
+  };
+}
+
+export function relativeWorkspacePath(
+  root: string,
+  candidate: string,
+  platform = process.platform,
+): string | null {
+  const paths = platform === "win32" ? win32 : posix;
+  const relative = paths.relative(root, candidate);
+  if (paths.isAbsolute(relative)) return null;
+  const path = relative.split(paths.sep).join("/");
+  return isSupportedWorkspacePath(path, platform) ? path : null;
+}
 
 export function isIgnored(
   path: string,
@@ -48,7 +131,7 @@ export function validateRelativePath(
   limits: WorkspaceLimits,
   extraIgnores: readonly string[] = [],
 ): string {
-  if (relativePathProblem(path) !== null) {
+  if (!isSupportedWorkspacePath(path)) {
     throw new WorkspacePolicyError("Invalid relative workspace path");
   }
   const segments = path.split("/");
@@ -68,7 +151,7 @@ export async function resolveSafePath(
   root: string,
   relativePath: string,
 ): Promise<string> {
-  if (!isAbsolute(root) || relativePathProblem(relativePath) !== null) {
+  if (!isAbsoluteHostPath(root) || !isSupportedWorkspacePath(relativePath)) {
     throw new WorkspacePolicyError("Invalid relative workspace path");
   }
   const segments = relativePath.split("/");
@@ -92,8 +175,6 @@ export async function resolveSafePath(
       throw error;
     }
   }
-  if (!isAbsolute(current))
-    throw new WorkspacePolicyError("Invalid workspace path");
   return current;
 }
 

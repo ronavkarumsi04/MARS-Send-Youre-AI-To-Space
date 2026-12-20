@@ -152,7 +152,7 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
 export interface VerificationHost {
   scope: Scope;
   store: DurableTaskStore;
-  workspace: Pick<WorkspaceHost, "reopen" | "read"> &
+  workspace: Pick<WorkspaceHost, "reopen" | "read" | "checkPathPlatform"> &
     Partial<Pick<WorkspaceHost, "diff">> & {
       runCheck?(
         context: RequestContext,
@@ -447,7 +447,7 @@ async function runHostTestCheck(
       `Host check ${check.check_id} changed since launch`,
     );
   const touched = (patch?.paths ?? []).filter((path) =>
-    checkOwnsPath(definition, path),
+    checkOwnsPath(definition, path, host.workspace.checkPathPlatform),
   );
   if (touched.length)
     return result(

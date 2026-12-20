@@ -738,6 +738,7 @@ export async function createWorkbenchService(
         ...(graphRoot ? [graphRoot] : []),
       ],
       workspace: {
+        checkPathPlatform: remoteProvider ? "linux" : process.platform,
         prepare: provider.prepare.bind(provider),
         read: provider.read.bind(provider),
         write: provider.write.bind(provider),

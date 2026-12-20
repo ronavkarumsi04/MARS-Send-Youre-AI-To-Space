@@ -6992,6 +6992,22 @@ const runHostCheckTask = async (
   return api.verification(context(), taskId);
 };
 
+test("host check ownership follows the check copy platform, not the workbench host", async () => {
+  for (const checkPathPlatform of ["linux", "win32"] as const) {
+    const { f, runs, host } = await hostCheckFixture();
+    const api = await host({ checkPathPlatform });
+    f.diffFiles = [
+      { path: "BUNFIG.toml", status: "added", patch: "+preload = []\n" },
+    ];
+    const view = await runHostCheckTask(f, api, "task", 0);
+    expect(view.state).toBe(
+      checkPathPlatform === "linux" ? "verified" : "failed",
+    );
+    expect(runs).toHaveLength(checkPathPlatform === "linux" ? 1 : 0);
+    await api.close();
+  }
+});
+
 test("host checks are advertised by id only and refused without execute approval, a sandbox, or a known id", async () => {
   const { f, host } = await hostCheckFixture();
   const api = await host();
