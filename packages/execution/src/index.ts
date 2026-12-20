@@ -11,6 +11,7 @@ export {
   DEFAULT_MAX_OUTPUT_TOKENS,
   DEFAULT_MODEL_REQUEST_TIMEOUT_MS,
   ExecutionLimitError,
+  executionFallbacks,
   type ModelFailureCode,
   maxOutputTokens,
   type SharedBudget,

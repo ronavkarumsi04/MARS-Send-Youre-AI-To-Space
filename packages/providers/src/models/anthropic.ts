@@ -253,7 +253,11 @@ export function createAnthropicAdapter(
           } else if (eventType === "content_block_start") {
             const index = typeof payload.index === "number" ? payload.index : 0;
             const block = asObject(payload.content_block);
-            if (block.type === "text" && typeof block.text === "string") {
+            if (
+              block.type === "text" &&
+              typeof block.text === "string" &&
+              block.text.length > 0
+            ) {
               content += block.text;
               emittedContent = true;
               yield { type: "text-delta", text: block.text };
@@ -268,7 +272,11 @@ export function createAnthropicAdapter(
           } else if (eventType === "content_block_delta") {
             const index = typeof payload.index === "number" ? payload.index : 0;
             const delta = asObject(payload.delta);
-            if (delta.type === "text_delta" && typeof delta.text === "string") {
+            if (
+              delta.type === "text_delta" &&
+              typeof delta.text === "string" &&
+              delta.text.length > 0
+            ) {
               content += delta.text;
               emittedContent = true;
               yield { type: "text-delta", text: delta.text };

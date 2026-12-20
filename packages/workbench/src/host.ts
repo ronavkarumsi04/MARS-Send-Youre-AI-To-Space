@@ -47,6 +47,7 @@ import { hasPrivateStateAccess } from "@mars/contracts/private-state";
 import {
   type EditFormatEvidence,
   EXECUTION_PACKAGE_VERSION,
+  executionFallbacks,
   initialRequestAllowance,
   MAX_RUNTIME_INSTRUCTION_LENGTH,
   type MarsEditFormat,
@@ -845,34 +846,41 @@ export async function createWorkbenchHost(
     }
     return false;
   };
-  const observe =
-    (taskId: string) =>
-    async (event: {
-      type: string;
-      session_id: string;
-      entry_id: string | null;
-      tool_name?: string;
-    }) => {
-      if (!event.entry_id) return;
-      await options.store.appendEvent(internalContext(options.scope), taskId, {
-        event_type: "execution.observed",
-        run_id: event.session_id,
-        producer: "@mars/execution",
-        versions: [
-          { component: "oh-my-pi", revision: EXECUTION_PACKAGE_VERSION },
-        ],
-        payload: {
-          upstream: {
-            runtime: "oh-my-pi",
-            package_version: EXECUTION_PACKAGE_VERSION,
-            session_id: event.session_id,
-            entry_ids: [event.entry_id],
-          },
-          kind: event.type,
-          ...(event.tool_name ? { summary: event.tool_name } : {}),
-        },
+  const observe = (taskId: string) => async (event: RuntimeObservation) => {
+    const target = event.fallback_model_id;
+    if (delegation && event.type === "model_fallback" && target) {
+      // Record the coordinator's alternate before it can delegate a review.
+      await withTaskModelLock(taskId, async () => {
+        const history = await loadTaskModels(taskId);
+        if (!history.models.includes(target))
+          await saveTaskModels(taskId, {
+            ...history,
+            models: [...history.models, target],
+          });
       });
-    };
+    }
+    if (!event.entry_id) return;
+    await options.store.appendEvent(internalContext(options.scope), taskId, {
+      event_type: "execution.observed",
+      run_id: event.session_id,
+      producer: "@mars/execution",
+      versions: [
+        { component: "oh-my-pi", revision: EXECUTION_PACKAGE_VERSION },
+      ],
+      payload: {
+        upstream: {
+          runtime: "oh-my-pi",
+          package_version: EXECUTION_PACKAGE_VERSION,
+          session_id: event.session_id,
+          entry_ids: [event.entry_id],
+        },
+        kind: event.type,
+        ...(event.summary || event.tool_name
+          ? { summary: event.summary ?? event.tool_name }
+          : {}),
+      },
+    });
+  };
   const runtimeResults = async (context: RequestContext, taskId: string) => {
     const queued = new Map<string, string>();
     const applied = new Set<string>();
@@ -2804,6 +2812,7 @@ export async function createWorkbenchHost(
     cwd: string;
     stateDir: string;
     modelId: string;
+    fallbackModelIds: string[];
     collaboration: FrozenCollaboration | undefined;
     provisionalDeadline: number;
   }) => {
@@ -2825,6 +2834,9 @@ export async function createWorkbenchHost(
       stateDir: launch.stateDir,
       registry: options.registry,
       modelId: launch.modelId,
+      ...(launch.fallbackModelIds.length
+        ? { fallbackModelIds: launch.fallbackModelIds }
+        : {}),
       approvals,
       botSessions: sessionTools(running, approvals, () => deadline),
       tools: toolsFor(
@@ -3438,6 +3450,10 @@ export async function createWorkbenchHost(
           throw new WorkbenchError("conflict");
       }
       const model = selectModel(modelId, needsTools);
+      const fallbackModelIds =
+        modelId === undefined
+          ? executionFallbacks(options.registry, model)
+          : [];
       if (
         (task.created_by_kind === "bot" ||
           task.requested_model_id !== undefined) &&
@@ -3542,6 +3558,7 @@ export async function createWorkbenchHost(
           cwd,
           stateDir,
           modelId: model.id,
+          fallbackModelIds,
           collaboration,
           provisionalDeadline,
         });
@@ -3553,6 +3570,9 @@ export async function createWorkbenchHost(
           scope: task.scope,
           cwd,
           model_id: runtime.modelId,
+          ...(fallbackModelIds.length
+            ? { fallback_model_ids: fallbackModelIds }
+            : {}),
           edit_format: runtime.editFormat,
           model_classification: classifyModel(model.id) ?? undefined,
           deadline: opened.deadline,
@@ -3700,6 +3720,13 @@ export async function createWorkbenchHost(
           sessionFile: binding.session_file,
           registry: options.registry,
           modelId: launch.model_id,
+          ...(launch.fallback_model_ids
+            ? {
+                fallbackModelIds: launch.fallback_model_ids.filter((id) =>
+                  options.registry.routes.default?.includes(id),
+                ),
+              }
+            : {}),
           ...(launch.model_rebinds
             ? {
                 rebindFromModelIds: launch.model_rebinds.map(

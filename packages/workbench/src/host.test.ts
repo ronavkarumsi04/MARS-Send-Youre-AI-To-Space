@@ -2176,6 +2176,60 @@ test("usage never misrepresents a paid budget reservation as measured billing", 
   await api.close();
 });
 
+test("automatic launch freezes free alternatives across resume and exposes fallback evidence", async () => {
+  const f = await fixture();
+  const registry = (await f.routedRegistry(true)).extend({
+    routes: { default: ["fixture/free", "fixture/paid", "fixture/specialist"] },
+  });
+  const host = await f.makeHost(registry);
+  await host.create(context(), task());
+  await host.start(context(), {
+    task_id: "task",
+    expected_revision: 0,
+    approvals: { read: true, write: false, execute: false },
+  });
+  const first = required(f.sessions[0]);
+  expect(first.options.fallbackModelIds).toEqual(["fixture/specialist"]);
+  const summary = "fixture/free failed: HTTP 429; trying fixture/specialist.";
+  await first.options.onEvent?.({
+    type: "model_fallback",
+    session_id: "upstream",
+    entry_id: "fallback-entry",
+    journal_path: "private",
+    summary,
+  });
+  const payloads = [];
+  for await (const event of f.store.events(context(), "task")) {
+    if (event.event_type === "execution.observed")
+      payloads.push(
+        JSON.parse(
+          new TextDecoder().decode(
+            await f.store.artifacts.get(context(), event.payload),
+          ),
+        ),
+      );
+  }
+  expect(payloads).toContainEqual(
+    expect.objectContaining({ kind: "model_fallback", summary }),
+  );
+  first.finish("paused");
+  await first.disposed;
+  const paused = await host.inspect(context(), "task");
+  const changed = registry.extend({
+    models: [
+      { ...required(registry.getModel("fixture/free")), id: "fixture/new" },
+    ],
+    routes: { default: ["fixture/free", "fixture/new", "fixture/specialist"] },
+  });
+  const replacement = await f.makeHost(changed);
+  await replacement.resume(context(), "task", paused.revision);
+  expect(required(f.sessions[1]).options.fallbackModelIds).toEqual([
+    "fixture/specialist",
+  ]);
+  await replacement.cancel(context(), "task");
+  await required(f.sessions[1]).disposed;
+});
+
 test("host resumes the same journal/model/approvals and never prepares a replacement workspace", async () => {
   const f = await fixture();
   const api = await f.makeHost();
@@ -2192,6 +2246,7 @@ test("host resumes the same journal/model/approvals and never prepares a replace
   const replacement = await f.makeHost();
   await replacement.resume(context(), "task", paused.revision);
   expect(f.prepareCalls).toBe(1);
+  expect(f.sessions[1]?.options.fallbackModelIds).toBeUndefined();
   expect(f.sessions[1]?.options.sessionFile).toBe(
     f.sessions[0]?.options.sessionFile ??
       join(required(f.sessions[0]).options.stateDir, "session.jsonl"),
@@ -3866,6 +3921,60 @@ const threeModelDelegation = async (f: Awaited<ReturnType<typeof fixture>>) => {
     finish,
   };
 };
+
+test("a reviewer after restart skips the coordinator's fallback but not unused alternatives", async () => {
+  const f = await fixture();
+  const {
+    registry,
+    rooms,
+    launches,
+    delegationOf,
+    untilResults,
+    request,
+    finish,
+  } = await threeModelDelegation(f);
+  const open = () =>
+    f.makeHost(registry, undefined, undefined, undefined, rooms);
+  const api = await open();
+  const base = task();
+  await api.create(context(), {
+    ...base,
+    budget: { ...base.budget, max_duration_ms: 60_000, max_concurrency: 3 },
+  });
+  await api.start(context(), {
+    task_id: "task",
+    expected_revision: 0,
+    approvals: { read: true, write: false, execute: false },
+  });
+  const first = required(f.sessions[0]);
+  expect(first.options.fallbackModelIds).toEqual([
+    "fixture/alt",
+    "fixture/third",
+  ]);
+  await first.options.onEvent?.({
+    type: "model_fallback",
+    fallback_model_id: "fixture/alt",
+    session_id: "upstream",
+    entry_id: "fallback-entry",
+    journal_path: "private",
+    summary: "Switched after a rate limit.",
+  });
+  first.finish("paused");
+  await first.disposed;
+  await api.close();
+
+  const replacement = await open();
+  const paused = await replacement.inspect(context(), "task");
+  await replacement.resume(context(), "task", paused.revision);
+  await delegationOf(1).delegate({ ...request, role_label: "reviewer" });
+  expect(required(launches[0]).model_id).toBe("fixture/third");
+  finish(0, "Independent review.");
+  await untilResults(1, "Independent review.");
+  const resumed = required(f.sessions[1]);
+  resumed.finish("completed");
+  await resumed.disposed;
+  await replacement.close();
+});
 
 test("a reviewer after pause, host restart and resume skips every model used before the pause", async () => {
   const f = await fixture();

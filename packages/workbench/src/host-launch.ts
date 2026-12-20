@@ -35,6 +35,7 @@ export const launchSchema = z
     task_id: z.string().min(1),
     scope: ScopeSchema,
     model_id: z.string().min(1),
+    fallback_model_ids: z.array(z.string().min(1)).optional(),
     edit_format: z
       .object({
         format: z.enum(["hashline", "replace", "apply_patch"]),
