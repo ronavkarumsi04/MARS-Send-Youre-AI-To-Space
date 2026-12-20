@@ -52,6 +52,17 @@ test("loadHostChecks and resolveHostCheck resolve readonly_mounts, bind their di
   expect(checkOwnsPath(def, "node_modules")).toBe(true);
   expect(checkOwnsPath(def, "node_modules/pkg/index.js")).toBe(true);
   expect(checkOwnsPath(def, "src/index.ts")).toBe(false);
+  const excluded = { ...def, exclude_paths: ["Tests/", "Readme.md"] };
+  for (const path of [
+    "tests/file.ts",
+    "README.md",
+    "Package.json",
+    "NODE_MODULES/pkg/index.js",
+  ]) {
+    expect(checkOwnsPath(excluded, path, "win32")).toBe(true);
+    expect(checkOwnsPath(excluded, path, "linux")).toBe(false);
+  }
+  expect(checkOwnsPath(excluded, "teststuff/file.ts", "win32")).toBe(false);
 
   const resolvedA = await resolveHostCheck(def);
   expect(resolvedA.readonlyMounts).toEqual([

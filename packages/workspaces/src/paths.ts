@@ -84,6 +84,19 @@ export function workspacePathsOverlap(
   return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
 }
 
+export function workspaceExclusionMatcher(
+  patterns: readonly string[],
+  platform = process.platform,
+): (path: string) => boolean {
+  const rules = patterns.map((rule) => workspacePathKey(rule, platform));
+  return (path) => {
+    const key = workspacePathKey(path, platform);
+    return rules.some((rule) =>
+      rule.endsWith("/") ? key.startsWith(rule) : key === rule,
+    );
+  };
+}
+
 export function relativeWorkspacePath(
   root: string,
   candidate: string,

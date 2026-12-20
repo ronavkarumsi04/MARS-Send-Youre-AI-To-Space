@@ -45,6 +45,7 @@ import {
   isAbsoluteHostPath,
   resolveSafePath,
   validateRelativePath,
+  workspaceExclusionMatcher,
   workspacePathKey,
   workspacePathsOverlap,
 } from "./paths";
@@ -1131,15 +1132,7 @@ export async function createLocalWorkspaceProvider(
             await rm(target, { force: true });
             await writeFile(target, data, { mode });
           };
-          const rules = (request.exclude ?? []).map((rule) =>
-            workspacePathKey(rule),
-          );
-          const excluded = (path: string) => {
-            const key = workspacePathKey(path);
-            return rules.some((rule) =>
-              rule.endsWith("/") ? key.startsWith(rule) : key === rule,
-            );
-          };
+          const excluded = workspaceExclusionMatcher(request.exclude ?? []);
           for (const file of snapshot.files)
             if (file.data && !excluded(file.path))
               await place(file.path, file.data, file.mode);
