@@ -37,6 +37,8 @@ test("credential contexts survive arbitrary delta cuts, including whitespace and
     "hello OPENAI_API_KEY = opaque-canary\n",
     "hello --token opaque-canary\n",
     "hello API key: opaque-canary\n",
+    "**API key:** `opaque-canary`\n",
+    "**API key**: `opaque-canary`\n",
     "hello Bearer opaque-canary\n",
     'hello {"api\\u005fkey":"opaque-canary"}\n',
     "hello -----BEGIN PRIVATE KEY-----\nopaque-canary\n-----END PRIVATE KEY-----\n",

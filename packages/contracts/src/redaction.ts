@@ -12,7 +12,7 @@ const tokens = [
 const field = String.raw`(?:api[ _-]?key|(?:access|auth|refresh|id|session|private|api|security)?[ _-]?token|(?:client[ _-]?)?secret|password|passwd|authorization|cookie|aws_secret_access_key)`;
 const sensitiveField = new RegExp(`(?:^|[_-])${field}$`, "i");
 const pendingCredential = new RegExp(
-  String.raw`(?:\b|_)(?:${field}(?:\s*[:=]|\s*$)|(?:bearer|basic|api|access|auth|refresh|session|client|private|security|id)\s*$)|[?&](?:key|sig|signature)=|--\w`,
+  String.raw`(?:\b|_)(?:${field}[*_]{0,2}(?:\s*[:=]|\s*$)|(?:bearer|basic|api|access|auth|refresh|session|client|private|security|id)\s*$)|[?&](?:key|sig|signature)=|--\w`,
   "i",
 );
 
@@ -21,7 +21,7 @@ export function hasCredentialContext(prefix: string) {
   return pendingCredential.test(prefix);
 }
 const assignment = new RegExp(
-  String.raw`((?:(?:\b|_)${field}["']?\s*[:=]|[?&](?:key|sig|signature)=|--${field}\s)\s*)(\\"(?:[^"\\]|\\[^"])*(?:\\"|$)|"(?:[^"\\]|\\.)*(?:"|$)|'[^']*(?:'|$)|(?:(?:Bearer|Basic|Token)\s+)?(?:\[redacted\]|[^\s"'&,;<>}]+))`,
+  String.raw`((?:(?:\b|_)${field}["']?[*_]{0,2}\s*[:=][*_]{0,2}|[?&](?:key|sig|signature)=|--${field}\s)\s*)(\\"(?:[^"\\]|\\[^"])*(?:\\"|$)|"(?:[^"\\]|\\.)*(?:"|$)|'[^']*(?:'|$)|(?:(?:Bearer|Basic|Token)\s+)?(?:\[redacted\]|[^\s"'&,;<>}]+))`,
   "gi",
 );
 
