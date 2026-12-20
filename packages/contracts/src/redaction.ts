@@ -30,7 +30,8 @@ const negatedStatus =
 
 function maskCookies(text: string) {
   if (!/\bcookie:/i.test(text)) return text;
-  // Match quoted examples as a unit. Raw headers include folded lines.
+  // Delimit quoted examples at word boundaries, not at apostrophes inside
+  // prose. A raw header covers its full line and any folded continuations.
   function header(line: string) {
     return line.replace(
       /(\bcookie:[ \t]*)([\s\S]*)/i,
@@ -39,7 +40,7 @@ function maskCookies(text: string) {
     );
   }
   return text.replace(
-    /(["'\x60])(?:\\.|(?!\1)[^\\\r\n])*\1|\bcookie:[^\r\n]*(?:\r?\n[ \t][^\r\n]*)*/gi,
+    /(?<![\p{L}\p{N}_])(["'\x60])(?:\\.|(?!\1)[^\\\r\n])*\1(?![\p{L}\p{N}_])|\bcookie:[^\r\n]*(?:\r?\n[ \t][^\r\n]*)*/giu,
     (match, quote: string | undefined) =>
       quote ? quote + header(match.slice(1, -1)) + quote : header(match),
   );
