@@ -1543,6 +1543,7 @@ test("cancellation aborts the provider request, stops workspace execution and fo
 
 test("an oversized command result is compacted for dispatch without rewriting the journal", async () => {
   const f = await fixture(16_000);
+  const instruction = `${f.task.request}\n${"x".repeat(10_000)}`;
   const requests: Record<string, unknown>[] = [];
   const task = { ...f.task, budget: { ...f.task.budget, max_tokens: 100_000 } };
   try {
@@ -1579,11 +1580,12 @@ test("an oversized command result is compacted for dispatch without rewriting th
           : sse({ content: "The test failed." });
       },
     });
-    const result = await session.run(f.task.request);
+    const result = await session.run(instruction);
     expect(result.status).toBe("completed");
     expect(requests).toHaveLength(2);
     const wire = JSON.stringify(requests[1]);
-    expect(wire).toContain(f.task.request);
+    expect(wire).toContain("x".repeat(10_000));
+    expect(Number(requests[1]?.max_tokens)).toBeLessThan(3_872);
     expect(wire).toContain("FAIL concurrent payment");
     expect(wire).toContain(
       `(fail) invoice replay at ${WORKSPACE_PLACEHOLDER}/test.ts`,

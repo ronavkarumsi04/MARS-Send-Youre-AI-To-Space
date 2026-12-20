@@ -284,9 +284,12 @@ export function createModelBridge(options: ModelBridgeOptions) {
           Math.floor(capacity / 4),
         );
         const fullBytes = jsonBytes(fullRequest);
+        // Output headroom is a preference, not a second context limit.
+        // If pinned messages need that space, reduce maxTokens as usual.
         const request =
           compactRequest(fullRequest, capacity - reserve, fullBytes) ??
-          fullRequest;
+          compactRequest(fullRequest, capacity - 1, fullBytes);
+        if (!request) throw new ExecutionLimitError();
         // Reserve conservatively before dispatch; retain reservations after ambiguous failures.
         const inputAllowance =
           (request === fullRequest ? fullBytes : jsonBytes(request)) + 512;
