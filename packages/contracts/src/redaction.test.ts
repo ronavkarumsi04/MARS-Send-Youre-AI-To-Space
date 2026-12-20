@@ -145,7 +145,7 @@ test("numeric passcodes are not public YAML settings", () => {
   ]) {
     const input = "password:\n  " + label + ": 123456";
     expect(redactSecrets(input)).toBe(input.replace("123456", "[redacted]"));
-    expect(redactData({ [label]: 123456 })).toEqual({ [label]: "[redacted]" });
+    expect(redactData({ [label]: 123456 })).toEqual({ [label]: 0 });
   }
 });
 

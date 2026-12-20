@@ -353,7 +353,7 @@ export function secretValues(
 /** Copy JSON-shaped diagnostic data without editing the live request or serialized syntax. */
 export function redactData<T>(value: T, known: readonly string[] = []): T {
   function copy(item: unknown, sensitive = false): unknown {
-    if (sensitive && typeof item === "number") return MASK;
+    if (sensitive && typeof item === "number") return 0;
     if (typeof item === "string")
       return sensitive ? MASK : redactSecrets(item, known);
     if (Array.isArray(item)) return item.map((child) => copy(child, sensitive));
