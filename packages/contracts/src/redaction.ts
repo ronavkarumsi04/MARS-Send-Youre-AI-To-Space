@@ -21,28 +21,38 @@ const pendingCredential = new RegExp(
 export function hasCredentialContext(prefix: string) {
   return pendingCredential.test(prefix);
 }
-// A credential may wrap to the next line, but not into another setting.
-const notNextSetting = String.raw`(?![ \t]*[\r\n]\s*(?:export[ \t]+)?[a-z_][\w.-]*[ \t]*(?:=[ \t]*[^=\s]|:[ \t]))`;
 const assignment = new RegExp(
-  String.raw`((?:(?:\b|_)(?!cookie:)${field}["']?[*_]{0,2}\s*[:=][*_]{0,2}${notNextSetting}|[?&](?:key|sig|signature)=|--${field}\s)\s*)(\\"(?:[^"\\]|\\[^"])*(?:\\"|$)|"(?:[^"\\]|\\.)*(?:"|$)|'[^']*(?:'|$)|(?:(?:Bearer|Basic|Token)\s+)?(?:\[redacted\]|[^\s"'&,;<>}]+))`,
+  String.raw`((?:(?:\b|_)(?!cookie:|authorization:[ \t]*["'\x60])${field}["']?[*_]{0,2}\s*[:=][*_]{0,2}|[?&](?:key|sig|signature)=|--${field}\s)\s*)(\\"(?:[^"\\]|\\[^"])*(?:\\"|$)|"(?:[^"\\]|\\.)*(?:"|$)|'[^']*(?:'|$)|(?:(?:Bearer|Basic|Token)\s+)?(?:\[redacted\]|[^\s"'&,;<>}]+))`,
   "gi",
 );
 const negatedStatus =
   /^not[ \t]+(?:required|needed|configured|set|provided)\.?[ \t]*(?:\r?\n|$)/i;
 
-function maskCookies(text: string) {
-  if (!/\bcookie:/i.test(text)) return text;
+function maskHeaders(text: string) {
+  if (!/\b(?:cookie|authorization):/i.test(text)) return text;
   // Delimit quoted examples at word boundaries, not at apostrophes inside
   // prose. A raw header covers its full line and any folded continuations.
   function header(line: string) {
-    return line.replace(
-      /(\bcookie:[ \t]*)([\s\S]*)/i,
-      (match, prefix: string, value: string) =>
-        value.trim() ? prefix + MASK : match,
-    );
+    let out = "";
+    let cursor = 0;
+    // A JSON string can itself contain quoted shell arguments.
+    const names =
+      /(\\?["'\x60])?\b(?:(?:set-)?cookie|(?:proxy-)?authorization):[ \t]*/gi;
+    for (const match of line.matchAll(names)) {
+      if (match.index < cursor) continue;
+      const start = match.index + match[0].length;
+      const quote = match[1];
+      const close = quote ? line.indexOf(quote, start) : -1;
+      const end = close < 0 ? line.length : close;
+      const value = line.slice(start, end);
+      out += line.slice(cursor, start) + (value.trim() ? MASK : value);
+      cursor = end;
+      if (cursor === line.length) break;
+    }
+    return out + line.slice(cursor);
   }
   return text.replace(
-    /(?:(?<![\p{L}\p{N}_])|(?=["'\x60](?:set-)?cookie:))(["'\x60])(?:\\.|(?!\1)[^\\\r\n])*\1(?![\p{L}\p{N}_])|\bcookie:[^\r\n]*(?:\r?\n[ \t][^\r\n]*)*/giu,
+    /(?:(?<![\p{L}\p{N}_])|(?=["'\x60](?:(?:set-)?cookie|(?:proxy-)?authorization):))(["'\x60])(?:\\.|(?!\1)[^\\\r\n])*\1(?![\p{L}\p{N}_])|\b(?:cookie|authorization):[^\r\n]*(?:\r?\n[ \t][^\r\n]*)*/giu,
     (match, quote: string | undefined) =>
       quote ? quote + header(match.slice(1, -1)) + quote : header(match),
   );
@@ -65,16 +75,32 @@ function maskAssignments(text: string) {
     if (boundary >= 0) return closing + between.slice(boundary);
     return closing || (end < text.length ? " " : "");
   }
-  for (const match of text.matchAll(assignment)) {
+  const fields = new RegExp(assignment);
+  for (let match = fields.exec(text); match; match = fields.exec(text)) {
     const [raw, prefix, value] = match;
     if (!prefix || !value) continue;
     out += gap(match.index);
     cursor = match.index + raw.length;
     tailBoundary = undefined;
+    // Recognize a new environment assignment or typed mapping entry.
+    // Free text after a label may itself be a wrapped password.
+    const next = match.index + prefix.length;
     if (
-      prefix.includes(":") &&
-      negatedStatus.test(text.slice(match.index + prefix.length))
+      (/=[ \t]*\r?\n$/.test(prefix) &&
+        /^(?:export[ \t]+)?[A-Z_][A-Z0-9_]*[ \t]*=[ \t]*[^=\s]/.test(
+          text.slice(next),
+        )) ||
+      (/:[ \t]*\r?\n[ \t]*$/.test(prefix) &&
+        /^[a-z_][\w.-]*:[ \t]+(?:\d+|true|false|null)[ \t]*(?:\r?\n|$)/i.test(
+          text.slice(next),
+        ))
     ) {
+      out += prefix;
+      fields.lastIndex = next;
+      cursor = next;
+      continue;
+    }
+    if (prefix.includes(":") && negatedStatus.test(text.slice(next))) {
       out += raw;
       continue;
     }
@@ -83,7 +109,7 @@ function maskAssignments(text: string) {
     if (
       !quote &&
       value !== MASK &&
-      /(?:password|passwd)[*_]{0,2}\s*:/i.test(prefix)
+      /(?:password|passwd)[*_]{0,2}\s*(?::|=[ \t]*[\r\n])/i.test(prefix)
     ) {
       // Punctuation alone cannot end a plain-text passphrase. A closing
       // delimiter is meaningful only within a mapping or quoted example.
@@ -120,7 +146,7 @@ export function redactSecrets(
   known: readonly string[] = [],
 ): string {
   if (!text) return text;
-  let out = maskCookies(text.replace(privateKey, MASK));
+  let out = maskHeaders(text.replace(privateKey, MASK));
   for (const value of known.length > 1
     ? known.toSorted((a, b) => b.length - a.length)
     : known) {

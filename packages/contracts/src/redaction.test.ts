@@ -83,6 +83,36 @@ test("an empty credential does not consume the next setting", () => {
     "PASSWORD=\nTOKEN=[redacted]\nMODE=debug",
   );
   expect(redactSecrets("Password:\n  fixture-canary")).not.toContain("canary");
+  for (const wrapped of [
+    "Password:\n  p4ss=wrapped-canary",
+    "Password:\n  example: wrapped-canary",
+    "Password:\nMODE=wrapped-canary",
+    "PASSWORD=\nwrapped=fixture-canary",
+    "PASSWORD=\n  MODE=wrapped-canary",
+    "PASSWORD=\nwrapped: fixture-canary",
+  ]) {
+    expect(redactSecrets(wrapped)).not.toContain("canary");
+  }
+});
+
+test("quoted authorization headers preserve shell arguments and surrounding JSON", () => {
+  const empty = 'curl -H "Authorization:" --verbose';
+  expect(redactSecrets(empty)).toBe(empty);
+  for (const quote of ['"', "'"]) {
+    const command =
+      "curl -H " +
+      quote +
+      "Authorization: MyScheme header-canary" +
+      quote +
+      " --verbose";
+    const expected = command.replace("MyScheme header-canary", "[redacted]");
+    expect(redactSecrets(command)).toBe(expected);
+    const card = JSON.stringify({ diff: command, file: "headers.txt" });
+    expect(JSON.parse(redactSecrets(card))).toEqual({
+      diff: expected,
+      file: "headers.txt",
+    });
+  }
 });
 
 test("complete cookie headers and PEM blocks are scrubbed before field matching", () => {
