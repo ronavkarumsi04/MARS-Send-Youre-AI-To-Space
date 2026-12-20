@@ -24,6 +24,12 @@ const assignment = new RegExp(
   String.raw`((?:(?:\b|_)${field}["']?[*_]{0,2}\s*[:=][*_]{0,2}|[?&](?:key|sig|signature)=|--${field}\s)\s*)(\\"(?:[^"\\]|\\[^"])*(?:\\"|$)|"(?:[^"\\]|\\.)*(?:"|$)|'[^']*(?:'|$)|(?:(?:Bearer|Basic|Token)\s+)?(?:\[redacted\]|[^\s"'&,;<>}]+))`,
   "gi",
 );
+const negatedStatus =
+  /^not[ \t]+(?:required|needed|configured|set|provided)\.?[ \t]*(?:\r?\n|$)/i;
+// Unquoted passphrases can contain spaces. Stop before an adjacent
+// assignment so its value is still recognized by the general matcher.
+const passphrase =
+  /((?:\b|_)(?:password|passwd)[*_]{0,2}\s*:[*_]{0,2}\s*)(?!\[redacted\]|[\s"'\\])[^\r\n"\\<>]+?(?=[ \t,;][\w-]+[ \t]*[:=]|[\r\n"\\<>]|$)/gi;
 
 export function isCredentialField(name: string) {
   return sensitiveField.test(name);
@@ -52,6 +58,13 @@ export function redactSecrets(
     .replace(/(https?:\/\/)[^/\s@]+@/gi, "$1[redacted]@")
     .replace(/(\bcookie:\s*)[^\r\n"']+/gi, "$1[redacted]")
     .replace(
+      passphrase,
+      (match, prefix: string, offset: number, source: string) =>
+        negatedStatus.test(source.slice(offset + prefix.length))
+          ? match
+          : prefix + MASK,
+    )
+    .replace(
       assignment,
       (
         match,
@@ -63,21 +76,12 @@ export function redactSecrets(
         // A negated requirement is prose, not a credential assignment.
         if (
           prefix.includes(":") &&
-          /^not$/i.test(value) &&
-          /^[ \t]+(?:required|needed|configured|set|provided)\.?[ \t]*(?:\r?\n|$)/i.test(
-            source.slice(offset + match.length),
-          )
+          negatedStatus.test(source.slice(offset + prefix.length))
         )
           return match;
         const quote = /^(?:\\"|["'])/.exec(value)?.[0] ?? "";
         return prefix + quote + MASK + quote;
       },
-    )
-    // Scrub adjoining assignments before consuming their labels as part
-    // of an unquoted passphrase.
-    .replace(
-      /((?:\b|_)(?:password|passwd)[*_]{0,2}\s*:[*_]{0,2}\s*\[redacted\])[ \t]+[^\r\n"\\<>]*/gi,
-      "$1",
     )
     .replace(
       /\b(?:Bearer\s+(?!(?:authentication|auth|tokens?)(?![a-z0-9._~+/=-]))[a-z0-9._~+/=-]+|Basic\s+(?!authentication(?![a-z0-9._~+/=-]))[a-z0-9._~+/=-]{8,})/gi,
