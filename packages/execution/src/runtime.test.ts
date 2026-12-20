@@ -1553,7 +1553,7 @@ test("an oversized command result is compacted for dispatch without rewriting th
         ...f.tools,
         execute: async () => ({
           exit_code: 1,
-          stdout: `${"building\n".repeat(5000)}journal-only-marker\n${"running\n".repeat(2000)}`,
+          stdout: `${"building\n".repeat(9000)}journal-only-marker\nFAIL concurrent payment\n${"running\n".repeat(9000)}`,
           stderr: `(fail) invoice replay at ${f.cwd}/test.ts`,
         }),
       },
@@ -1584,6 +1584,7 @@ test("an oversized command result is compacted for dispatch without rewriting th
     expect(requests).toHaveLength(2);
     const wire = JSON.stringify(requests[1]);
     expect(wire).toContain(f.task.request);
+    expect(wire).toContain("FAIL concurrent payment");
     expect(wire).toContain(
       `(fail) invoice replay at ${WORKSPACE_PLACEHOLDER}/test.ts`,
     );
@@ -1609,6 +1610,7 @@ test("an oversized command result is compacted for dispatch without rewriting th
     expect(replay).toContain(f.task.request);
     expect(replay).toContain("Investigate without changing the tests.");
     expect(replay).toContain("(fail) invoice replay");
+    expect(replay).toContain("FAIL concurrent payment");
     expect(replay).not.toContain("journal-only-marker");
     expect(next.usage.reserved_tokens).toBeGreaterThan(
       result.usage.reserved_tokens,
