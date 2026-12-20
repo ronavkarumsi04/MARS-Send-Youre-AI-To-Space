@@ -49,15 +49,13 @@ function maskCookies(text: string) {
 function maskAssignments(text: string) {
   let out = "";
   let cursor = 0;
-  let passphrase = false;
+  let tailBoundary: RegExp | undefined;
   // Only extend an unquoted password through the gap before the next
   // assignment. Its label and value must be processed together.
   function gap(end: number) {
     const between = text.slice(cursor, end);
-    if (!passphrase || /^[\s*_]*$/.test(between)) return between;
-    const boundary = between.search(
-      /[\r\n"\\<>]|\}(?=[}\], \t]*(?:\r?\n|$)|[ \t]*,[ \t]*\{)|[,;]?[ \t,;][\w.-]+[ \t]*[:=]/,
-    );
+    if (!tailBoundary || /^[\s*_]*$/.test(between)) return between;
+    const boundary = between.search(tailBoundary);
     if (boundary >= 0) return between.slice(boundary);
     return end < text.length ? " " : "";
   }
@@ -66,7 +64,7 @@ function maskAssignments(text: string) {
     if (!prefix || !value) continue;
     out += gap(match.index);
     cursor = match.index + raw.length;
-    passphrase = false;
+    tailBoundary = undefined;
     if (
       prefix.includes(":") &&
       negatedStatus.test(text.slice(match.index + prefix.length))
@@ -76,10 +74,24 @@ function maskAssignments(text: string) {
     }
     const quote = /^(?:\\"|["'])/.exec(value)?.[0] ?? "";
     out += prefix + quote + MASK + quote;
-    passphrase =
+    if (
       !quote &&
       value !== MASK &&
-      /(?:password|passwd)[*_]{0,2}\s*:/i.test(prefix);
+      /(?:password|passwd)[*_]{0,2}\s*:/i.test(prefix)
+    ) {
+      // Punctuation alone cannot end a plain-text passphrase. A closing
+      // delimiter is meaningful only within a mapping or quoted example.
+      const line = text.slice(
+        text.lastIndexOf("\n", match.index - 1) + 1,
+        match.index,
+      );
+      const structured =
+        line.lastIndexOf("{") > line.lastIndexOf("}") ||
+        (line.match(/["\x60]/g)?.length ?? 0) % 2 === 1;
+      tailBoundary = structured
+        ? /[\r\n"\\\x60]|\}(?=[}\], \t]|$)|[,;]?[ \t,;][\w.-]+[ \t]*[:=]/
+        : /[\r\n]|[ \t][\w.-]+[ \t]*[:=]/;
+    }
   }
   return out + gap(text.length);
 }
