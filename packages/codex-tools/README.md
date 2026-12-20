@@ -23,10 +23,12 @@ else console.error(result.failed_hunk, result.error);
   `PatchParseError` (`Invalid patch: …` / `Invalid patch hunk on line N: …`, same
   wording as upstream). Lenient mode unwraps a `<<EOF` … `EOF` heredoc; markers
   tolerate surrounding whitespace; `*** Environment ID:` is accepted once.
-- `applyPatch(text, fs)` / `applyHunks(hunks, fs)` → `ApplyPatchResult`. Hunks apply
-  in order through the caller's `PatchFileSystem` (`read`/`write`/`remove`/`exists`);
-  the first failure stops the patch and earlier hunks stay applied (upstream
-  semantics, scenario 015). Zero hunks → `"No files were modified."`.
+- `applyPatch(text, fs)` / `applyHunks(hunks, fs)` → `ApplyPatchResult`. Hunks are
+  staged in order and committed together through the caller's `PatchFileSystem`.
+  Any hunk failure rejects the whole patch without applying earlier hunks (unlike
+  upstream scenario 015). If an adapter lacks `commitPatch`, a write failure
+  triggers rollback and any incomplete rollback is reported.
+  Zero hunks → `"No files were modified."`.
 - Line endings are preserved per line (LF/CRLF/CR); inserted lines use the file's
   first ending; every line is terminated after an update.
 - `seekSequence`, `computeReplacements`, `deriveNewContents`, `SourceFile`,

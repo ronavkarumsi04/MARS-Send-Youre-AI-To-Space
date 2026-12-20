@@ -7,9 +7,10 @@ Every `0NN_*` directory here is copied verbatim from openai/codex
 CRLF and CR terminators on purpose).
 
 Each scenario has `patch.txt` (the apply_patch body), `input/` (workspace before)
-and `expected/` (workspace after, also for scenarios that are expected to fail).
-`src/apply-patch/apply-patch.test.ts` runs each one through an in-memory
-`PatchFileSystem` and compares the resulting tree with `expected/`.
+and `expected/` (upstream workspace after). `src/apply-patch/apply-patch.test.ts`
+runs each one through an in-memory `PatchFileSystem` and compares the resulting
+tree with `expected/` on success or `input/` on failure. MARS rejects the whole
+patch on failure, including scenario 015, where upstream keeps `created.txt`.
 
 License: Apache License, Version 2.0 — see `../../../third_party/codex/LICENSE.txt`
 and `../../../third_party/codex/NOTICE.txt` (Copyright 2025 OpenAI).

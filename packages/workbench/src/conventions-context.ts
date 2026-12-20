@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type {
   ApplyPatchResult,
   DiscoveredInstructions,
-  PatchFileSystem,
+  PatchTarget,
 } from "@mars/codex-tools";
 import type { SkillRecord } from "@mars/contracts";
 import { MAX_RUNTIME_INSTRUCTION_LENGTH } from "@mars/execution";
@@ -39,7 +39,7 @@ export interface WorkbenchCommands {
 /** Parses and applies one patch, writing only through the given filesystem seam. */
 export type WorkbenchPatchApplier = (
   patch: string,
-  files: PatchFileSystem,
+  files: PatchTarget,
 ) => Promise<ApplyPatchResult>;
 
 export interface WorkbenchConventions {
@@ -174,9 +174,10 @@ export function renderPatchResult(result: ApplyPatchResult): string {
     result.failed_hunk === null
       ? `apply_patch failed: ${result.error}`
       : `apply_patch failed at hunk ${result.failed_hunk + 1}: ${result.error}`;
+  const detail = header.slice(0, 2048);
   return applied.length === 0
-    ? `${header}\nNo files were changed.`
-    : `${header}\nHunks before it were applied:\n${applied.join("\n")}`;
+    ? `${detail}\nNo patch committed. Check the paths and context, then retry the whole patch.`
+    : `${detail}\nInspect these changes before retrying:\n${applied.join("\n").slice(0, 4096)}`;
 }
 
 export const HookResultRecordSchema = z

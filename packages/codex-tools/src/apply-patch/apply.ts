@@ -12,6 +12,7 @@ import type {
 } from "../types";
 import { deriveNewContents } from "./file-update";
 import { type ParseMode, PatchParseError, parsePatch } from "./parser";
+import { emptyPaths, type PatchTarget, PatchTransaction } from "./transaction";
 
 /** MARS bound on a hunk path, in UTF-8 bytes. */
 export const MAX_PATCH_PATH_BYTES = 1024;
@@ -168,15 +169,14 @@ export function renderApplyPatchSummary(applied: AppliedPaths): string {
 
 /**
  * Applies already-parsed hunks in order through `fs`. Every hunk path is
- * validated first, so an invalid path fails before anything is written. Like
- * upstream, applying stops at the first failing hunk and earlier hunks stay
- * applied; the result reports what was touched and which hunk failed.
+ * validated first. Later hunks see the staged tree; only a fully validated
+ * patch is submitted to the workspace provider.
  */
 export async function applyHunks(
   hunks: readonly PatchHunk[],
-  fs: PatchFileSystem,
+  fs: PatchTarget,
 ): Promise<ApplyPatchResult> {
-  const applied: AppliedPaths = { added: [], modified: [], deleted: [] };
+  const applied = emptyPaths();
   if (hunks.length === 0) {
     return {
       ok: false,
@@ -198,13 +198,15 @@ export async function applyHunks(
       }
     }
   }
+  const transaction = new PatchTransaction(fs);
   for (const [index, hunk] of hunks.entries()) {
     try {
-      await applyHunk(hunk, fs);
+      transaction.hunk = index;
+      await applyHunk(hunk, transaction);
     } catch (error) {
       return {
         ok: false,
-        applied,
+        applied: emptyPaths(),
         failed_hunk: index,
         error: describe(error),
       };
@@ -218,13 +220,16 @@ export async function applyHunks(
       applied.modified.push(path);
     }
   }
-  return { ok: true, applied, summary: renderApplyPatchSummary(applied) };
+  const failure = await transaction.commit();
+  return (
+    failure ?? { ok: true, applied, summary: renderApplyPatchSummary(applied) }
+  );
 }
 
 /** Parses `patch` and applies it through `fs`; never throws for patch content errors. */
 export async function applyPatch(
   patch: string,
-  fs: PatchFileSystem,
+  fs: PatchTarget,
   options: { mode?: ParseMode } = {},
 ): Promise<ApplyPatchResult> {
   let hunks: PatchHunk[];
@@ -260,7 +265,7 @@ export function renderApplyPatchInstructions(): string {
     "  to the end of the file.",
     "",
     "Paths are relative to the workspace root, use forward slashes and may not contain",
-    "`..`. Hunks apply in order and the first failing hunk stops the patch; earlier",
-    "hunks remain applied. Line endings of edited files are preserved.",
+    "`..`. Hunks are staged in order and committed together. On failure re-read",
+    "the affected files and retry the whole patch with unique context.",
   ].join("\n");
 }

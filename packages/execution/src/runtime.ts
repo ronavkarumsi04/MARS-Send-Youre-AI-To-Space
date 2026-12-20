@@ -158,7 +158,7 @@ const TOOLS = {
     name: "mars_apply_patch",
     label: "Apply a patch to workspace files",
     description:
-      "Apply one patch in the apply_patch format to the isolated task workspace: '*** Begin Patch', then hunks '*** Add File: path' (+lines), '*** Delete File: path', '*** Update File: path' (optional '*** Move to: newpath', then '@@ context' sections of ' ' context, '-' removed and '+' added lines, optionally '*** End of File'), then '*** End Patch'. Paths are relative to the workspace; writes go through the workspace provider, never the user's source directory. Hunks apply in order and stop at the first failure.",
+      "Apply one patch in the apply_patch format to the isolated task workspace: '*** Begin Patch', then hunks '*** Add File: path' (+lines), '*** Delete File: path', '*** Update File: path' (optional '*** Move to: newpath', then '@@ context' sections of ' ' context, '-' removed and '+' added lines, optionally '*** End of File'), then '*** End Patch'. Paths are relative to the workspace; writes go through the workspace provider, never the user's source directory. Hunks are staged in order and committed together. Use unique context; on failure re-read the files and retry the whole patch.",
     loadMode: "essential" as const,
     parameters: defineSchema({ patch: "string" }),
   },

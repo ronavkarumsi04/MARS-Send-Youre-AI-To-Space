@@ -151,6 +151,19 @@ export async function snapshotTree(
   await walk(root, "");
   files.sort((a, b) => compareStrings(a.path, b.path));
   directories.sort(compareStrings);
+  return {
+    files,
+    directories,
+    digest: treeDigest(files, directories),
+    totalBytes,
+    ...(options.skipped ? { skipped: options.skipped } : {}),
+  };
+}
+
+export function treeDigest(
+  files: readonly Pick<TreeFile, "path" | "mode" | "sha256">[],
+  directories: readonly string[],
+): string {
   const lines = [
     ...files.map((file) => ({
       path: file.path,
@@ -160,13 +173,7 @@ export async function snapshotTree(
   ]
     .sort((a, b) => compareStrings(a.path, b.path))
     .map(({ line }) => line);
-  return {
-    files,
-    directories,
-    digest: sha256(lines.join("")),
-    totalBytes,
-    ...(options.skipped ? { skipped: options.skipped } : {}),
-  };
+  return sha256(lines.join(""));
 }
 
 export function assertArtifactBytes(

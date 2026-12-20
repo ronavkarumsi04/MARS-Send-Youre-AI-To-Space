@@ -7,6 +7,7 @@ import type {
   RequestContext,
   WorkspaceRef,
 } from "@mars/contracts";
+import type { WorkspacePatchChange } from "./patch";
 import type { WorkspaceSearchRequest, WorkspaceSearchResult } from "./search";
 import type { WorkspaceLimits } from "./tree";
 
@@ -212,6 +213,12 @@ export interface LocalWorkspaceProvider extends ExecutionProvider {
     context: RequestContext,
     workspace: WorkspaceRef,
     relativePath: string,
+  ): Promise<void>;
+  /** Commit a patch as one mutation against the revision used to stage it. */
+  commitPatch(
+    context: RequestContext,
+    workspace: WorkspaceRef,
+    changes: readonly WorkspacePatchChange[],
   ): Promise<void>;
   diff(
     context: RequestContext,

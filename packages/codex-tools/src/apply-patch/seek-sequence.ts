@@ -64,36 +64,63 @@ export class SeekBudgetExceededError extends Error {
   }
 }
 
+export class AmbiguousMatchError extends Error {}
+
+// Stop before possible strings, regex literals or unquoted mapping values.
+function foldSpacing(text: string): string {
+  const line = normalisePunctuation(text);
+  const boundary = line.search(line.startsWith("//") ? /["'`:]/ : /["'`:/]/);
+  const end = boundary < 0 ? line.length : boundary;
+  let prefix = line.slice(0, end).replace(/[ \t]+/g, " ");
+  const declaration = /^(?:const|let|var) /.test(prefix);
+  if (declaration || /^[\p{L}_$][\p{L}\p{N}_$.]* ?\(/u.test(prefix))
+    prefix = prefix.replace(/ ?, ?/g, ",");
+  if (declaration)
+    prefix = prefix.replace(/([\p{L}\p{N}_$]) ?= ?(?=[\p{L}\p{N}_$])/gu, "$1=");
+  return prefix + line.slice(end);
+}
+
 function matchesWith(
   lines: readonly string[],
   pattern: readonly string[],
   searchStart: number,
-  equal: (line: string, pat: string) => boolean,
+  normalize: ((text: string) => string) | undefined,
   budget: SeekBudget | undefined,
+  unique: boolean,
 ): number | null {
   const last = lines.length - pattern.length;
+  // A long, stale patch line should only be normalized once per pass.
+  const expected = normalize ? pattern.map(normalize) : pattern;
+  let found: number | null = null;
   for (let i = searchStart; i <= last; i += 1) {
     let ok = true;
     for (let p = 0; p < pattern.length; p += 1) {
       if (budget !== undefined && --budget.remaining < 0) {
         throw new SeekBudgetExceededError();
       }
-      if (!equal(lines[i + p] ?? "", pattern[p] ?? "")) {
+      const line = lines[i + p] ?? "";
+      if ((normalize ? normalize(line) : line) !== expected[p]) {
         ok = false;
         break;
       }
     }
     if (ok) {
-      return i;
+      if (!unique) return i;
+      if (found !== null)
+        throw new AmbiguousMatchError(
+          `Ambiguous match at lines ${found + 1} and ${i + 1}`,
+        );
+      found = i;
     }
   }
-  return null;
+  return found;
 }
 
 /**
  * Finds `pattern` within `lines` at or after `start` with decreasing strictness:
  * exact, trailing-whitespace-insensitive, whitespace-insensitive, then with
- * Unicode punctuation normalised. With `eof` the end-of-file position is tried
+ * Unicode punctuation normalised, then folded horizontal spacing. With
+ * `unique` reject ties at the strongest matching tier. With `eof` the end-of-file position is tried
  * first. An empty pattern matches at `start`; a pattern longer than `lines`
  * never matches. With a `budget`, every line comparison counts against it and
  * `SeekBudgetExceededError` is thrown once it is spent.
@@ -104,6 +131,7 @@ export function seekSequence(
   start: number,
   eof: boolean,
   budget?: SeekBudget,
+  unique = false,
 ): number | null {
   if (pattern.length === 0) {
     return start;
@@ -115,33 +143,31 @@ export function seekSequence(
     ? Math.max(lines.length - pattern.length, start)
     : start;
   return (
+    matchesWith(lines, pattern, searchStart, undefined, budget, unique) ??
     matchesWith(
       lines,
       pattern,
       searchStart,
-      (line, pat) => line === pat,
+      (line) => line.trimEnd(),
       budget,
+      unique,
     ) ??
     matchesWith(
       lines,
       pattern,
       searchStart,
-      (line, pat) => line.trimEnd() === pat.trimEnd(),
+      (line) => line.trim(),
       budget,
+      unique,
     ) ??
     matchesWith(
       lines,
       pattern,
       searchStart,
-      (line, pat) => line.trim() === pat.trim(),
+      normalisePunctuation,
       budget,
+      unique,
     ) ??
-    matchesWith(
-      lines,
-      pattern,
-      searchStart,
-      (line, pat) => normalisePunctuation(line) === normalisePunctuation(pat),
-      budget,
-    )
+    matchesWith(lines, pattern, searchStart, foldSpacing, budget, unique)
   );
 }

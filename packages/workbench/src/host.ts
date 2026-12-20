@@ -8,6 +8,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import type { PatchTarget } from "@mars/codex-tools";
 import {
   type ChildLaunch,
   type ChildRunner,
@@ -221,6 +222,7 @@ const artifactResponseFits = (bytes: number, mediaType: string) =>
 export { WORKBENCH_PACKAGE_VERSION } from "./host-shared";
 
 export interface WorkspaceHost extends ExecutionProvider {
+  patch?: Pick<LocalWorkspaceProvider, "inspect" | "commitPatch">;
   search?: LocalWorkspaceProvider["search"];
   reopen(context: RequestContext, taskId: string): Promise<WorkspaceRef>;
   cwd(context: RequestContext, workspace: WorkspaceRef): Promise<string>;
@@ -1936,7 +1938,37 @@ export async function createWorkbenchHost(
             "pre-tool",
             hookContext,
           );
-          const result = await applyPatch(patch, files);
+          const target: PatchTarget = { ...files };
+          const provider = options.workspace.patch;
+          if (provider) {
+            // The session ref predates previous edits. Fence this batch at
+            // the revision immediately before the applier starts reading.
+            const base = await provider.inspect(
+              await authorize(),
+              workspace.workspace_id,
+            );
+            target.commitPatch = async (changes) => {
+              for (const change of changes) claimed(change.path);
+              const staged = [];
+              for (const { path, text, recreated } of changes) {
+                const artifact =
+                  text === null
+                    ? null
+                    : await options.store.artifacts.put(
+                        await authorize(),
+                        new TextEncoder().encode(text),
+                        "application/octet-stream",
+                      );
+                staged.push({
+                  path,
+                  artifact,
+                  ...(recreated && { recreated }),
+                });
+              }
+              await provider.commitPatch(await authorize(), base, staged);
+            };
+          }
+          const result = await applyPatch(patch, target);
           await dispatchHooks(
             taskId,
             workspace,
@@ -1945,7 +1977,9 @@ export async function createWorkbenchHost(
             "post-tool",
             hookContext,
           );
-          return renderPatchResult(result);
+          const message = renderPatchResult(result);
+          if (!result.ok) throw new Error(message);
+          return message;
         },
       },
     };

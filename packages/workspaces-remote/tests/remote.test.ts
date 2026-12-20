@@ -35,6 +35,77 @@ const T = 30_000;
 
 describe("remote provider robustness (FAKE Agent Server)", () => {
   test(
+    "patches cannot grow the scan past the rollback limit",
+    async () => {
+      const fx = await remoteFixture({ limits: { maxManifestBytes: 4096 } });
+      try {
+        const ws = await fx.provider.prepare(context, "patch-scan");
+        const artifact = await fx.artifacts.put(
+          context,
+          new Uint8Array([1]),
+          "application/octet-stream",
+        );
+        const changes = Array.from({ length: 60 }, (_, i) => ({
+          path: `new/${i}`,
+          artifact,
+        }));
+        await expect(
+          fx.provider.commitPatch(context, ws, changes),
+        ).rejects.toThrow();
+        expect(await fx.provider.inspect(context, ws.workspace_id)).toEqual(ws);
+        expect((await fx.provider.diff(context, ws)).files).toEqual([]);
+      } finally {
+        await fx.close();
+      }
+    },
+    T,
+  );
+  test(
+    "a failed patch upload restores deletes, overwrites and new directories after an outage",
+    async () => {
+      let uploadsUntilOutage = Infinity;
+      const fx = await remoteFixture({
+        client: {
+          async fetch(input, init) {
+            if (
+              new URL(input).pathname === "/api/file/upload" &&
+              --uploadsUntilOutage <= 0
+            )
+              return new Response(null, { status: 400 });
+            return fetch(input, init);
+          },
+        },
+      });
+      try {
+        const ws = await fx.provider.prepare(context, "patch-failure");
+        const artifact = await fx.artifacts.put(
+          context,
+          new TextEncoder().encode("new"),
+          "text/plain",
+        );
+        uploadsUntilOutage = 3;
+        await expect(
+          fx.provider.commitPatch(context, ws, [
+            { path: "src/a.ts", artifact: null },
+            { path: "README.md", artifact },
+            { path: "src/a.ts/sub/file", artifact },
+            { path: "last.txt", artifact },
+          ]),
+        ).rejects.toThrow();
+        await expect(
+          fx.provider.inspect(context, ws.workspace_id),
+        ).rejects.toThrow();
+        uploadsUntilOutage = Infinity;
+        expect(await fx.provider.inspect(context, ws.workspace_id)).toEqual(ws);
+        expect((await fx.provider.diff(context, ws)).files).toEqual([]);
+        expect(await fx.provider.read(context, ws, "src/a.ts")).toBeDefined();
+      } finally {
+        await fx.close();
+      }
+    },
+    T,
+  );
+  test(
     "unknown server versions and foreign servers fail closed",
     async () => {
       const base = await mkdtemp(join(tmpdir(), "mars-remote-ver-"));

@@ -48,7 +48,7 @@ export type ApplyPatchResult =
   | { ok: true; applied: AppliedPaths; summary: string }
   | {
       ok: false;
-      /** Hunks applied before the failure stay applied (upstream semantics). */
+      /** Empty on rejection; lists unresolved changes if adapter rollback failed. */
       applied: AppliedPaths;
       failed_hunk: number | null;
       error: string;

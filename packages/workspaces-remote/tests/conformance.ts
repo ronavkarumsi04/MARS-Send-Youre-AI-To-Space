@@ -109,6 +109,83 @@ export function defineProviderConformance(
 
   describe(`workspace provider conformance: ${name}`, () => {
     test(
+      "patches validate all paths, advance once and reject stale revisions",
+      withFixture(async (fx) => {
+        const ws = await fx.provider.prepare(context, "patch");
+        const artifact = await fx.artifacts.put(
+          context,
+          text("changed"),
+          "text/plain",
+        );
+        const changes = [
+          { path: "src/a.ts", artifact: null },
+          { path: "nested/new.txt", artifact },
+        ];
+        expect(
+          await code(
+            fx.provider.commitPatch(context, ws, [
+              ...changes,
+              { path: "a".repeat(256), artifact },
+            ]),
+          ),
+        ).toBe("policy");
+        await expect(
+          fx.provider.commitPatch(context, ws, [
+            ...changes,
+            { path: ".env", artifact },
+          ]),
+        ).rejects.toThrow();
+        expect(await fx.provider.inspect(context, ws.workspace_id)).toEqual(ws);
+        expect(await readText(fx, ws, "src/a.ts")).toBe(
+          "export const a = 1;\n",
+        );
+        await fx.provider.commitPatch(context, ws, [
+          ...changes,
+          { path: "README.md", artifact: null },
+          { path: "README.md/sub/file", artifact },
+        ]);
+        const current = await fx.provider.inspect(context, ws.workspace_id);
+        expect(current.revision).toMatch(/^1\./);
+        expect(await readText(fx, current, "nested/new.txt")).toBe("changed");
+        expect(await code(fx.provider.read(context, current, "src/a.ts"))).toBe(
+          "not_found",
+        );
+        await expect(
+          fx.provider.commitPatch(context, ws, [
+            { path: "nested/new.txt", artifact: null },
+          ]),
+        ).rejects.toThrow();
+        expect(await readText(fx, current, "README.md/sub/file")).toBe(
+          "changed",
+        );
+      }),
+      T,
+    );
+    test(
+      "patches preserve executable updates but reset recreated file permissions",
+      withFixture(async (fx) => {
+        const ws = await fx.provider.prepare(context, "patch-mode");
+        await writeText(fx, ws, "tool", "old", true);
+        const artifact = await fx.artifacts.put(
+          context,
+          text("changed"),
+          "text/plain",
+        );
+        for (const recreated of [false, true]) {
+          const base = await fx.provider.inspect(context, ws.workspace_id);
+          await fx.provider.commitPatch(context, base, [
+            { path: "tool", artifact, recreated },
+          ]);
+          const current = await fx.provider.inspect(context, ws.workspace_id);
+          const diff = await fx.provider.diff(context, current);
+          expect(diff.files[0]?.patch).toContain(
+            recreated ? "new file mode 100644" : "new file mode 100755",
+          );
+        }
+      }),
+      T,
+    );
+    test(
       "prepare is idempotent per task, scoped, and revisioned",
       withFixture(async (fx) => {
         const first = await fx.provider.prepare(context, "task-a");

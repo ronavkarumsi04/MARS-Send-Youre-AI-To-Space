@@ -11,6 +11,7 @@ import {
   realpath,
   rename,
   rm,
+  rmdir,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -40,6 +41,7 @@ import {
   WorkspaceNotFoundError,
   WorkspacePolicyError,
 } from "./errors";
+import { planWorkspacePatch } from "./patch";
 import { resolveSafePath, validateRelativePath } from "./paths";
 import { isSafeReadonlyMountTarget, isValidArgv } from "./sandbox";
 import { searchWorkspaceTree } from "./search";
@@ -69,6 +71,7 @@ import {
   snapshotTree,
   type TreeFile,
   type TreeSnapshot,
+  treeDigest,
   type WorkspaceLimits,
 } from "./tree";
 import type {
@@ -105,6 +108,10 @@ const checkpointManifestSchema = z
   .strict();
 
 type CheckpointManifest = z.infer<typeof checkpointManifestSchema>;
+
+type PatchJournal = NonNullable<
+  NonNullable<WorkspaceMeta["write_in_progress"]>["patch"]
+>;
 
 interface Mutex {
   tail: Promise<void>;
@@ -442,12 +449,14 @@ export async function createLocalWorkspaceProvider(
       apply: (priorPath: string) => Promise<void>;
       undo: (priorPath: string) => Promise<void>;
       phaseHook?: () => void | Promise<void>;
+      patch?: PatchJournal;
+      expectedDigest?: string;
     },
   ): Promise<void> => {
     const priorPath = join(
       rootDir,
       "staging",
-      `${current.workspace_id}-prior-${newToken()}`,
+      `${current.workspace_id}-prior-${mutation.patch?.token ?? newToken()}`,
     );
     const previous = {
       counter: current.counter,
@@ -459,13 +468,19 @@ export async function createLocalWorkspaceProvider(
     let applied = false;
     let committed = false;
     try {
-      current.write_in_progress = { started_at: now().toISOString() };
+      current.write_in_progress = {
+        started_at: now().toISOString(),
+        ...(mutation.patch ? { patch: mutation.patch } : {}),
+      };
       await saveMeta(rootDir, current);
       markerSaved = true;
+      applied = mutation.patch !== undefined;
       await mutation.apply(priorPath);
       applied = true;
       await mutation.phaseHook?.();
       const after = await treeSnapshot(current, true, false);
+      if (mutation.expectedDigest && mutation.expectedDigest !== after.digest)
+        throw new IntegrityError("Workspace does not match the planned patch");
       updateUnsupportedSkipped(current, after);
       current.counter += 1;
       current.tree_digest = after.digest;
@@ -500,7 +515,25 @@ export async function createLocalWorkspaceProvider(
       throw error;
     } finally {
       if (committed || !applied)
-        await rm(priorPath, { force: true }).catch(() => undefined);
+        await rm(priorPath, { force: true, recursive: true }).catch(
+          () => undefined,
+        );
+    }
+  };
+
+  const stageWrite = async (
+    temporary: string,
+    data: Uint8Array,
+    mode: number,
+  ) => {
+    const handle = await open(temporary, "wx", mode);
+    try {
+      await handle.writeFile(data);
+      await options.testHooks?.writePhase?.("before-sync");
+      await handle.sync();
+      await handle.chmod(mode);
+    } finally {
+      await handle.close();
     }
   };
 
@@ -939,21 +972,8 @@ export async function createLocalWorkspaceProvider(
           "staging",
           `${current.workspace_id}-write-${newToken()}`,
         );
-        let handle: FileHandle | undefined;
         try {
-          handle = await open(temporary, "wx", mode);
-          await handle.writeFile(data);
-          await options.testHooks?.writePhase?.("before-sync");
-          await handle.sync();
-          await handle.chmod(mode);
-          await handle.close();
-          handle = undefined;
-        } catch (error) {
-          await handle?.close().catch(() => undefined);
-          await rm(temporary, { force: true }).catch(() => undefined);
-          throw error;
-        }
-        try {
+          await stageWrite(temporary, data, mode);
           await commitTreeMutation(current, {
             apply: async (priorPath) => {
               if (existing) await link(absolute, priorPath);
@@ -968,6 +988,75 @@ export async function createLocalWorkspaceProvider(
         } finally {
           await rm(temporary, { force: true }).catch(() => undefined);
         }
+      });
+    },
+    async commitPatch(context, workspace, changes) {
+      return withWorkspace(context, workspace, async (current, tree) => {
+        if (workspace.revision !== current.revision)
+          throw new RevisionConflictError();
+        if (changes.length === 0) return;
+        const snapshot = await treeSnapshot(current, false, false);
+        if (snapshot.digest !== current.tree_digest)
+          throw new WorkspaceModifiedError();
+        const plan = await planWorkspacePatch(
+          context,
+          changes,
+          snapshot,
+          new Set(snapshot.skipped?.map((entry) => entry.path)),
+          options.artifacts,
+          limits,
+          extraIgnores,
+        );
+        const existing = new Set(snapshot.files.map((file) => file.path));
+        const directories = new Set(snapshot.directories);
+        const patch: PatchJournal = {
+          token: newToken(),
+          prior: changes
+            .map((change) => change.path)
+            .filter((path) => existing.has(path)),
+          added: plan.writes
+            .map((file) => file.path)
+            .filter((path) => !existing.has(path)),
+          directories: plan.directories.filter((dir) => !directories.has(dir)),
+        };
+        // The manifest is case-sensitive even when the backing volume isn't.
+        // Only journal paths as new if their first missing component is absent.
+        for (const path of [...patch.directories, ...patch.added]) {
+          if (path.includes("/") && !directories.has(dirname(path))) continue;
+          if (
+            !existing.has(path) &&
+            (await pathExists(await resolveSafePath(tree, path)))
+          )
+            throw new WorkspacePolicyError(
+              `Patch path aliases an existing entry: ${path}`,
+            );
+        }
+        await commitTreeMutation(current, {
+          patch,
+          expectedDigest: treeDigest(plan.files, plan.directories),
+          apply: async (stage) => {
+            await mkdir(stage, { mode: 0o700 });
+            for (const [i, file] of plan.writes.entries())
+              await stageWrite(join(stage, `new-${i}`), file.data, file.mode);
+            for (const [i, path] of patch.prior.entries())
+              await link(
+                await resolveSafePath(tree, path),
+                join(stage, `old-${i}`),
+              );
+            for (const path of plan.deletes) {
+              await rm(await resolveSafePath(tree, path));
+              await options.testHooks?.removePhase?.("after-remove");
+            }
+            for (const [i, file] of plan.writes.entries()) {
+              const absolute = await resolveSafePath(tree, file.path);
+              await ensureParentDirectories(tree, file.path);
+              await rename(join(stage, `new-${i}`), absolute);
+              await options.testHooks?.writePhase?.("after-rename");
+            }
+          },
+          undo: (stage) =>
+            rollbackPatch(tree, stage, patch, limits, extraIgnores),
+        });
       });
     },
     async remove(context, workspace, relativePath) {
@@ -1700,6 +1789,7 @@ export async function createLocalWorkspaceProvider(
     read: (...args) => track(() => provider.read(...args)),
     search: (...args) => track(() => provider.search(...args)),
     write: (...args) => track(() => provider.write(...args)),
+    commitPatch: (...args) => track(() => provider.commitPatch(...args)),
     remove: (...args) => track(() => provider.remove(...args)),
     runCheck: (...args) => track(() => provider.runCheck(...args)),
     exportPatch: (...args) => track(() => provider.exportPatch(...args)),
@@ -1805,6 +1895,44 @@ async function readBounded(
   return Buffer.concat(chunks, total);
 }
 
+// Idempotent: a missing hard link means either the file was never touched
+// or a previous recovery already restored it.
+async function rollbackPatch(
+  tree: string,
+  stage: string,
+  patch: PatchJournal,
+  limits: WorkspaceLimits,
+  extraIgnores: readonly string[],
+) {
+  const safe = (path: string) =>
+    resolveSafePath(tree, validateRelativePath(path, limits, extraIgnores));
+  if (await pathExists(stage)) await ensureDirectory(stage);
+  // A deleted file may become a directory. It may also still be a file
+  // after an early failure or a previous recovery attempt.
+  const missing = new Set<string>();
+  const created = [];
+  for (const dir of patch.directories) {
+    if (missing.has(dirname(dir)) || !(await isRealDirectory(await safe(dir))))
+      missing.add(dir);
+    else created.push(dir);
+  }
+  for (const path of patch.added) {
+    if (missing.has(dirname(path))) continue;
+    const absolute = await safe(path);
+    if (!(await isRealDirectory(absolute))) await rm(absolute, { force: true });
+  }
+  // A later spelling can alias an earlier parent. Remove by depth, not order.
+  const depth = (path: string) => path.split("/").length;
+  for (const dir of created.sort((a, b) => depth(b) - depth(a))) {
+    const absolute = await safe(dir);
+    if (await isRealDirectory(absolute)) await rmdir(absolute);
+  }
+  for (const [i, path] of patch.prior.entries()) {
+    const backup = join(stage, `old-${i}`);
+    if (await pathExists(backup)) await rename(backup, await safe(path));
+  }
+}
+
 async function recoverProviderState(
   rootDir: string,
   limits: WorkspaceLimits,
@@ -1871,6 +1999,19 @@ async function recoverProviderState(
           );
         }
         await resolveWorkspaceTree(rootDir, meta.workspace_id);
+        const patch = meta.write_in_progress?.patch;
+        if (patch)
+          await rollbackPatch(
+            workspacePath(rootDir, meta.workspace_id),
+            join(
+              rootDir,
+              "staging",
+              `${meta.workspace_id}-prior-${patch.token}`,
+            ),
+            patch,
+            limits,
+            extraIgnores,
+          );
         if (meta.exec_in_progress || meta.write_in_progress) {
           const skipped: NonNullable<TreeSnapshot["skipped"]> = [];
           const snapshot = await snapshotTree(
@@ -1890,7 +2031,11 @@ async function recoverProviderState(
             ),
             ...skipped.filter((entry) => entry.reason === "unsupported-name"),
           ];
-          meta.counter += 1;
+          if (patch && snapshot.digest !== meta.tree_digest)
+            throw new IntegrityError(
+              "Patch rollback did not restore the workspace",
+            );
+          if (!patch) meta.counter += 1;
           meta.tree_digest = snapshot.digest;
           meta.revision = revision(meta.counter, snapshot.digest);
           delete meta.exec_in_progress;

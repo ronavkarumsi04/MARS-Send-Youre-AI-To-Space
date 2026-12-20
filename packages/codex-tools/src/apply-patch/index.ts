@@ -27,3 +27,4 @@ export {
   seekSequence,
 } from "./seek-sequence";
 export { type Replacement, SourceFile } from "./source-file";
+export type { PatchChange, PatchTarget } from "./transaction";

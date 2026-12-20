@@ -45,6 +45,16 @@ export type TreeManifest = z.infer<typeof TreeManifestSchema>;
 const JournalSchema = z.discriminatedUnion("kind", [
   z
     .object({
+      kind: z.literal("patch"),
+      originals: z.array(
+        z
+          .object({ path: relPath, artifact: ArtifactRefSchema.nullable() })
+          .strict(),
+      ),
+    })
+    .strict(),
+  z
+    .object({
       kind: z.literal("restore"),
       checkpoint_id: z.string(),
       target_counter: z.number().int().nonnegative(),

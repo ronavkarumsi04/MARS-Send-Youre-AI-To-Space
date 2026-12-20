@@ -5,6 +5,7 @@
 
 import type { UpdateFileChunk } from "../types";
 import {
+  AmbiguousMatchError,
   MAX_SEEK_LINE_COMPARISONS,
   type SeekBudget,
   SeekBudgetExceededError,
@@ -39,6 +40,10 @@ export function computeReplacements(
   try {
     return locateReplacements(originalLines, path, chunks, budget);
   } catch (error) {
+    if (error instanceof AmbiguousMatchError)
+      throw new ReplacementError(
+        `${error.message} in ${path}. Re-read the file and retry with unique surrounding context.`,
+      );
     if (error instanceof SeekBudgetExceededError) {
       throw new ReplacementError(
         `Failed to apply chunks to ${path}: ${error.message}`,
@@ -56,7 +61,8 @@ function locateReplacements(
 ): Replacement[] {
   const replacements: Replacement[] = [];
   let lineIndex = 0;
-  for (const chunk of chunks) {
+  for (const [index, chunk] of chunks.entries()) {
+    const retry = `Chunk ${index + 1}: re-read ${path} and retry with current, unique context.`;
     if (chunk.change_context !== null) {
       const idx = seekSequence(
         originalLines,
@@ -64,10 +70,11 @@ function locateReplacements(
         lineIndex,
         false,
         budget,
+        true,
       );
       if (idx === null) {
         throw new ReplacementError(
-          `Failed to find context '${chunk.change_context}' in ${path}`,
+          `Failed to find context '${chunk.change_context.slice(0, 160)}' in ${path}. ${retry}`,
         );
       }
       lineIndex = idx + 1;
@@ -86,23 +93,29 @@ function locateReplacements(
       lineIndex,
       chunk.is_end_of_file,
       budget,
+      true,
     );
-    if (found === null && pattern[pattern.length - 1] === "") {
+    if (
+      found === null &&
+      pattern.length > 1 &&
+      pattern[pattern.length - 1] === "" &&
+      chunk.context_line_indices.at(-1)?.[0] === pattern.length - 1
+    ) {
       pattern = pattern.slice(0, -1);
-      if (newSlice[newSlice.length - 1] === "") {
-        newSlice = newSlice.slice(0, -1);
-      }
+      const trailing = chunk.context_line_indices.at(-1);
+      if (trailing) newSlice = newSlice.toSpliced(trailing[1], 1);
       found = seekSequence(
         originalLines,
         pattern,
         lineIndex,
-        chunk.is_end_of_file,
+        true,
         budget,
+        true,
       );
     }
     if (found === null) {
       throw new ReplacementError(
-        `Failed to find expected lines in ${path}:\n${chunk.old_lines.join("\n")}`,
+        `Failed to find expected lines in ${path}. ${retry}\n${chunk.old_lines.slice(0, 3).join("\n").slice(0, 320)}`,
       );
     }
     let oldStart = 0;

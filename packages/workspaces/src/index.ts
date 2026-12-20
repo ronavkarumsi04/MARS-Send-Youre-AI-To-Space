@@ -1,6 +1,7 @@
 export { createWorkspaceDiff } from "./diff";
 export * from "./errors";
 export { createInMemoryArtifactStore } from "./memory-artifacts";
+export { planWorkspacePatch, type WorkspacePatchChange } from "./patch";
 export {
   isIgnored,
   isSecret,

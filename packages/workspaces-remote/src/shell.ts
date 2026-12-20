@@ -88,6 +88,7 @@ export function scanCommand(
 }
 
 export interface ScanResult {
+  scanBytes: number;
   manifest: TreeManifest;
   skipped: SkippedEntry[];
   /** Paths of every non-regular, non-directory entry (symlinks, devices). */
@@ -180,6 +181,7 @@ export function parseScan(
     files.push({ path, mode: executable ? 493 : 420, size, sha256: sha });
   }
   return {
+    scanBytes: Buffer.byteLength(output),
     manifest: buildManifest(files, directories),
     skipped,
     blocked,

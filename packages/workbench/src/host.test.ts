@@ -12,6 +12,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { applyPatch } from "@mars/codex-tools";
 import {
   type ChildLaunch,
   type ChildOutcome,
@@ -6705,6 +6706,54 @@ test("a tool call the task is not allowed to make runs no hook at all", async ()
   await api.close();
 });
 
+test("mars_apply_patch stages against a fresh workspace revision and returns retryable tool errors", async () => {
+  const f = await fixture("apply_patch");
+  const batches: string[][] = [];
+  f.workspace.patch = {
+    async inspect(_context, id) {
+      return { provider: "test", workspace_id: id, revision: "r2" };
+    },
+    async commitPatch(ctx, ws, changes) {
+      expect(ws.revision).toBe("r2");
+      batches.push(changes.map((change) => change.path));
+      const value = required(changes[0]?.artifact ?? undefined);
+      expect(
+        new TextDecoder().decode(await f.store.artifacts.get(ctx, value)),
+      ).toBe("changed\n");
+      expect(changes[1]?.artifact).toBeNull();
+    },
+  };
+  f.readArtifacts.set(
+    "binary",
+    await f.store.artifacts.put(
+      context(),
+      new Uint8Array([0xff]),
+      "application/octet-stream",
+    ),
+  );
+  const api = await conventionsHost(f, { applyPatch });
+  await api_start(api, "task", { read: true, write: true, execute: false });
+  const session = required(f.sessions[0]);
+  const patch = required(session.options.patch);
+  await expect(
+    patch.apply(
+      "*** Begin Patch\n*** Add File: a\n+x\n*** Update File: b\n@@\n-stale\n+new\n*** End Patch",
+    ),
+  ).rejects.toThrow(/hunk 2.*b.*retry/i);
+  expect(batches).toEqual([]);
+  expect(
+    await patch.apply(
+      "*** Begin Patch\n*** Update File: a\n@@\n-checkpoint\n+changed\n*** Delete File: binary\n*** End Patch",
+    ),
+  ).toContain("D binary");
+  expect(batches).toEqual([["a", "binary"]]);
+  expect(f.writes).toEqual([]);
+  expect(f.removes).toEqual([]);
+  session.finish("completed");
+  await session.disposed;
+  await api.close();
+});
+
 test("mars_apply_patch can delete or move a binary file: existence never decodes content", async () => {
   const f = await fixture("apply_patch");
   const png = await f.store.artifacts.put(
@@ -6815,12 +6864,12 @@ test("mars_apply_patch is declared only with read and write approval and writes,
   await api_start(api, "task", { read: true, write: true, execute: false });
   const writable = required(f.sessions[0]);
   const patch = required(writable.options.patch);
-  expect(
-    await patch.apply(
+  await expect(
+    patch.apply(
       "*** Begin Patch\n*** Add File: added.txt\n+new\n*** End Patch",
     ),
-  ).toBe(
-    "apply_patch failed at hunk 3: Failed to find expected lines in missing.txt:\nold\nHunks before it were applied:\nA added.txt\nD obsolete.txt",
+  ).rejects.toThrow(
+    "apply_patch failed at hunk 3: Failed to find expected lines in missing.txt:\nold\nInspect these changes before retrying:\nA added.txt\nD obsolete.txt",
   );
   expect(seen).toHaveLength(1);
   expect(f.writes).toEqual(["added.txt"]);

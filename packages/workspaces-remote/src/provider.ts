@@ -31,6 +31,7 @@ import {
   type LocalExecutionResult,
   type LocalWorkspaceProvider,
   type PatchExportResult,
+  planWorkspacePatch,
   RevisionConflictError,
   SandboxUnavailableError,
   snapshotTree,
@@ -774,6 +775,53 @@ export async function createRemoteWorkspaceProvider(
   ): Promise<void> {
     const journal = row.journal;
     if (!journal) return;
+    if (journal.kind === "patch") {
+      const root = treeRoot(row);
+      const current = await scan(root);
+      const prior = new Map(
+        row.manifest.files.map((file) => [file.path, file]),
+      );
+      const directories = new Set(row.manifest.directories);
+      const present = new Set(current.manifest.files.map((file) => file.path));
+      const currentDirs = new Set(current.manifest.directories);
+      const created = new Set<string>();
+      const restore = [];
+      for (const { path, artifact } of journal.originals) {
+        validate(path);
+        const file = prior.get(path);
+        if (artifact && file && artifact.sha256 === file.sha256) {
+          assertParentsSafe(current, path);
+          restore.push({ file, artifact });
+        } else if (!artifact && !file) {
+          if (present.has(path)) {
+            assertParentsSafe(current, path);
+            await removePaths(root, [path], "-f");
+          }
+          for (const dir of ancestors(path)) {
+            if (!directories.has(dir) && currentDirs.has(dir)) created.add(dir);
+          }
+        } else
+          throw new IntegrityError(
+            "Patch journal does not match the workspace",
+          );
+      }
+      for (const dir of [...created].sort((a, b) => b.length - a.length))
+        await remoteShell(
+          `rmdir -- ${shellQuote(remotePath(root, dir))}`,
+          "patch rollback",
+        );
+      for (const { file, artifact } of restore) {
+        const data = await options.artifacts.get(context, artifact);
+        assertArtifactBytes(data, artifact);
+        await uploadVerified(root, file.path, data);
+        await setModes(root, [file]);
+      }
+      await verifyRemote(row);
+      await syncMirror(row, row.manifest);
+      row.journal = null;
+      store.update(row);
+      return;
+    }
     if (journal.kind === "mutate") {
       await settleMutation(row);
       return;
@@ -1104,6 +1152,89 @@ export async function createRemoteWorkspaceProvider(
           await uploadVerified(treeRoot(row), path, data);
           await setModes(treeRoot(row), [{ path, mode }]);
         });
+      });
+    },
+
+    commitPatch(context, workspace, changes) {
+      return withWorkspace(context, workspace, async (row) => {
+        if (workspace.revision !== row.revision)
+          throw new RevisionConflictError();
+        if (changes.length === 0) return;
+        const current = await verifyRemote(row);
+        const plan = await planWorkspacePatch(
+          context,
+          changes,
+          row.manifest,
+          current.blocked,
+          options.artifacts,
+          limits,
+          extraIgnores,
+        );
+        const next = buildManifest(plan.files, plan.directories);
+        const prior = new Map(
+          row.manifest.files.map((file) => [file.path, file]),
+        );
+        // Rollback needs a scan even after a partial upload. Reserve space
+        // for find metadata and sha256sum rows without crediting deletes.
+        let scanBytes = current.scanBytes;
+        const directories = new Set(row.manifest.directories);
+        for (const dir of plan.directories) {
+          if (!directories.has(dir)) scanBytes += 32 + Buffer.byteLength(dir);
+        }
+        for (const file of plan.writes) {
+          scanBytes += prior.has(file.path)
+            ? 20
+            : 104 + 2 * Buffer.byteLength(file.path);
+        }
+        if (scanBytes > maxScanBytes)
+          throw new LimitExceededError(
+            "Patch may exceed the remote scan limit; retry with fewer files",
+          );
+        const originals = [];
+        for (const { path } of changes) {
+          remotePath(treeRoot(row), path);
+          const file = prior.get(path);
+          const artifact = file
+            ? await options.artifacts.put(
+                context,
+                await readMirror(row, file),
+                "application/octet-stream",
+              )
+            : null;
+          if (file && file.sha256 !== artifact?.sha256)
+            throw new IntegrityError("Invalid patch backup");
+          originals.push({ path, artifact });
+        }
+        // Until the new revision is durable, the next access must undo the
+        // whole batch, never adopt a partially uploaded tree as a new revision.
+        const pending = {
+          ...row,
+          journal: { kind: "patch" as const, originals },
+        };
+        store.update(pending);
+        try {
+          const root = treeRoot(row);
+          await removePaths(root, plan.deletes, "-f");
+          for (const file of plan.writes)
+            await uploadVerified(root, file.path, file.data);
+          await setModes(root, plan.writes);
+          await verifyRemote({ ...row, manifest: next });
+          await syncMirror(
+            row,
+            next,
+            new Map(plan.writes.map((file) => [file.path, file.data])),
+          );
+          const counter = row.counter + 1;
+          store.update({
+            ...row,
+            manifest: next,
+            counter,
+            revision: revisionOf(counter, next.digest),
+          });
+        } catch (error) {
+          await recoverJournal(context, pending);
+          throw error;
+        }
       });
     },
 
