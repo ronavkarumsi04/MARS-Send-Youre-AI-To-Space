@@ -100,7 +100,14 @@ function maskHeaders(text: string): string {
   );
 }
 
+const credentialSetting = new RegExp(
+  String.raw`^["'*_]{0,2}(?:[\w.-]+[_-])?${field}["'*_]{0,2}[ \t]*[:=]`,
+  "i",
+);
+
 function startsSetting(prefix: string, rest: string) {
+  // Always rescan a second credential, even across mixed dotenv/YAML syntax.
+  if (credentialSetting.test(rest)) return true;
   // Match the label's syntax and indentation first. An arbitrary lower-case
   // word followed by '=' can be part of a wrapped password, even after a gap.
   const env = /=\s*\n$/.test(prefix);

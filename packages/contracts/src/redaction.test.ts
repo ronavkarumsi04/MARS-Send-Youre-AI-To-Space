@@ -125,6 +125,20 @@ test("an empty credential does not consume the next setting", () => {
   }
 });
 
+test("an empty credential never consumes a following credential label", () => {
+  for (const text of [
+    "token=\n\npassword: opaque-canary",
+    "token=\r\n  DB_PASSWORD: opaque-canary",
+    "token:\n  API key = opaque-canary",
+    "token=\n\n**Password:** opaque-canary",
+    'token=\n"password": "opaque-canary"',
+  ]) {
+    expect(redactSecrets(text)).toBe(
+      text.replace("opaque-canary", "[redacted]"),
+    );
+  }
+});
+
 test("quoted authorization headers preserve shell arguments and surrounding JSON", () => {
   const empty = 'curl -H "Authorization:" --verbose';
   expect(redactSecrets(empty)).toBe(empty);
