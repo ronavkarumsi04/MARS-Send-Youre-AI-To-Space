@@ -7,6 +7,7 @@ import {
   realpath,
   rm,
   stat,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -124,6 +125,35 @@ test.skipIf(process.platform === "win32")(
       await rm(root, { recursive: true, force: true });
     }
   },
+);
+
+test.skipIf(process.platform !== "win32")(
+  "Windows provider accepts the native temp path but not junctions",
+  async () => {
+    const base = await mkdtemp(join(tmpdir(), "mars-path-"));
+    const sourceRoot = join(base, "source");
+    const rootDir = join(base, "state");
+    const options = {
+      sourceRoot,
+      rootDir,
+      artifacts: createInMemoryArtifactStore(),
+    };
+    try {
+      await mkdir(sourceRoot);
+      const provider = await createLocalWorkspaceProvider(options);
+      await provider.close();
+      const link = join(base, "alias");
+      await symlink(rootDir, link, "junction");
+      for (const path of [link, join(link, "nested")]) {
+        await expect(
+          createLocalWorkspaceProvider({ ...options, rootDir: path }),
+        ).rejects.toBeInstanceOf(WorkspacePolicyError);
+      }
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  },
+  30000,
 );
 
 test("private provider roots support nested search and reject public Windows ACLs", async () => {

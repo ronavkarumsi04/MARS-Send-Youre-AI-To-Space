@@ -192,13 +192,38 @@ async function resolveProviderOptions(
     );
   }
   if (process.platform === "win32") {
-    if (!(await ensurePrivateStateDirectory(requestedRoot))) {
+    // TEMP can contain 8.3 aliases. Use the long path for ACL validation,
+    // but never canonicalize a junction or symlink into a trusted root.
+    if (workspacePathKey(rootCandidate) !== workspacePathKey(requestedRoot)) {
+      for (
+        let path = requestedRoot;
+        path !== dirname(path);
+        path = dirname(path)
+      ) {
+        try {
+          if ((await lstat(path)).isSymbolicLink())
+            throw new WorkspacePolicyError("rootDir cannot contain links");
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        }
+      }
+    }
+    if (
+      !isAbsoluteHostPath(rootCandidate) ||
+      !(await ensurePrivateStateDirectory(rootCandidate))
+    ) {
       throw new WorkspacePolicyError("rootDir must have a private Windows ACL");
     }
   } else {
     await mkdir(requestedRoot, { recursive: true, mode: 0o700 });
   }
   const rootDir = await realDirectory(options.rootDir, "rootDir");
+  if (
+    process.platform === "win32" &&
+    workspacePathKey(rootDir) !== workspacePathKey(rootCandidate)
+  ) {
+    throw new WorkspacePolicyError("rootDir changed during ACL validation");
+  }
   if (
     isInsideOrEqual(rootDir, sourceRoot) ||
     isInsideOrEqual(sourceRoot, rootDir)
