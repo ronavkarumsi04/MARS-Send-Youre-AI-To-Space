@@ -68,6 +68,8 @@ test("display redaction covers provider tokens, headers, assignments and opaque 
 
 test("complete cookie headers and PEM blocks are scrubbed before field matching", () => {
   const cookie = 'Cookie: id="opaque-canary"; second=more-canary';
+  const curl = "curl -H'Cookie:' https://example.test";
+  expect(redactSecrets(curl)).toBe(curl);
   expect(
     redactSecrets("don't log Cookie: 'opaque-canary'; id=more-canary"),
   ).not.toContain("canary");

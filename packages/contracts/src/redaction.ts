@@ -40,7 +40,7 @@ function maskCookies(text: string) {
     );
   }
   return text.replace(
-    /(?<![\p{L}\p{N}_])(["'\x60])(?:\\.|(?!\1)[^\\\r\n])*\1(?![\p{L}\p{N}_])|\bcookie:[^\r\n]*(?:\r?\n[ \t][^\r\n]*)*/giu,
+    /(?:(?<![\p{L}\p{N}_])|(?=["'\x60](?:set-)?cookie:))(["'\x60])(?:\\.|(?!\1)[^\\\r\n])*\1(?![\p{L}\p{N}_])|\bcookie:[^\r\n]*(?:\r?\n[ \t][^\r\n]*)*/giu,
     (match, quote: string | undefined) =>
       quote ? quote + header(match.slice(1, -1)) + quote : header(match),
   );
