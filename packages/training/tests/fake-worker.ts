@@ -35,6 +35,16 @@ const start = JSON.parse(input.split("\n")[0] ?? "{}");
 send({ type: "ready", versions });
 console.error("fake worker: started");
 
+if (mode === "redaction") {
+  console.error("diagnostic TOKEN=synthetic-canary");
+  send({
+    type: "error",
+    code: "token=synthetic-canary",
+    message: "Authorization: Bearer synthetic-canary",
+  });
+  process.exit(1);
+}
+
 if (mode === "error") {
   send({ type: "error", code: "worker_error", message: "synthetic failure" });
   process.exit(1);

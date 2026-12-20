@@ -401,6 +401,10 @@ app.on("ready", async () => {
         return {
           workspace: JSON.stringify(connection.connection.scope),
           key: activeProvider?.key,
+          privateValues: [
+            connection.connection.token,
+            ...Object.values(envKeys).filter((key): key is string => !!key),
+          ],
           provider: activeProvider,
         };
       },

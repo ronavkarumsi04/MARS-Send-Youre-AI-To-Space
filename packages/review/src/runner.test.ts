@@ -110,6 +110,18 @@ const setup = (
 };
 const tick = () => new Promise((resolve) => setTimeout(resolve, 15));
 
+test("background review redacts transcript content and structured log fields", async () => {
+  const model = fakeModel(() => output([]));
+  const { runner, log } = setup(model);
+  const result = await runner.reviewNow({
+    ...turn("token=synthetic-canary"),
+    transcript: [{ role: "assistant", content: "Bearer synthetic-canary" }],
+  });
+  expect(result.status).toBe("completed");
+  expect(model.requests[0]?.user).not.toContain("synthetic-canary");
+  expect(JSON.stringify(log())).not.toContain("synthetic-canary");
+});
+
 test("a supported lesson becomes memory and skill proposals, never direct writes", async () => {
   const model = fakeModel(() =>
     output([

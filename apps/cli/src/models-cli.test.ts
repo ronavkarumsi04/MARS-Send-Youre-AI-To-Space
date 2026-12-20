@@ -143,7 +143,7 @@ test("CLI adds a provider and model, then lists them without printing key values
 
 test("CLI warns when an untrusted project model file is ignored", async () => {
   const marsHome = await mkdtemp(join(tmpdir(), "mars-cli-home-"));
-  const projectDirectory = await mkdtemp(join(tmpdir(), "mars-cli-project-"));
+  const projectDirectory = await mkdtemp(join(tmpdir(), "never-output-this-"));
   try {
     const projectConfig = join(projectDirectory, ".mars");
     await mkdir(projectConfig, { recursive: true });
@@ -159,6 +159,7 @@ test("CLI warns when an untrusted project model file is ignored", async () => {
     const result = await runCli(["models", "list"], marsHome, projectDirectory);
     expect(result.exit).toBe(0);
     expect(result.errors).toContain("Ignoring untrusted project model config");
+    expect(result.errors).not.toContain("never-output-this");
     expect(result.errors).toContain("--trust-project");
     expect(result.output).not.toContain('"id": "project/model"');
 

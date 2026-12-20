@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { redactSecrets, secretValues } from "@mars/contracts";
 import { TrainingError } from "./errors";
 import {
   defaultWorkerPython,
@@ -170,10 +171,11 @@ async function* lines(
 async function drainTail(
   stream: ReadableStream<Uint8Array>,
   tail: string[],
+  known: readonly string[] = [],
 ): Promise<void> {
   try {
     for await (const line of lines(stream)) {
-      tail.push(line.slice(0, 1000));
+      tail.push(redactSecrets(line, known).slice(0, 1000));
       if (tail.length > LOG_TAIL) tail.shift();
     }
   } catch {}
@@ -236,7 +238,8 @@ export async function runTrainingWorker(
   const deadline = setTimeout(() => kill("deadline"), remaining);
   const onAbort = () => kill("cancelled");
   options.signal?.addEventListener("abort", onAbort, { once: true });
-  const stderrDone = drainTail(proc.stderr, logTail);
+  const known = secretValues(options.env);
+  const stderrDone = drainTail(proc.stderr, logTail, known);
   let done: WorkerDone | null = null;
   let versions: WorkerVersions | null = null;
   let error: RunWorkerOutcome["error"] = null;
@@ -264,13 +267,19 @@ export async function runTrainingWorker(
       } else if (message.type === "done") {
         done = message;
       } else {
-        error = { code: message.code, message: message.message };
+        error = {
+          code:
+            redactSecrets(message.code, known) === message.code
+              ? message.code
+              : "worker_error",
+          message: redactSecrets(message.message, known).slice(0, 2000),
+        };
       }
     }
   } catch (cause) {
     error ??= {
       code: "worker_protocol",
-      message: String(cause).slice(0, 2000),
+      message: redactSecrets(String(cause), known).slice(0, 2000),
     };
     killWorkerGroup(proc, options.killGraceMs);
   }
@@ -342,7 +351,7 @@ export async function probeWorker(
     if (error instanceof TrainingError) throw error;
     throw new TrainingError(
       "worker_protocol",
-      `probe failed: ${String(error).slice(0, 500)}`,
+      `probe failed: ${redactSecrets(String(error), secretValues(env)).slice(0, 500)}`,
     );
   } finally {
     clearTimeout(timer);

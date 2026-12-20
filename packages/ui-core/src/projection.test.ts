@@ -27,6 +27,27 @@ function journalFrom(name: string) {
   };
 }
 
+test("transcript hides secrets in legacy requests, final artifacts and diff lines without modifying inputs", () => {
+  const task = { ...fixtureTask(), request: "OPENAI_API_KEY=synthetic-canary" };
+  const output = projectTranscript({
+    events: [],
+    task,
+    finalText: '{"refreshToken":"synthetic-canary"}',
+    diff: {
+      files: [
+        {
+          path: "foo",
+          status: "modified",
+          patch: "+Authorization: Bearer synthetic-canary",
+        },
+      ],
+    },
+  });
+  expect(output.entries).toHaveLength(3);
+  expect(JSON.stringify(output)).not.toContain("synthetic-canary");
+  expect(task.request).toContain("synthetic-canary");
+});
+
 describe("projectTranscript (criterion 1)", () => {
   for (const type of EVENT_TYPES)
     test(`${type} matches golden`, () => {

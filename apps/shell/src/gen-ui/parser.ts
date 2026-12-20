@@ -1,4 +1,6 @@
 import { parser } from "@lezer/markdown";
+import { redactData } from "@mars/contracts";
+import { redactChatText } from "./redaction";
 import {
   type Component,
   Id,
@@ -127,13 +129,13 @@ export function readCard(
   if (raw.length > MAX_CARD_CHARS) {
     return {
       kind: "invalid",
-      raw: `${raw.slice(0, 4096)}\n… Raw data truncated: card exceeds ${MAX_CARD_CHARS} characters.`,
+      raw: `${redactChatText(raw).slice(0, 4096)}\n… Raw data truncated: card exceeds ${MAX_CARD_CHARS} characters.`,
     };
   }
   const head = opening.exec(raw);
   const end = closesCard.exec(raw);
   if (!end && streaming) return { kind: "loading" };
-  const invalid = { kind: "invalid" as const, raw };
+  const invalid = { kind: "invalid" as const, raw: redactChatText(raw) };
   if (!head || !end || !head[1]) return invalid;
   const id = head[2] ?? `card-${offset}`;
   if (!Id.safeParse(id).success || ids.has(id)) return invalid;
@@ -141,7 +143,7 @@ export function readCard(
   try {
     const component = validateComponent(
       head[1],
-      JSON.parse(raw.slice(head[0].length, end.index)),
+      redactData(JSON.parse(raw.slice(head[0].length, end.index))),
     );
     return component ? { kind: "ready", component, id } : invalid;
   } catch {

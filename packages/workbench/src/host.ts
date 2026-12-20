@@ -331,6 +331,7 @@ export interface WorkbenchHostOptions {
   /** Repository conventions (instruction files, skill folders, hooks, slash commands, apply_patch). */
   conventions?: WorkbenchConventions;
   hostPrivateRoots?: string[];
+  privateValues?: readonly string[];
   runtimeFactory?: (options: RuntimeSessionOptions) => Promise<RuntimeSession>;
   mcp?: RuntimeSessionOptions["mcp"];
 }
@@ -422,6 +423,7 @@ export async function createWorkbenchHost(
   )
     throw new Error("Workspace label must not be a host path.");
   const active = new Map<string, RuntimeSession>();
+  const clean = options.registry.outputRedactor(options.privateValues);
   // Export and restore of one candidate never overlap: an export reports the bytes it read.
   const candidateBusy = new Set<string>();
   const exclusiveCandidate = async <T>(
@@ -772,7 +774,7 @@ export async function createWorkbenchHost(
             check_logs: [...runIds]
               .flatMap((id) => {
                 const logs = id && checkLogs.get(id);
-                return logs ? [logs] : [];
+                return logs ? [clean(logs)] : [];
               })
               .slice(0, 8),
           }
@@ -1385,7 +1387,7 @@ export async function createWorkbenchHost(
         transcript: [
           {
             role: "user",
-            content: instruction.slice(0, REVIEW_TRANSCRIPT_LENGTH),
+            content: clean(instruction).slice(0, REVIEW_TRANSCRIPT_LENGTH),
           },
           {
             role: "assistant",
@@ -1404,7 +1406,7 @@ export async function createWorkbenchHost(
     workspace: options.workspace,
     scrubOutput: async (context, taskId, output) => {
       const patterns = await privatePatterns(context, taskId);
-      return redact(output, [
+      return redact(clean(output), [
         ...patterns,
         ...patterns.map((pattern) => JSON.stringify(pattern).slice(1, -1)),
       ]);
@@ -1437,7 +1439,8 @@ export async function createWorkbenchHost(
           // Review is advisory; it never affects the task.
         }
         const iterationsBefore = reviewable ? modelIterations(runtime) : 0;
-        const outcome = await runtime.run(instruction);
+        const raw = await runtime.run(instruction);
+        const outcome = { ...raw, content: clean(raw.content) };
         if (options.memory) {
           const context = internalContext(options.scope);
           try {
@@ -2871,6 +2874,7 @@ export async function createWorkbenchHost(
     let deadline = launch.provisionalDeadline;
     const editFormat = await editFormatFor(context, taskId, launch.modelId);
     const runtime = await runtimeFactory({
+      redactOutput: clean,
       ...(options.mcp ? { mcp: options.mcp } : {}),
       ...foregroundBudget(context, taskId),
       ...editFormat,
@@ -3239,6 +3243,12 @@ export async function createWorkbenchHost(
     },
     async create(context, task, createOptions) {
       checkContext(context);
+      if (
+        [task.request, ...task.acceptance_criteria].some(
+          (text) => clean(text) !== text,
+        )
+      )
+        throw new WorkbenchError("invalid_request");
       return createOptions?.launch_key === undefined
         ? options.store.create(context, task)
         : options.store.create(context, task, {
@@ -3247,7 +3257,11 @@ export async function createWorkbenchHost(
     },
     async list(context) {
       checkContext(context);
-      return options.store.list(context);
+      return (await options.store.list(context)).map((task) => ({
+        ...task,
+        request: clean(task.request),
+        acceptance_criteria: clean(task.acceptance_criteria),
+      }));
     },
     async inspect(context, taskId, includeContextMap) {
       checkContext(context);
@@ -3399,6 +3413,8 @@ export async function createWorkbenchHost(
       }
       return {
         ...task,
+        request: clean(task.request),
+        acceptance_criteria: clean(task.acceptance_criteria),
         ...(includeContextMap ? { context_map: contextMap } : {}),
         model_tier: classification?.tier ?? null,
         usage_totals: usage,
@@ -3451,7 +3467,7 @@ export async function createWorkbenchHost(
         const patterns = await privatePatterns(context, taskId);
         for (const row of rows)
           assertPublicBytes(new TextEncoder().encode(row.text), patterns);
-        return rows;
+        return clean(rows);
       } catch (error) {
         if (
           error !== null &&
@@ -3785,6 +3801,7 @@ export async function createWorkbenchHost(
           launch.model_id,
         );
         runtime = await runtimeFactory({
+          redactOutput: clean,
           ...(options.mcp ? { mcp: options.mcp } : {}),
           ...foregroundBudget(context, running.task_id),
           ...editFormat,
@@ -3882,6 +3899,8 @@ export async function createWorkbenchHost(
     },
     async steer(context, taskId, instruction) {
       checkContext(context);
+      if (clean(instruction) !== instruction)
+        throw new WorkbenchError("invalid_request");
       const task = await options.store.inspect(context, taskId);
       const runtime = active.get(taskId);
       if (task.status !== "paused" && (task.status !== "running" || !runtime))

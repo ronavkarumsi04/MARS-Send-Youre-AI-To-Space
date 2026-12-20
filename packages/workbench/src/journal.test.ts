@@ -5,6 +5,31 @@ import { join } from "node:path";
 import { JournalEntryIdsSchema } from "@mars/contracts";
 import { projectJournal, readJournalFile } from "./journal";
 
+test("journal redacts reasoning, messages, tool output and compaction", () => {
+  const secret = "X-API-Key: synthetic-canary";
+  const entries = [
+    ...["assistant", "user", "toolResult"].map((role) => ({
+      type: "message",
+      id: role,
+      message: {
+        role,
+        content: [
+          { type: "thinking", thinking: secret },
+          { type: "text", text: secret },
+        ],
+      },
+    })),
+    { type: "compaction", id: "summary", summary: secret },
+  ];
+  const rows = projectJournal(
+    entries,
+    entries.map((e) => e.id),
+    false,
+  );
+  expect(rows).toHaveLength(5);
+  for (const row of rows) expect(row.text).not.toContain("synthetic-canary");
+});
+
 test("journal separates reasoning, preserves untrusted text, hides private metadata and bounds ids", () => {
   expect(
     projectJournal(

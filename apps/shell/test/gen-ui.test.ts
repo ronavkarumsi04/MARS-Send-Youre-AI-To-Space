@@ -107,6 +107,29 @@ function harness() {
   return { renderer, root, one, all, sent };
 }
 
+test("Gen UI scrubs streamed Markdown, decoded cards and malformed raw fallbacks", () => {
+  const { renderer, root } = harness();
+  const secret = "synthetic-canary";
+  const text = [
+    "Authorization: Bearer " + secret,
+    block("DiffViewer", "safe", {
+      file: "ok.ts",
+      diff: "+api_key=" + secret,
+    }).replace("api_key", "api\\u005fkey"),
+    '<gen-ui name="Bad">{"token":"' + secret + '"}</gen-ui>',
+    "after",
+  ].join("\n");
+  for (const c of text) {
+    renderer.append(c);
+    expect(root.textContent.includes(secret)).toBe(false);
+  }
+  renderer.append("", true);
+  expect(root.textContent).not.toContain(secret);
+  expect(root.textContent).toContain("ok.ts");
+  expect(root.textContent).toContain("View Raw Data");
+  expect(root.textContent).toContain("after");
+});
+
 test("streams Markdown and multiple inline cards at arbitrary token boundaries", () => {
   const { renderer, root, one, all } = harness();
   const parts = [

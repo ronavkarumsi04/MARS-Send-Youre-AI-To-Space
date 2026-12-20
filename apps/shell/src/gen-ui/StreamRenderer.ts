@@ -2,6 +2,7 @@ import { TreeFragment } from "@lezer/common";
 import { h, type ShellDocument, type ShellElement } from "../renderer/dom";
 import { type CardControls, renderComponent } from "./components";
 import { type ChatNode, chatParser, messageParts, readCard } from "./parser";
+import { redactChatText } from "./redaction";
 
 const blockTags: Record<string, string> = {
   Paragraph: "p",
@@ -75,6 +76,7 @@ const previewControls: Controls = () => ({
 export class StreamRenderer {
   readonly element: ShellElement;
   private text = "";
+  private source = "";
   private streamed = false;
   private fragments: readonly TreeFragment[] = [];
   private slots: ShellElement[] = [];
@@ -96,8 +98,16 @@ export class StreamRenderer {
       this.streamed = true;
       this.element.setAttribute("class", "gen-message gen-stream");
     }
+    this.source += chunk;
+    const safe = redactChatText(this.source);
+    // A new chunk can complete a token in an earlier parse fragment.
+    if (!safe.startsWith(this.text)) {
+      this.fragments = [];
+      this.parts = [];
+      this.text = "";
+    }
     const start = this.text.length;
-    this.text += chunk;
+    this.text = safe;
     const tree = chatParser.parse(
       this.text,
       TreeFragment.applyChanges(this.fragments, [

@@ -10,6 +10,8 @@ import {
   type JobRef,
   type JobResult,
   type RequestContext,
+  redactData,
+  secretValues,
   type TrainingService,
   type VersionRef,
 } from "@mars/contracts";
@@ -432,6 +434,9 @@ export function createTrainingService(
     const next = {
       ...job,
       ...patch,
+      ...(patch.error
+        ? { error: redactData(patch.error, secretValues(process.env)) }
+        : {}),
       updated_at: new Date(now()).toISOString(),
     };
     await jobs.put(next);

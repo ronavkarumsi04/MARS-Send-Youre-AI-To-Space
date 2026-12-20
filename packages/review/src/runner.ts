@@ -9,6 +9,7 @@ import type {
   SkillMutationOptions,
   SkillProposalService,
 } from "@mars/contracts";
+import { redactData } from "@mars/contracts";
 import { MemoryStoreError } from "@mars/memory";
 import { SkillError, withDirectoryLock } from "@mars/skills";
 import { type ReviewModelGateway, ReviewRateLimit } from "./model";
@@ -247,7 +248,7 @@ export class ReviewRunner {
     await withDirectoryLock(this.logRoot, () =>
       appendFile(
         join(this.logRoot, "review.jsonl"),
-        `${JSON.stringify(record)}\n`,
+        `${JSON.stringify(redactData(record))}\n`,
         { mode: 0o600 },
       ),
     );
@@ -382,7 +383,7 @@ export class ReviewRunner {
         throw new Error(SNAPSHOT_CHANGED);
       const prompt = JSON.stringify({
         untrusted_evidence: true,
-        transcript: turn.transcript,
+        transcript: redactData(turn.transcript),
         memory: memory.entries
           .slice(0, REVIEW_LIMITS.memory_entries)
           .map((entry) => ({ target: entry.target, fact: entry.fact })),

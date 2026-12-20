@@ -7236,7 +7236,9 @@ async function hostCheckFixture() {
       exit_code: exitCode,
       stdout: new TextEncoder().encode(exitCode ? "1 fail" : "1 pass"),
       stderr: exitCode
-        ? new TextEncoder().encode(`Diagnostic path: ${f.root}/test`)
+        ? new TextEncoder().encode(
+            `Diagnostic path: ${f.root}/test\nprovider dummy-not-live`,
+          )
         : new Uint8Array(),
       output_truncated: exitCode !== 0,
       timed_out: false,
@@ -7309,6 +7311,21 @@ test("host checks are advertised by id only and refused without execute approval
   await noSandbox.close();
 });
 
+test("task requests never persist credentials or configured provider keys", async () => {
+  const { host } = await hostCheckFixture();
+  const api = await host();
+  for (const request of [
+    "echo dummy-not-live",
+    "show token=synthetic-canary",
+  ]) {
+    await expect(
+      api.create(context(), { ...task(), request }),
+    ).rejects.toMatchObject({ code: "invalid_request" });
+  }
+  expect(await api.list(context())).toHaveLength(0);
+  await api.close();
+});
+
 test("a protected host check binds its verdict to the exact patch bytes; a failing exit, an owned-path edit, or a changed patch never reads as verified", async () => {
   const { f, runs, host, setExit, testFile } = await hostCheckFixture();
   const api = await host();
@@ -7363,7 +7380,8 @@ test("a protected host check binds its verdict to the exact patch bytes; a faili
       checks: [
         {
           check_index: 0,
-          output_tail: "1 fail\nDiagnostic path: [redacted]/test",
+          output_tail:
+            "1 fail\nDiagnostic path: [redacted]/test\nprovider [redacted]",
           capture_truncated: true,
         },
       ],

@@ -689,6 +689,20 @@ describe("training job lifecycle (fake worker)", () => {
     expect(leaked.verdict.codes).toContain("lineage_leakage");
   });
 
+  test("training log tails and failure records redact worker secrets", async () => {
+    const { service, bytes, putManifest } = await setup("redaction");
+    const job = await service.submit(
+      context,
+      await putManifest(manifestFor(bytes)),
+      budget,
+    );
+    await service.wait(context, job.job_id);
+    const record = await service.inspectRecord(context, job.job_id);
+    expect(record.error?.code).toBe("worker_error");
+    expect(JSON.stringify(record)).toContain("diagnostic");
+    expect(JSON.stringify(record)).not.toContain("synthetic-canary");
+  });
+
   test("worker errors, protocol garbage and mismatched adapter configs fail the job", async () => {
     for (const [mode, code] of [
       ["error", "worker_error"],

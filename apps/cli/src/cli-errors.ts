@@ -1,3 +1,5 @@
+import { redactSecrets, secretValues } from "@mars/contracts";
+
 /**
  * A command-line mistake whose message is safe to print verbatim. Subclasses must keep it
  * that way: name flags, environment variable names and user-supplied paths only, never a
@@ -17,7 +19,10 @@ export function cliErrorMessage(
   error: unknown,
   redactedFailure?: string,
 ): string {
-  if (error instanceof CliUsageError) return error.message;
-  if (redactedFailure !== undefined) return redactedFailure;
-  return error instanceof Error ? error.message : "MARS command failed";
+  const text =
+    error instanceof CliUsageError
+      ? error.message
+      : (redactedFailure ??
+        (error instanceof Error ? error.message : "MARS command failed"));
+  return redactSecrets(text, secretValues(process.env));
 }

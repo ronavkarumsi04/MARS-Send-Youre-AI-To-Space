@@ -71,15 +71,29 @@ const StartSchema = z
   })
   .strict();
 
-function reportPackagingError(error: unknown) {
+export function reportPackagingError(error: unknown) {
   if (process.env.MARS_PACKAGING_SMOKE !== "1" || !(error instanceof Error))
     return;
-  const frames = error.stack
-    ?.split("\n")
-    .filter((line) => /^\s+at /.test(line));
+  // Even frame paths, error names and codes can contain provider-supplied text.
+  const kind =
+    error instanceof TypeError
+      ? "TypeError"
+      : error instanceof SyntaxError
+        ? "SyntaxError"
+        : error instanceof RangeError
+          ? "RangeError"
+          : "Error";
   const code = (error as NodeJS.ErrnoException).code;
+  const allowed = [
+    "ENOENT",
+    "EACCES",
+    "EPERM",
+    "EADDRINUSE",
+    "MODULE_NOT_FOUND",
+    "ERR_MODULE_NOT_FOUND",
+  ];
   process.stderr.write(
-    `${error.name}${code ? ` (${code})` : ""}\n${frames?.join("\n") ?? ""}\n`,
+    `${kind}${code && allowed.includes(code) ? ` (${code})` : ""}\n`,
   );
 }
 

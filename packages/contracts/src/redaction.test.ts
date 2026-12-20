@@ -1,0 +1,80 @@
+import { expect, test } from "bun:test";
+import { redactData, redactSecrets } from "./redaction";
+
+test("display redaction covers provider tokens, headers, assignments and opaque literals", () => {
+  for (const sample of [
+    "sk-proj-",
+    "xai-",
+    "gsk_",
+    "AIza",
+    "nvapi-",
+    "ghp_",
+    "github_pat_",
+    "hf_",
+    "glpat-",
+    "npm_",
+    "xoxb-",
+    "OPENAI_API_KEY=",
+    "API key: ",
+    "X-Auth-Token: ",
+    "access token = ",
+    "https://example.test/#access_token=",
+    'api_key="',
+    "GITHUB_TOKEN=",
+    "X-Api-Key: ",
+    "Authorization: Token ",
+    "Bearer ",
+    "Basic ",
+    "https://example.test/?access_token=",
+    "https://example.test/?key=",
+    "https://user:",
+    "--api-key ",
+    "refreshToken: ",
+    "client_secret=",
+    "Cookie: session=",
+  ]) {
+    const fake = "fixtureCanary1234567890";
+    const value =
+      sample + fake + (sample.endsWith("user:") ? "@example.test" : "");
+    expect(redactSecrets(value)).not.toContain(fake);
+  }
+  const known = ["opaque.canary", "opaque.canary.long"];
+  expect(redactSecrets("see opaque.canary.long", known)).toBe("see [redacted]");
+  for (const text of [
+    "task-abcdefghijklmnop",
+    "the token budget is fine",
+    "API keys",
+    "max_tokens: 100",
+    "basic checks",
+    "OPENAI_API_KEY is unset",
+  ]) {
+    expect(redactSecrets(text)).toBe(text);
+  }
+});
+
+test("redaction preserves JSON and surrounding diagnostics, including repeated scrubbing", () => {
+  const value = {
+    Authorization: "Bearer fake",
+    nested: [{ apiKey: "fake value", tokens: 2 }],
+    message: "?token=fake&n=2",
+  };
+  const cleaned = redactData(value);
+  expect(cleaned.nested[0]?.tokens).toBe(2);
+  expect(JSON.stringify(cleaned)).not.toContain("fake");
+  expect(value.nested[0]?.apiKey).toBe("fake value");
+  const json = redactSecrets(JSON.stringify(value));
+  expect(json).not.toContain("fake");
+  expect(JSON.parse(json).message).toContain("&n=2");
+  expect(redactSecrets(json)).toBe(json);
+});
+
+test("redaction handles keys, nested credentials and encoded values", () => {
+  const known = ["opaque/value-canary"];
+  const data = {
+    ["opaque/value-canary"]: 1,
+    token: ["other-canary"],
+    url: "https://host/opaque%2Fvalue-canary",
+    header: "Cookie: a=one; session=other-canary",
+  };
+  expect(JSON.stringify(redactData(data, known))).not.toContain("canary");
+});
