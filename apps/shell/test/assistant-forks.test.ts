@@ -31,6 +31,25 @@ beforeEach(async () => {
 });
 afterEach(() => rm(root, { recursive: true, force: true }));
 
+test("following up on redacted legacy assistant history keeps the append-only prefix", async () => {
+  const remote = {
+    id: randomUUID(),
+    title: "Shared",
+    messages: turn("token=old-canary"),
+  };
+  await mergeHistory(path, [remote]);
+  const [session] = await readHistory(path);
+  if (!session) throw new Error("missing chat");
+  const saved = await saveTurn(
+    path,
+    { ...session, messages: [...session.messages, ...turn("Follow up")] },
+    2,
+  );
+  expect(JSON.stringify(saved)).not.toContain("old-canary");
+  expect((await mergeHistory(path, [remote])).forks).toEqual([]);
+  expect((await readHistory(path))[0]?.messages).toHaveLength(4);
+});
+
 test("assistant reloads the exact pair and resumes either branch independently", async () => {
   const assistant = () =>
     createAssistant({

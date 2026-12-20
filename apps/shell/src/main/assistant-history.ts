@@ -118,10 +118,24 @@ export async function saveTurn(
     ) {
       return null;
     }
-    const saved = putChat(db, updated);
+    // Existing messages are an immutable sync prefix. Compare and return
+    // sanitized views, but append only the new, scrubbed turn to that prefix.
+    const original = rows.find((chat) => chat.id === updated.id);
+    putChat(
+      db,
+      original
+        ? {
+            ...updated,
+            messages: [
+              ...original.messages,
+              ...updated.messages.slice(previousLength),
+            ],
+          }
+        : updated,
+    );
     return withParents(db, [
-      saved,
-      ...fresh.filter((chat) => chat.id !== saved.id),
+      updated,
+      ...fresh.filter((chat) => chat.id !== updated.id),
     ]);
   });
 }
