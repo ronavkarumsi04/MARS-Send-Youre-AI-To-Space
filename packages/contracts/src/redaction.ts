@@ -22,7 +22,7 @@ export function hasCredentialContext(prefix: string) {
   return pendingCredential.test(prefix);
 }
 const assignment = new RegExp(
-  String.raw`((?:(?:\b|_)${field}["']?[*_]{0,2}\s*[:=][*_]{0,2}|[?&](?:key|sig|signature)=|--${field}\s)\s*)(\\"(?:[^"\\]|\\[^"])*(?:\\"|$)|"(?:[^"\\]|\\.)*(?:"|$)|'[^']*(?:'|$)|(?:(?:Bearer|Basic|Token)\s+)?(?:\[redacted\]|[^\s"'&,;<>}]+))`,
+  String.raw`((?:(?:\b|_)(?!cookie:[ \t]*[\r\n])${field}["']?[*_]{0,2}\s*[:=][*_]{0,2}|[?&](?:key|sig|signature)=|--${field}\s)\s*)(\\"(?:[^"\\]|\\[^"])*(?:\\"|$)|"(?:[^"\\]|\\.)*(?:"|$)|'[^']*(?:'|$)|(?:(?:Bearer|Basic|Token)\s+)?(?:\[redacted\]|[^\s"'&,;<>}]+))`,
   "gi",
 );
 const negatedStatus =
@@ -30,13 +30,18 @@ const negatedStatus =
 
 function maskCookies(text: string) {
   if (!/\bcookie:/i.test(text)) return text;
-  // A header occupies the whole line, or the remainder of a JSON string.
+  // Match quoted examples as a unit. Raw headers include folded lines.
+  function header(line: string) {
+    return line.replace(
+      /(\bcookie:[ \t]*)([\s\S]*)/i,
+      (match, prefix: string, value: string) =>
+        value.trim() ? prefix + MASK : match,
+    );
+  }
   return text.replace(
-    /"(?:[^"\\\r\n]|\\.)*"|(\bcookie:[ \t]*)[^\r\n]*/gi,
-    (match, header: string | undefined) =>
-      header
-        ? header + MASK
-        : match.replace(/(\bcookie:[ \t]*).*"$/i, '$1[redacted]"'),
+    /(["'\x60])(?:\\.|(?!\1)[^\\\r\n])*\1|\bcookie:[^\r\n]*(?:\r?\n[ \t][^\r\n]*)*/gi,
+    (match, quote: string | undefined) =>
+      quote ? quote + header(match.slice(1, -1)) + quote : header(match),
   );
 }
 
