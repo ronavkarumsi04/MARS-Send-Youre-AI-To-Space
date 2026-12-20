@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createDockerSandbox, DockerSandboxPrerequisiteError } from "../src";
 import {
   defaultDockerPath,
@@ -54,6 +56,25 @@ test("a directory is not an executable Docker prerequisite", async () => {
   await expect(sandbox.verify()).rejects.toBeInstanceOf(
     DockerSandboxPrerequisiteError,
   );
+});
+
+test("a missing or inaccessible Docker CLI is a prerequisite failure", async () => {
+  const root = await mkdtemp(join(tmpdir(), "mars docker-"));
+  try {
+    const dockerPath = join(root, "docker.exe");
+    const sandbox = createDockerSandbox({ image, user, dockerPath });
+    await expect(sandbox.verify()).rejects.toBeInstanceOf(
+      DockerSandboxPrerequisiteError,
+    );
+    if (process.platform !== "win32") {
+      await writeFile(dockerPath, "", { mode: 0o600 });
+      await expect(sandbox.verify()).rejects.toBeInstanceOf(
+        DockerSandboxPrerequisiteError,
+      );
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("Windows mount paths allow local drive roots and spaces, not aliases or mount option syntax", () => {

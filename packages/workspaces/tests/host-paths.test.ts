@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import {
   mkdir,
   mkdtemp,
@@ -25,7 +26,7 @@ import {
   workspacePathKey,
   workspacePathsOverlap,
 } from "../src/paths";
-import { context } from "./helpers";
+import { context, createStubRunner } from "./helpers";
 
 test("Windows host paths require a local drive and an unambiguous root", () => {
   for (const path of ["C:\\", "d:/work tree", "E:\\Zoë (dev)\\src"]) {
@@ -133,6 +134,12 @@ test("private provider roots support nested search and reject public Windows ACL
     rootDir,
     sourceRoot,
     artifacts: createInMemoryArtifactStore(),
+    sandbox: createStubRunner(async ({ workspaceDir }) => {
+      expect(existsSync(join(workspaceDir, "src", "one.ts"))).toBe(
+        process.platform !== "win32",
+      );
+      return { exitCode: 0 };
+    }),
   };
   try {
     await mkdir(join(sourceRoot, "src"), { recursive: true });
@@ -152,6 +159,13 @@ test("private provider roots support nested search and reject public Windows ACL
           "src/one.ts",
         ]);
       }
+      const check = await provider.runCheck(context, workspace, {
+        argv: ["test"],
+        timeoutMs: 1000,
+        exclude: ["SRC/"],
+        overlay: [],
+      });
+      expect(check.exit_code).toBe(0);
     } finally {
       await provider.close();
     }

@@ -43,7 +43,7 @@ test.each([
     verificationUnavailableReason: undefined,
   },
   {
-    dockerPath: "/missing-mars-docker",
+    dockerPath: join(tmpdir(), "missing-mars-docker"),
     dockerHost: undefined,
     verificationUnavailableReason: undefined,
   },
