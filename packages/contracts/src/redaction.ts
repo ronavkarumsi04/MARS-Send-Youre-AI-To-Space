@@ -62,7 +62,7 @@ export function redactSecrets(
       ) => {
         // A negated requirement is prose, not a credential assignment.
         if (
-          /(?:password|passwd)[*_]{0,2}\s*:/i.test(prefix) &&
+          prefix.includes(":") &&
           /^not$/i.test(value) &&
           /^[ \t]+(?:required|needed|configured|set|provided)\.?[ \t]*(?:\r?\n|$)/i.test(
             source.slice(offset + match.length),
