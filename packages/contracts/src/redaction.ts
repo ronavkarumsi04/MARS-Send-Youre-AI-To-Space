@@ -55,7 +55,7 @@ function maskAssignments(text: string) {
     const between = text.slice(cursor, end);
     if (!passphrase || /^[\s*_]*$/.test(between)) return between;
     const boundary = between.search(
-      /[\r\n"\\<>]|\}(?=[}\], \t]*(?:\r?\n|$))|[,;]?[ \t,;][\w.-]+[ \t]*[:=]/,
+      /[\r\n"\\<>]|\}(?=[}\], \t]*(?:\r?\n|$)|[ \t]*,[ \t]*\{)|[,;]?[ \t,;][\w.-]+[ \t]*[:=]/,
     );
     if (boundary >= 0) return between.slice(boundary);
     return end < text.length ? " " : "";
