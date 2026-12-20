@@ -84,6 +84,54 @@ test("display redaction covers provider tokens, headers, assignments and opaque 
   }
 });
 
+test("shell password words include concatenated and escaped segments", () => {
+  for (const word of [
+    'first"; inert-tail"',
+    "first' && inert-tail'",
+    "'first'inert-tail",
+    "first\\ inert-tail",
+    'first" && token=second inert-tail"last',
+  ]) {
+    for (const prompt of ["$ ", "```bash\n"]) {
+      const command = prompt + "export DB_PASSWORD=" + word + " && npm start";
+      expect(redactSecrets(command)).toBe(command.replace(word, "[redacted]"));
+    }
+  }
+});
+
+test("shell operators after a password preserve commands but not later credentials", () => {
+  for (const separator of ["; ", " && ", " || ", " | ", " & "]) {
+    const command =
+      "$ export DB_PASSWORD=synthetic-canary" + separator + "echo done";
+    expect(redactSecrets(command)).toBe(
+      command.replace("synthetic-canary", "[redacted]"),
+    );
+    for (const fence of ["```bash", "~~~sh", "```shell", "```zsh"]) {
+      const example =
+        fence +
+        "\n" +
+        command.slice(2) +
+        "\n" +
+        fence.slice(0, 3) +
+        "\nexport PASSWORD=first && inert-suffix";
+      expect(redactSecrets(example)).toBe(
+        example
+          .replace("synthetic-canary", "[redacted]")
+          .replace("first && inert-suffix", "[redacted]"),
+      );
+    }
+    for (const name of ["DB_PASSWORD", "export PASSWORD"]) {
+      const dotenv = name + "=part" + separator + "inert-suffix\nMODE=debug";
+      expect(redactSecrets(dotenv)).toBe(name + "=[redacted]\nMODE=debug");
+    }
+  }
+  expect(redactSecrets("$ PASSWORD=one; echo TOKEN=two; echo done")).toBe(
+    "$ PASSWORD=[redacted]; echo TOKEN=[redacted]; echo done",
+  );
+  for (const text of ["PASSWORD=first;second", "Password: first; second"])
+    expect(redactSecrets(text)).not.toContain("second");
+});
+
 test("an empty credential does not consume the next setting", () => {
   for (const text of [
     "PASSWORD=\nMODE=debug",
@@ -136,6 +184,29 @@ test("an empty credential does not consume the next setting", () => {
       "canary",
     );
   }
+});
+
+test("an unclosed password in a code fence does not swallow following text", () => {
+  for (const fence of ["```", "~~~~"]) {
+    const input = [
+      fence + "env",
+      "Password:",
+      '  "token=first inert-placeholder',
+      fence,
+      'Keep "these" instructions.',
+      "password: another-placeholder",
+    ].join("\r\n");
+    const safe = redactSecrets(input);
+    expect(safe).not.toContain("placeholder");
+    expect(safe).toContain(
+      fence + '\r\nKeep "these" instructions.\r\npassword: [redacted]',
+    );
+    expect(redactSecrets(safe)).toBe(safe);
+  }
+  const shell = '~~~sh\nPASSWORD="inert-placeholder\n~~~\nKeep this.';
+  const safe = redactSecrets(shell);
+  expect(safe).not.toContain("placeholder");
+  expect(safe).toEndWith("\n~~~\nKeep this.");
 });
 
 test("a wrapped quoted value starting with a label is one credential", () => {
@@ -195,6 +266,23 @@ test("quoted authorization headers preserve shell arguments and surrounding JSON
 });
 
 test("diff context is not a folded header continuation", () => {
+  for (const marker of ["+", "-"]) {
+    const patch = [
+      "Cookie:",
+      "   ",
+      "  SameSite: Lax",
+      "  HttpOnly: true",
+      "  secure: false",
+      "  session=folded-canary",
+    ]
+      .map((line) => marker + line)
+      .join("\r\n");
+    const expected = patch.replace("session=folded-canary", "[redacted]");
+    expect(redactSecrets(patch)).toBe(expected);
+    expect(
+      JSON.parse(redactSecrets(JSON.stringify({ diff: patch }))).diff,
+    ).toBe(expected);
+  }
   for (const text of [
     "- Authorization: Basic header-canary\n- Next step\n- Finish",
     "- Request\n  Cookie: id=header-canary\n- Next step",

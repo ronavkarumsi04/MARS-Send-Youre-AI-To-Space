@@ -17,9 +17,17 @@ const pendingCredential = new RegExp(
   "i",
 );
 
-/** A later delta could supply the value for one of these labels. */
+const shellFence =
+  /^[ \t]*(?:`{3,}|~{3,})[ \t]*(?:bash|zsh|ksh|sh|shell)[ \t]*\r?$/im;
+
+/** Keep labels and shell delimiters until a later delta supplies the value. */
 export function hasCredentialContext(prefix: string) {
-  return pendingCredential.test(prefix);
+  return (
+    pendingCredential.test(prefix) ||
+    inShellFence(prefix, prefix.length) ||
+    /(?:^|\n)[ \t]*\$[ \t]+[^\n]*$/.test(prefix) ||
+    /(?:^|\n)[ \t]*(?:`{3,}|~{3,})[ \t]+$/.test(prefix)
+  );
 }
 const assignedField = String.raw`${field}["']?[*_]{0,2}\s*[:=][*_]{0,2}`;
 // A quoted label closes before the separator. Otherwise the entire
@@ -34,6 +42,10 @@ const assignment = new RegExp(
 );
 const negatedStatus =
   /^not[ \t]+(?:required|needed|configured|set|provided)\.?[ \t]*(?:\r?\n|$)/i;
+// A declaration reading a credential is not a literal credential. Only
+// exempt references and argument-free calls, never embedded string values.
+const credentialReference =
+  /^(?:(?:await\s+)?[\w$]+(?:\.[\w$]+)*\(\s*\)|process\.env\.[\w$]+)(?=\s*;|\s*$)/;
 
 // Additions don't belong to the old file, and deletions don't belong to
 // the new one. Context lines can continue a header on either side.
@@ -63,6 +75,15 @@ function maskDiffFolds(text: string) {
       if (marker !== "+" && !oldFold) oldIndent = header ? indent : undefined;
       if (marker !== "-" && !newFold) newIndent = header ? indent : undefined;
       const folded = oldFold || newFold;
+      // YAML cookie policy is public. Keep tracking the header in case
+      // other indented lines contain a value rather than a policy flag.
+      if (
+        folded &&
+        /^[ \t]*(?:same[_-]?site:[ \t]+(?:strict|lax|none)|(?:secure|http[_-]?only):[ \t]+(?:true|false))[ \t]*\r?$/i.test(
+          content,
+        )
+      )
+        return line;
       return folded ? marker + content.replace(/\S[^\r\n]*/, MASK) : line;
     })
     .join("\n");
@@ -141,7 +162,61 @@ function startsSetting(prefix: string, rest: string) {
   );
 }
 
+function inShellFence(text: string, offset: number) {
+  const start = Math.max(
+    text.lastIndexOf("```", offset),
+    text.lastIndexOf("~~~", offset),
+  );
+  if (start < 0) return false;
+  const end = text.indexOf("\n", start);
+  const line = text.slice(
+    text.lastIndexOf("\n", start) + 1,
+    end < 0 ? undefined : end,
+  );
+  return shellFence.test(line);
+}
+
+// A shell word can concatenate bare, escaped and quoted segments. Only
+// an unquoted separator ends the assignment, not one inside a segment.
+function shellWordEnd(text: string, start: number) {
+  let quote = "";
+  let i = start;
+  for (; i < text.length; i++) {
+    const ch = text.charAt(i);
+    if (ch === "\\" && quote !== "'") i++;
+    else if (quote) {
+      if (ch === quote) quote = "";
+    } else if (ch === "'" || ch === '"' || ch === "`") quote = ch;
+    else if (/[\s;&|<>]/.test(ch)) break;
+  }
+  return Math.min(i, text.length);
+}
+
 function maskAssignments(text: string) {
+  // A broken quote in a Markdown example ends at its closing fence.
+  // Keep the opener with its body so shell assignments retain their context.
+  let open = "";
+  let start = 0;
+  let result = "";
+  for (const line of text.matchAll(/^ {0,3}(\x60{3,}|~{3,})([^\r\n]*)/gm)) {
+    const marker = line[1];
+    if (!marker) continue;
+    if (!open) {
+      open = marker;
+    } else if (marker.startsWith(open) && !line[2]?.trim()) {
+      const end = line.index - (text[line.index - 2] === "\r" ? 2 : 1);
+      result +=
+        maskBlock(text.slice(start, end)) +
+        text.slice(end, line.index) +
+        line[0];
+      start = line.index + line[0].length;
+      open = "";
+    }
+  }
+  return result + maskBlock(text.slice(start));
+}
+
+function maskBlock(text: string) {
   let out = "";
   let cursor = 0;
   let tailBoundary: RegExp | undefined;
@@ -166,17 +241,44 @@ function maskAssignments(text: string) {
     cursor = match.index + raw.length;
     tailBoundary = undefined;
     const next = match.index + prefix.length;
-    if (prefix.includes("\n") && startsSetting(prefix, text.slice(next))) {
+    // At the end of a JSON string the quote closes the enclosing diff or
+    // message; it does not start a quoted credential on the next field.
+    if (
+      (prefix.includes("\n") && startsSetting(prefix, text.slice(next))) ||
+      (/^"\s*[,}\]]/.test(text.slice(next)) &&
+        /[:,\[]\s*"(?:[^"\\\r\n]|\\.)*$/.test(text.slice(0, next)))
+    ) {
       out += prefix;
       fields.lastIndex = next;
       cursor = next;
       continue;
     }
-    if (prefix.includes(":") && negatedStatus.test(text.slice(next))) {
+    if (
+      (prefix.includes(":") && negatedStatus.test(text.slice(next))) ||
+      (prefix.includes("=") &&
+        /\b(?:const|let|var)\b\s*$/.test(text.slice(0, match.index)) &&
+        credentialReference.test(text.slice(next)))
+    ) {
       out += raw;
       continue;
     }
     const quote = /^(?:\\"|["'])/.exec(value)?.[0] ?? "";
+    const line = text.slice(
+      text.lastIndexOf("\n", match.index - 1) + 1,
+      match.index,
+    );
+    if (
+      value !== MASK &&
+      /^[\w -]+=$/i.test(prefix) &&
+      /(?:^|\s)[\w]*$/.test(line) &&
+      (/^\s*\$[ \t]+/.test(line) || inShellFence(text, match.index))
+    ) {
+      const end = shellWordEnd(text, next);
+      const wrapper = end === cursor ? quote : "";
+      out += prefix + wrapper + MASK + wrapper;
+      fields.lastIndex = cursor = end;
+      continue;
+    }
     out += prefix + quote + MASK + quote;
     if (
       !quote &&
@@ -185,10 +287,6 @@ function maskAssignments(text: string) {
     ) {
       // Punctuation alone cannot end a plain-text passphrase. A closing
       // delimiter is meaningful only within a mapping or quoted example.
-      const line = text.slice(
-        text.lastIndexOf("\n", match.index - 1) + 1,
-        match.index,
-      );
       const mapping = line.lastIndexOf("{") > line.lastIndexOf("}");
       const quoted = (line.match(/["\x60]/g)?.length ?? 0) % 2 === 1;
       if (/[?&]/.test(text.charAt(match.index - 1)))
