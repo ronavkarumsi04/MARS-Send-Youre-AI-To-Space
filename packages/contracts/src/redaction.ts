@@ -62,9 +62,9 @@ export function redactSecrets(
       ) => {
         // A negated requirement is prose, not a credential assignment.
         if (
-          prefix.includes(":") &&
+          /(?:password|passwd)[*_]{0,2}\s*:/i.test(prefix) &&
           /^not$/i.test(value) &&
-          /^\s+(?:required|needed|configured|set|provided)\b/i.test(
+          /^[ \t]+(?:required|needed|configured|set|provided)\.?[ \t]*(?:\r?\n|$)/i.test(
             source.slice(offset + match.length),
           )
         )
@@ -72,6 +72,12 @@ export function redactSecrets(
         const quote = /^(?:\\"|["'])/.exec(value)?.[0] ?? "";
         return prefix + quote + MASK + quote;
       },
+    )
+    // Scrub adjoining assignments before consuming their labels as part
+    // of an unquoted passphrase.
+    .replace(
+      /((?:\b|_)(?:password|passwd)[*_]{0,2}\s*:[*_]{0,2}\s*\[redacted\])[ \t]+[^\r\n"\\<>]*/gi,
+      "$1",
     )
     .replace(
       /\b(?:Bearer\s+(?!(?:authentication|auth|tokens?)(?![a-z0-9._~+/=-]))[a-z0-9._~+/=-]+|Basic\s+(?!authentication(?![a-z0-9._~+/=-]))[a-z0-9._~+/=-]{8,})/gi,

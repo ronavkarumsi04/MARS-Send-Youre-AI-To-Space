@@ -37,6 +37,9 @@ test("credential contexts survive arbitrary delta cuts, including whitespace and
     "hello OPENAI_API_KEY = opaque-canary\n",
     "hello --token opaque-canary\n",
     "hello API key: opaque-canary\n",
+    "**Password**: not required opaque-canary\n",
+    "Password: not set-opaque-canary\n",
+    'Password: example token="opaque-canary"\n',
     "**API key:** `opaque-canary`\n",
     "**API key**: `opaque-canary`\n",
     "hello Bearer opaque-canary\n",
@@ -92,15 +95,13 @@ test("split key echoes never reach chat deltas, persisted history or replay", as
       expect(source.includes(key)).toBe(false);
       expect(source.includes("other-canary")).toBe(false);
     }
-    expect(
-      (
-        await chat.call({
-          ...request,
-          id: randomUUID(),
-          text: "Bearer other-canary",
-        })
-      ).ok,
-    ).toBe(false);
+    for (const text of [
+      "Bearer other-canary",
+      "Password: not required other-canary",
+    ]) {
+      const rejected = await chat.call({ ...request, id: randomUUID(), text });
+      expect(rejected.ok).toBe(false);
+    }
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
