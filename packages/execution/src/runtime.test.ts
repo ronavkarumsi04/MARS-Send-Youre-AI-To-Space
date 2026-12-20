@@ -3176,7 +3176,7 @@ test("a model request past the model's requestTimeoutMs fails as provider_timeou
   const failures: string[] = [];
   const selected = {
     ...selectExecutionModel(f.registry),
-    requestTimeoutMs: 1_000,
+    requestTimeoutMs: 25,
   };
   const ledger: BudgetLedger = {
     deadline: Date.now() + 60000,
@@ -3237,8 +3237,13 @@ test("a model request past the model's requestTimeoutMs fails as provider_timeou
       signal: new AbortController().signal,
       persistLedger: async () => undefined,
       onFailure: (code) => failures.push(code),
-      fetch: async () => {
-        await Bun.sleep(1_200);
+      fetch: async (_url, init) => {
+        const signal = init?.signal;
+        if (!signal) throw new Error("Missing provider timeout signal");
+        if (!signal.aborted)
+          await new Promise<void>((resolve) => {
+            signal.addEventListener("abort", () => resolve(), { once: true });
+          });
         return new Response("bad request", { status: 400 });
       },
       env: f.env,

@@ -168,6 +168,9 @@ export async function makeFixture(
         "git",
         "-C",
         sourceRoot,
+        // The source hash includes .git. Don't race a background maintenance lock.
+        "-c",
+        "maintenance.auto=false",
         "-c",
         "user.name=Test",
         "-c",

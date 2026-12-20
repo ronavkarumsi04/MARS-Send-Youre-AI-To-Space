@@ -465,6 +465,9 @@ export function createSpecialistComparisonService(
     return next;
   }
   async function visible(context: RequestContext, jobId: string) {
+    // A read can return a running snapshot after the final rename and
+    // active.delete(). That job was not orphaned by a restart.
+    const wasActive = active.has(jobId);
     let record = await read(jobId);
     if (
       !record ||
@@ -477,6 +480,7 @@ export function createSpecialistComparisonService(
     }
     if (
       (record.status === "pending" || record.status === "running") &&
+      !wasActive &&
       !active.has(jobId)
     ) {
       record = await update(jobId, {

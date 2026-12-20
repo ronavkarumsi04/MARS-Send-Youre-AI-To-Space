@@ -21,6 +21,7 @@ import {
   defaultRequestContext,
   type StdioTransportConfig,
 } from "@mars/mcp-client";
+import { writeBunLauncher } from "../../../packages/mcp-client/src/__fixtures__/bun-launcher";
 import { openRuntimeMcp, runMcp } from "./mcp";
 
 const roots: string[] = [];
@@ -156,6 +157,7 @@ for (const scenario of [
         );
         break;
       case "writable database":
+        transport.command = await writeBunLauncher(root);
         transport.args.push("user.sqlite");
         answers.splice(3, 0, "data");
         answers[4] = "yes"; // The working folder is private but the database must not move.

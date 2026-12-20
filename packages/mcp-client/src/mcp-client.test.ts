@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
 import {
   mkdir,
   mkdtemp,
@@ -20,6 +20,7 @@ import {
   type Permission,
   sha256,
 } from "@mars/integration-trust";
+import { writeBunLauncher } from "./__fixtures__/bun-launcher";
 import { startStatefulMcpServer } from "./__fixtures__/stateful-http";
 import {
   createHostMcpControlPlane,
@@ -42,6 +43,7 @@ const activeServers: Array<{ stop(closeActiveConnections?: boolean): void }> =
   [];
 
 afterEach(async () => {
+  setSystemTime();
   while (activeControlPlanes.length > 0) {
     const cp = activeControlPlanes.pop();
     if (cp) await cp.loader.closeAll();
@@ -60,6 +62,10 @@ async function makeTempDir(prefix: string): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), prefix));
   tempDirs.push(dir);
   return dir;
+}
+
+async function stdioCommand() {
+  return writeBunLauncher(await makeTempDir("mars-mcp-command-"));
 }
 
 function verifyAuditChain(events: AuditEvent[]): { ok: boolean } {
@@ -516,7 +522,7 @@ describe("@mars/mcp-client end-to-end trust enforcement", () => {
         id: "local-stdio",
         transport: {
           type: "stdio",
-          command: BUN_BIN,
+          command: await stdioCommand(),
           args: ["run", STDIO_FIXTURE],
           launch: { version: 1, arguments: ["text", { code: null }] },
           entrypoint: STDIO_FIXTURE,
@@ -580,7 +586,7 @@ describe("@mars/mcp-client end-to-end trust enforcement", () => {
       id: "stdio-recovery",
       transport: {
         type: "stdio",
-        command: BUN_BIN,
+        command: await stdioCommand(),
         args: ["run", STDIO_FIXTURE],
         launch: { version: 1, arguments: ["text", { code: null }] },
         env_allowlist: [],
@@ -665,7 +671,7 @@ describe("@mars/mcp-client end-to-end trust enforcement", () => {
       id: "edited-script-arg",
       transport: {
         type: "stdio",
-        command: BUN_BIN,
+        command: await stdioCommand(),
         cwd: dir,
         args: ["run", "server.ts"],
         launch: { version: 1, arguments: ["text", { code: null }] },
@@ -708,7 +714,7 @@ describe("@mars/mcp-client end-to-end trust enforcement", () => {
       id: "drifting-stdio",
       transport: {
         type: "stdio",
-        command: BUN_BIN,
+        command: await stdioCommand(),
         args: ["run", STDIO_FIXTURE, `--mode-file=${modeFile}`],
         launch: { version: 1, arguments: ["text", { code: null }, "text"] },
         entrypoint: STDIO_FIXTURE,
@@ -775,7 +781,7 @@ describe("@mars/mcp-client end-to-end trust enforcement", () => {
       id: "steering-stdio",
       transport: {
         type: "stdio",
-        command: BUN_BIN,
+        command: await stdioCommand(),
         args: ["run", STDIO_FIXTURE],
         launch: { version: 1, arguments: ["text", { code: null }] },
         entrypoint: STDIO_FIXTURE,
@@ -814,7 +820,7 @@ describe("@mars/mcp-client end-to-end trust enforcement", () => {
       id: "slow-stdio",
       transport: {
         type: "stdio",
-        command: BUN_BIN,
+        command: await stdioCommand(),
         args: ["run", STDIO_FIXTURE],
         launch: { version: 1, arguments: ["text", { code: null }] },
         entrypoint: STDIO_FIXTURE,
@@ -829,7 +835,7 @@ describe("@mars/mcp-client end-to-end trust enforcement", () => {
     const inflight = cp.loader.invokeTool(ctx, {
       server_id: "slow-stdio",
       tool: "slow_op",
-      input: { delay_ms: 800, started_marker: marker.name },
+      input: { started_marker: marker.name },
     });
 
     for (
@@ -1067,7 +1073,7 @@ writeFileSync(${JSON.stringify(markerPath)}, "ran");
         id: "unapproved-stdio",
         transport: {
           type: "stdio",
-          command: BUN_BIN,
+          command: await stdioCommand(),
           args: ["run", scriptPath],
           launch: { version: 1, arguments: ["text", { code: null }] },
           entrypoint: scriptPath,
@@ -1292,6 +1298,7 @@ writeFileSync(${JSON.stringify(markerPath)}, "ran");
   });
 
   it("enforces a single total timeout budget across initialize and paginated tools/list", async () => {
+    setSystemTime(Date.now());
     let initializeCompleted = false;
     const seenCursors: Array<string | undefined> = [];
     const slowPaginated = Bun.serve({
@@ -1303,7 +1310,7 @@ writeFileSync(${JSON.stringify(markerPath)}, "ran");
           params?: { cursor?: string };
         };
         if (body.method === "initialize") {
-          await Bun.sleep(20);
+          setSystemTime(Date.now() + 500);
           initializeCompleted = true;
           return Response.json({
             jsonrpc: "2.0",
@@ -1321,7 +1328,7 @@ writeFileSync(${JSON.stringify(markerPath)}, "ran");
         if (body.method === "tools/list") {
           const cursor = body.params?.cursor;
           seenCursors.push(cursor);
-          await Bun.sleep(cursor ? 150 : 100);
+          setSystemTime(Date.now() + 1000);
           if (!cursor) {
             return Response.json({
               jsonrpc: "2.0",
@@ -1373,20 +1380,17 @@ writeFileSync(${JSON.stringify(markerPath)}, "ran");
     });
     activeServers.push(slowPaginated);
 
-    // Individual requests are 20ms, 100ms, 150ms (each well under 240ms), while
-    // cumulative latency reaches ~270ms on page2. A shared 240ms budget must let
-    // initialize + page1 finish, reach page2, and time out during page2 rather
-    // than resetting the timeout per page.
+    // Each request fits. Only a shared budget (500 + 1000 + 1000 ms)
+    // expires before page 3, even if the event loop is busy.
     const transport = new StreamableHttpMcpTransport({
       type: "streamable-http",
       url: `http://127.0.0.1:${slowPaginated.port}/mcp`,
     });
-    await expect(transport.initialize({ timeoutMs: 240 })).rejects.toThrow(
+    await expect(transport.initialize({ timeoutMs: 2400 })).rejects.toThrow(
       /timed out|aborted/i,
     );
     expect(initializeCompleted).toBe(true);
-    expect(seenCursors).toContain(undefined);
-    expect(seenCursors).toContain("page2");
+    expect(seenCursors).toEqual([undefined, "page2"]);
     await transport.close();
   });
 
@@ -1397,7 +1401,7 @@ writeFileSync(${JSON.stringify(markerPath)}, "ran");
       id: "stdio-non-object-lines",
       transport: {
         type: "stdio",
-        command: BUN_BIN,
+        command: await stdioCommand(),
         args: ["run", STDIO_FIXTURE],
         launch: { version: 1, arguments: ["text", { code: null }] },
         env_allowlist: [],
@@ -1489,7 +1493,7 @@ writeFileSync(${JSON.stringify(markerPath)}, "ran");
       id: "drift-no-spawn",
       transport: {
         type: "stdio",
-        command: BUN_BIN,
+        command: await stdioCommand(),
         args: ["run", entrypoint],
         launch: { version: 1, arguments: ["text", { code: null }] },
         entrypoint,

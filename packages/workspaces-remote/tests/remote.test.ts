@@ -504,7 +504,7 @@ describe("remote provider robustness (FAKE Agent Server)", () => {
           fx.provider.execute(
             context,
             ws,
-            ["sh", "-c", "sleep 1; echo late > late.txt"],
+            ["sh", "-c", "sleep 5; echo late > late.txt"],
             budget,
           ),
         );
@@ -514,7 +514,7 @@ describe("remote provider robustness (FAKE Agent Server)", () => {
             (entry) => entry.route === "/api/bash/bash_commands/{id}/stop",
           ),
         ).toBe(true);
-        await Bun.sleep(1500);
+        await fx.fake.waitForCommands();
         const after = await fx.provider.inspect(context, ws.workspace_id);
         expect(
           (await fx.provider.diff(context, after)).files.map((f) => f.path),

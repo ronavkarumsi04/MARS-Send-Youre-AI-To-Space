@@ -6,7 +6,7 @@ Modes (env FAKE_HARBOR_MODE):
   hang   - spawns a grandchild `sleep` and waits forever (deadline/cancel kill test)
   exit0-error - like copy but exits 0 while the fixture contains errored trials (default)
 """
-import os, shutil, signal, subprocess, sys, time
+import os, shutil, signal, subprocess, sys
 
 args = sys.argv[1:]
 out = args[args.index("-o") + 1]
@@ -21,13 +21,13 @@ if "--dry-run" in args:
     sys.exit(0)
 if mode == "hang":
     child = subprocess.Popen(["sleep", "600"])
+    # Only a group signal reaches the grandchild. Reap it before exiting.
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
     pidfile = os.environ.get("FAKE_HARBOR_PIDFILE")
     if pidfile:
         with open(pidfile, "w", encoding="utf-8") as handle:
             handle.write(f"{os.getpid()} {child.pid}\n")
-    signal.signal(signal.SIGTERM, signal.SIG_IGN)  # only a process-group kill reaches the grandchild
-    while True:
-        time.sleep(1)
+    sys.exit(child.wait())
 fixture = os.environ["FAKE_HARBOR_FIXTURE"]
 shutil.copytree(fixture, os.path.join(out, name))
 print(f"Results written to {os.path.join(out, name, 'result.json')}")

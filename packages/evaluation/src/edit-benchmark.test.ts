@@ -1,17 +1,15 @@
-import { afterAll, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { expect, test } from "bun:test";
+import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { findHeldOutLeakage } from "@mars/datasets";
 import { selectEditFormat } from "@mars/execution";
+import { editBenchmarkFixture } from "./edit-benchmark/test-support";
 import {
   bootstrapRatio,
   createScriptedEditModel,
   EDIT_BENCHMARK_SUITE_V1_DIR,
   EDIT_BENCHMARK_SUITE_V2_DIR,
   EDIT_TASK_CATEGORIES,
-  type EditBenchmarkArm,
-  type EditBenchmarkSuite,
   editBenchmarkArms,
   editFormatEvidenceFromReport,
   exactSignTest,
@@ -34,59 +32,9 @@ import {
   wilsonInterval,
 } from "./index";
 
-const roots: string[] = [];
-afterAll(async () => {
-  for (const root of roots) await rm(root, { recursive: true, force: true });
-});
-const scratch = async () => {
-  const root = await mkdtemp(join(tmpdir(), "mars-edit-bench-"));
-  roots.push(root);
-  return root;
-};
-const suite = await loadEditBenchmarkSuite(EDIT_BENCHMARK_SUITE_V1_DIR);
-const budget = { max_tokens: 400_000, max_usd: 1, max_duration_ms: 60_000 };
-
-async function offlineRun(
-  profile: string,
-  options: {
-    repeats?: number;
-    tasks?: number;
-    signer?: { key_id: string; secret: Uint8Array };
-    arms?: EditBenchmarkArm[];
-    suite?: EditBenchmarkSuite;
-  } = {},
-) {
-  const root = await scratch();
-  const { registry, env, modelId } = await scriptedModelRegistry(root);
-  const from = options.suite ?? suite;
-  const picked = {
-    ...from,
-    tasks: from.tasks.slice(0, options.tasks ?? from.tasks.length),
-  };
-  const model = createScriptedEditModel({
-    tasks: from.tasks,
-    profile: SCRIPTED_PROFILES[profile] as ScriptedModelProfile,
-  });
-  const repeats = options.repeats ?? 1;
-  const arms = options.arms ?? ["mars:apply_patch", "omp-stock"];
-  const run = await runEditBenchmark({
-    suite: picked,
-    arms,
-    registry,
-    env,
-    modelId,
-    fetch: model.fetch,
-    repeats,
-    budgetPerTask: budget,
-    maxTotalUsd: picked.tasks.length * repeats * arms.length,
-    repository: "mars-repo",
-    outDir: join(root, "out"),
-    simulated: true,
-    ...(options.signer ? { signer: options.signer } : {}),
-    now: () => new Date("2026-11-14T12:00:00.000Z"),
-  });
-  return { run, model, root };
-}
+const { scratch, suite, budget, offlineRun } = await editBenchmarkFixture(
+  EDIT_BENCHMARK_SUITE_V1_DIR,
+);
 
 test("the curated suite loads as a held-out split covering every category with provenance", () => {
   expect(suite.tasks).toHaveLength(10);
@@ -252,22 +200,6 @@ test("below the power minimum the run is exploratory and no verdict is computed"
 }, 180_000);
 
 const suiteV2 = await loadEditBenchmarkSuite(EDIT_BENCHMARK_SUITE_V2_DIR);
-
-test("on the powered v2 suite the pre-registered verdict is computed whichever way it goes", async () => {
-  const fluent = await offlineRun("default-fluent", {
-    suite: suiteV2,
-    arms: ["mars:hashline", "omp-stock"],
-  });
-  expect(fluent.run.report.verdict).toMatchObject({
-    candidate: "mars:hashline",
-    confirmatory_arm: "mars:hashline",
-    exploratory: false,
-    suite_tasks: suiteV2.tasks.length,
-    met: true,
-    significant: true,
-  });
-  expect(fluent.run.markdown).not.toContain("EXPLORATORY");
-}, 240_000);
 
 test("exact sign-test power and the pre-registered minimum suite size", () => {
   // Every task discordant and favouring MARS: 10-0 rejects (p = 0.00195),
@@ -821,30 +753,6 @@ test("the confirmatory arm is the static default even when another MARS arm wins
   );
   expect(run.markdown).toContain("Pre-registered arm: mars:hashline");
 }, 180_000);
-
-test("without the confirmatory arm the bar is not evaluable and never falls back", async () => {
-  const { run } = await offlineRun("patch-fluent", {
-    suite: suiteV2,
-    tasks: MIN_POWERED_TASKS,
-    arms: ["mars:apply_patch", "omp-stock"],
-  });
-  expect(run.report.verdict).toMatchObject({
-    candidate: null,
-    confirmatory_arm: "mars:hashline",
-    exploratory: false,
-    met: false,
-    significant: false,
-    summary: "Not evaluable: confirmatory arm mars:hashline not run.",
-  });
-  expect(run.report.paired).toBeNull();
-  // The winning non-default arm is still reported, only as secondary.
-  const secondary = run.report.secondary as {
-    best_arm: string;
-    comparisons: Array<{ arm: string; p_raw: number }>;
-  };
-  expect(secondary.best_arm).toBe("mars:apply_patch");
-  expect(secondary.comparisons[0]?.p_raw).toBeLessThan(0.05);
-}, 240_000);
 
 test("Holm adjustment matches hand-computed values", () => {
   // Sorted 0.01, 0.03, 0.04 -> 3*0.01 = 0.03, 2*0.03 = 0.06, max(0.06, 1*0.04) = 0.06.

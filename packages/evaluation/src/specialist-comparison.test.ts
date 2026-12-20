@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
-import { readdir } from "node:fs/promises";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import * as fs from "node:fs/promises";
 import path from "node:path";
 import type { ArtifactRef, Budget, RequestContext } from "@mars/contracts";
 import { sha256 } from "@mars/contracts/canonical";
@@ -399,7 +399,7 @@ test("held-out tasks in the training lineage are refused before any arm runs", a
     await leaked.registry.evaluationJobs(context, "specialist-1", "1"),
   ).toEqual([]);
   await expect(
-    readdir(path.join(root, "evaluation", "specialist-comparisons")),
+    fs.readdir(path.join(root, "evaluation", "specialist-comparisons")),
   ).rejects.toThrow();
   await removeTempRoot(root);
   root = await createTempRoot();
@@ -612,6 +612,56 @@ function standaloneService(
     ...overrides,
   });
 }
+
+test("a stale running snapshot cannot mark a completed job as interrupted", async () => {
+  const { memory, registry, service: original } = await setup();
+  const job = await registry.requestEvaluation(context, "specialist-1", "1");
+  await original.settled(context, job.job_id);
+  const recording = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const service = standaloneService(memory, registry, {
+    verdicts: {
+      record: async () => {
+        recording.resolve();
+        await finish.promise;
+      },
+    },
+  });
+  const running = await service.submitComparison(
+    context,
+    job.input_manifest,
+    budget,
+  );
+  await recording.promise;
+  // Delay one read until after the job has left the active map.
+  const release = Promise.withResolvers<void>();
+  const io: { readFile(path: string, encoding: "utf8"): Promise<string> } = fs;
+  const readFile = io.readFile;
+  const read = spyOn(io, "readFile").mockImplementationOnce(
+    async (file, encoding) => {
+      const snapshot = await readFile(file, encoding);
+      finish.resolve();
+      await release.promise;
+      return snapshot;
+    },
+  );
+  try {
+    const stale = service.inspect(context, running.job_id);
+    await finish.promise;
+    expect((await service.settled(context, running.job_id)).status).toBe(
+      "completed",
+    );
+    release.resolve();
+    await stale;
+    expect((await service.inspect(context, running.job_id)).status).toBe(
+      "completed",
+    );
+  } finally {
+    read.mockRestore();
+    finish.resolve();
+    release.resolve();
+  }
+});
 
 test("a verdict the registry sink did not record is never returned", async () => {
   const { memory, registry } = await setup();

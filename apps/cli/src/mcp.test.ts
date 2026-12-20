@@ -1,20 +1,21 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { writeBunLauncher } from "../../../packages/mcp-client/src/__fixtures__/bun-launcher";
 import { runMcp } from "./mcp";
 
 const STDIO_FIXTURE = resolve(
   import.meta.dir,
   "../../../packages/mcp-client/src/__fixtures__/stdio-server.ts",
 );
-const BUN_BIN = process.execPath;
 
 const tempDirs: string[] = [];
 const activeServers: Array<{ stop(closeActiveConnections?: boolean): void }> =
   [];
 
 afterEach(async () => {
+  setSystemTime();
   while (activeServers.length > 0) {
     activeServers.pop()?.stop(true);
   }
@@ -89,7 +90,7 @@ describe("mars mcp CLI flow", () => {
       "review",
       "stdio-demo",
       "--command",
-      BUN_BIN,
+      await writeBunLauncher(stateDir),
       "--arg",
       "run",
       "--arg-kind",
@@ -355,7 +356,7 @@ describe("mars mcp CLI flow", () => {
         "review",
         "stdio-blocked",
         "--command",
-        BUN_BIN,
+        process.execPath,
         "--arg",
         "run",
         "--arg",
@@ -522,6 +523,7 @@ describe("mars mcp CLI flow", () => {
 
   it("approves a changed stdio replacement reviewed with --allow-stdio-probe", async () => {
     const stateDir = await makeStateDir();
+    const command = await writeBunLauncher(stateDir);
     const common = [
       "--state-dir",
       stateDir,
@@ -536,7 +538,7 @@ describe("mars mcp CLI flow", () => {
       "review",
       "replaceable-stdio",
       "--command",
-      process.execPath,
+      command,
       "--arg",
       STDIO_FIXTURE,
       "--arg-kind",
@@ -557,7 +559,7 @@ describe("mars mcp CLI flow", () => {
       "review",
       "replaceable-stdio",
       "--command",
-      process.execPath,
+      command,
       "--arg",
       STDIO_FIXTURE,
       "--arg=v2",
@@ -679,9 +681,10 @@ describe("mars mcp CLI flow", () => {
     expect(await execMcpCli(["test", "exp-demo", ...common])).toContain(
       `grant=${older}`,
     );
+    const issued = Date.now() + 1;
+    setSystemTime(issued);
     const newer = await approve("100");
-
-    await Bun.sleep(150);
+    setSystemTime(issued + 101);
 
     const listText = await execMcpCli(["list", ...common]);
     expect(listText).toContain("exp-demo");

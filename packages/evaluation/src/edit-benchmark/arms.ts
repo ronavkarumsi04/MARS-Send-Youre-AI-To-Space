@@ -26,14 +26,6 @@ import {
 import type { ModelProviderRegistry } from "@mars/providers";
 import { searchWorkspaceTree } from "@mars/workspaces";
 import { createAssistantMessageEventStream } from "@oh-my-pi/pi-ai";
-import {
-  AuthStorage,
-  createAgentSession,
-  ModelRegistry,
-  SessionManager,
-  Settings,
-} from "@oh-my-pi/pi-coding-agent";
-import { resolveEditMode } from "@oh-my-pi/pi-coding-agent/utils/edit-mode";
 import { applySimpleEdit } from "./simple-edits";
 import { type EditBenchmarkTask, verifyWorkspace } from "./tasks";
 
@@ -369,8 +361,17 @@ function sleepAbortable(
   });
 }
 
+async function loadStockAgent() {
+  return Promise.all([
+    import("@oh-my-pi/pi-coding-agent"),
+    import("@oh-my-pi/pi-coding-agent/utils/edit-mode"),
+  ]);
+}
+
 /** Runs one task once in one arm inside a fresh throwaway copy of its tree. */
 export async function runEditTrial(input: TrialInput): Promise<TrialResult> {
+  // Both arms use the SDK. Don't charge the first trial for importing it.
+  const stock = await loadStockAgent();
   const scratch = join(input.workRoot, randomUUID());
   const workspace = await materialize(input.task, join(scratch, "workspace"));
   const stateDir = join(scratch, "state");
@@ -400,18 +401,20 @@ export async function runEditTrial(input: TrialInput): Promise<TrialResult> {
     }
   };
   try {
-    const run =
-      input.arm === OMP_STOCK_ARM
-        ? await withoutNetwork((refusals) =>
-            runOmpStock(input, workspace, stateDir, model, countedFetch).then(
-              (result) => ({ ...result, network_refusals: refusals() }),
-            ),
-          )
-        : await withoutNetwork((refusals) =>
-            runMars(input, workspace, stateDir, countedFetch).then(
-              (result) => ({ ...result, network_refusals: refusals() }),
-            ),
-          );
+    const run = await withoutNetwork(async (refusals) => {
+      const result =
+        input.arm === OMP_STOCK_ARM
+          ? await runOmpStock(
+              input,
+              workspace,
+              stateDir,
+              model,
+              countedFetch,
+              stock,
+            )
+          : await runMars(input, workspace, stateDir, countedFetch);
+      return { ...result, network_refusals: refusals() };
+    });
     const verification = await verifyWorkspace(workspace, input.task);
     return {
       arm: input.arm,
@@ -684,7 +687,18 @@ async function runOmpStock(
   stateDir: string,
   model: ModelConfig,
   fetch: TrialInput["fetch"],
+  stock: Awaited<ReturnType<typeof loadStockAgent>>,
 ): Promise<ArmRun> {
+  const [
+    {
+      AuthStorage,
+      createAgentSession,
+      ModelRegistry,
+      SessionManager,
+      Settings,
+    },
+    { resolveEditMode },
+  ] = stock;
   await mkdir(stateDir, { recursive: true, mode: 0o700 });
   const ledger: BudgetLedger = {
     deadline: Date.now() + input.budget.max_duration_ms,

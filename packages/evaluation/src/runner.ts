@@ -438,7 +438,6 @@ export function createHarborRunner(options: HarborRunnerOptions) {
         MARS_EVALUATION_ARM: request.arm,
       },
     });
-    request.onSpawn?.(proc.pid);
     let killed: HarborRunOutcome["killed"] = null;
     const killTree = (reason: NonNullable<HarborRunOutcome["killed"]>) => {
       if (killed) return;
@@ -455,6 +454,7 @@ export function createHarborRunner(options: HarborRunnerOptions) {
     const onAbort = () => killTree("cancelled");
     request.signal?.addEventListener("abort", onAbort, { once: true });
     try {
+      request.onSpawn?.(proc.pid);
       const [stdout, stderr, exitCode] = await Promise.all([
         readStream(proc.stdout, 16 * 1024),
         readStream(proc.stderr, 16 * 1024),

@@ -39,6 +39,7 @@ export interface FakeAgentServer {
   /** Method + path (+ whether a key header was present) of every request. */
   readonly log: { method: string; route: string; authed: boolean }[];
   startedCommands(): string[];
+  waitForCommands(): Promise<void>;
   setVersion(version: string): void;
   stop(): Promise<void>;
 }
@@ -48,6 +49,7 @@ interface CommandState {
   command: string;
   events: Record<string, unknown>[];
   proc: ReturnType<typeof Bun.spawn> | null;
+  finished?: Promise<void>;
   stopped: boolean;
 }
 
@@ -119,13 +121,14 @@ export async function startFakeAgentServer(
       state.stopped = true;
       killGroup(proc);
     }, timeout * 1000);
-    void Promise.all([
+    state.finished = Promise.all([
       pump(proc.stdout as ReadableStream<Uint8Array>, "stdout"),
       pump(proc.stderr as ReadableStream<Uint8Array>, "stderr"),
       proc.exited,
     ]).then(() => {
       clearTimeout(timer);
       push({ exit_code: state.stopped ? -1 : (proc.exitCode ?? -1) });
+      state.proc = null;
     });
   };
 
@@ -210,6 +213,9 @@ export async function startFakeAgentServer(
         );
         if (faults.loseStartResponse) {
           faults.loseStartResponse = false;
+          // Model a completed command whose acknowledgement was lost.
+          // Otherwise reconciliation races the command's file writes.
+          await state.finished;
           return detail(503, "response lost");
         }
         return json({
@@ -286,11 +292,15 @@ export async function startFakeAgentServer(
       return detail(404, "Not Found");
     },
   });
+  async function waitForCommands() {
+    await Promise.all(Array.from(commands.values(), (state) => state.finished));
+  }
   return {
     url: `http://127.0.0.1:${server.port}`,
     faults,
     log,
     startedCommands: () => [...commands.values()].map((state) => state.command),
+    waitForCommands,
     setVersion(next) {
       version = next;
     },
@@ -298,6 +308,7 @@ export async function startFakeAgentServer(
       for (const state of commands.values())
         if (state.proc) killGroup(state.proc);
       await server.stop(true);
+      await waitForCommands();
     },
   };
 }

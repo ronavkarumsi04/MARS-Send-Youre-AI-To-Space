@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, describe, expect, jest, spyOn, test } from "bun:test";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { EvolutionError } from "./errors";
 import {
@@ -548,9 +548,19 @@ describe("review regressions", () => {
     request.subject_id.startsWith("g");
 
   test("an evaluation longer than the lease TTL renews the lease and is recorded", async () => {
+    jest.useFakeTimers();
+    cleanup.push(async () => {
+      jest.useRealTimers();
+    });
     const service = await withEvaluator(
-      wrap(async (_request, outcome) => {
-        await Bun.sleep(700);
+      wrap((_request, outcome) => {
+        const before = service.store.getRun("run-1")?.lease_expires_ms;
+        if (before === undefined) throw new Error("missing fixture run");
+        jest.advanceTimersByTime(700);
+        expect(Date.now()).toBeGreaterThan(before);
+        expect(service.store.getRun("run-1")?.lease_expires_ms).toBeGreaterThan(
+          Date.now(),
+        );
         return outcome;
       }),
       runConfig(),

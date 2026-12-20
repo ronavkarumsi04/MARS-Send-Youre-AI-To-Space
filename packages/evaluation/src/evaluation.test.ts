@@ -581,40 +581,37 @@ test("runner kills the whole Harbor process group on deadline", async () => {
     expect(outcome.killed).toBe("deadline");
     expect(outcome.exit_code).toBeNull();
     expect(Date.now() - started).toBeLessThan(15_000);
-    const [parent, child] = (await readFile(pidfile, "utf8"))
+    const pids = (await readFile(pidfile, "utf8"))
       .trim()
       .split(" ")
       .map(Number);
-    await Bun.sleep(200);
-    for (const pid of [parent, child]) {
-      let alive = true;
-      try {
-        process.kill(pid!, 0);
-      } catch {
-        alive = false;
-      }
-      expect(alive).toBe(false);
+    expect(pids).toHaveLength(2);
+    for (const pid of pids) {
+      expect(pid).toBeGreaterThan(0);
+      expect(() => process.kill(pid, 0)).toThrow(
+        expect.objectContaining({ code: "ESRCH" }),
+      );
     }
   } finally {
     await f.cleanup();
   }
 }, 20_000);
 
-test("runner honours cancellation via AbortSignal", async () => {
+test("runner honours cancellation from the spawn callback", async () => {
   const manifest = await sampleManifest();
   const f = await runnerFixture(GOOD_PROBE, { FAKE_HARBOR_MODE: "hang" });
   try {
     const controller = new AbortController();
-    setTimeout(() => controller.abort(), 300);
     const outcome = await f.runner.run({
       manifest,
       arm: "baseline",
       tasks: ["regex-log"],
       repeats: 1,
       jobName: "cancel",
-      deadlineMs: Date.now() + 60_000,
+      deadlineMs: Date.now() + 1500,
       maxConcurrency: 1,
       signal: controller.signal,
+      onSpawn: () => controller.abort(),
     });
     expect(outcome.killed).toBe("cancelled");
   } finally {
@@ -723,6 +720,7 @@ test("evaluation service runs both arms, stores report + trajectories durably an
 
 test("evaluation service cancel kills a running Harbor job and records cancelled", async () => {
   const root = await mkdtemp(join(tmpdir(), "mars-eval-cancel-"));
+  const pidfile = join(root, "pids");
   const bundleDir = join(root, "bundle");
   await mkdir(bundleDir);
   await writeFile(join(bundleDir, "mars-agent"), "#!/bin/sh\nexit 0\n");
@@ -741,7 +739,11 @@ test("evaluation service cancel kills a running Harbor job and records cancelled
     agentPythonPath: join(FIXTURES, "..", "python"),
     jobsDir: join(root, "jobs"),
     dockerPath: null,
-    env: { PATH: process.env.PATH, FAKE_HARBOR_MODE: "hang" },
+    env: {
+      PATH: process.env.PATH,
+      FAKE_HARBOR_MODE: "hang",
+      FAKE_HARBOR_PIDFILE: pidfile,
+    },
   });
   const artifacts = new MemoryArtifacts();
   const service = createEvaluationService({
@@ -756,9 +758,17 @@ test("evaluation service cancel kills a running Harbor job and records cancelled
       COMPARISON_MANIFEST_MEDIA_TYPE,
     );
     const job = await service.submitComparison(context, ref, manifest.budget);
-    await Bun.sleep(500);
-    await service.cancel(context, job.job_id);
-    await service.settled(job.job_id);
+    try {
+      const deadline = performance.now() + 5000;
+      while (!(await Bun.file(pidfile).exists())) {
+        if (performance.now() >= deadline)
+          throw new Error("Harbor did not start");
+        await Bun.sleep(10);
+      }
+    } finally {
+      await service.cancel(context, job.job_id);
+      await service.settled(job.job_id);
+    }
     expect((await service.inspect(context, job.job_id)).status).toBe(
       "cancelled",
     );

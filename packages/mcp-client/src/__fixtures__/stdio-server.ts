@@ -239,8 +239,11 @@ rl.on("line", (line) => {
     }
 
     if (name === "slow_op") {
-      if (typeof args.started_marker === "string")
+      if (typeof args.started_marker === "string") {
         writeFileSync(args.started_marker, "started");
+        // The revocation test owns completion, not a race with a timer.
+        return;
+      }
       const delayMs = typeof args.delay_ms === "number" ? args.delay_ms : 600;
       const id = req.id;
       setTimeout(() => {

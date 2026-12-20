@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "files": {
+    "packages/evaluation/src/edit-benchmark-powered.test.ts": 61058,
+    "apps/shell/test/electron-xvfb.test.ts": 50000,
+    "packages/evaluation/src/edit-benchmark-secondary.test.ts": 48829,
+    "packages/evaluation/src/edit-benchmark.test.ts": 40000,
+    "apps/shell/test/extensions.test.ts": 39770,
+    "packages/workbench/src/host-resume-real-registry.test.ts": 26970,
+    "packages/execution/src/runtime.test.ts": 21600,
+    "packages/workbench/src/host.test.ts": 12660,
+    "packages/workbench/src/service.test.ts": 10260
+  }
+}
