@@ -132,6 +132,25 @@ test("a rerun replaces just its own call and result in a parallel batch", () => 
   expect(compact?.messages.slice(-2)).toEqual(request.messages.slice(-2));
 });
 
+test("a tight request keeps the latest exit status without the whole diagnostic preview", () => {
+  const log = `FAIL invoice replay\n${"error: ".padEnd(200, "x").concat("\n").repeat(20)}`;
+  const request = { messages: [...prompt, ...execute("bad", 1, log)] };
+  for (const limit of [420, 550]) {
+    const compact = ChatRequestSchema.parse(compactRequest(request, limit));
+    expect(Buffer.byteLength(JSON.stringify(compact))).toBeLessThanOrEqual(
+      limit,
+    );
+    expect(compact.messages.slice(0, 3)).toEqual(request.messages.slice(0, 3));
+    const result = compact.messages.at(-1);
+    expect(result).toMatchObject({ role: "tool", tool_call_id: "bad" });
+    expect(JSON.parse(String(result?.content))).toMatchObject({
+      exit_code: 1,
+      compacted: true,
+    });
+    if (limit === 550) expect(result?.content).toContain("FAIL invoice replay");
+  }
+});
+
 test("a refused rerun cannot clear the last verified failure", () => {
   const request: ChatRequest = {
     messages: [

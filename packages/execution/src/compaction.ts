@@ -43,11 +43,30 @@ function commandOutput(content: string) {
 function toolPreview(
   result: Tool,
   output: ReturnType<typeof commandOutput>,
+  detail: "normal" | "brief" | "status" = "normal",
 ): Tool {
   const content = text(result);
-  if (content.length <= 640) return result;
+  if (detail === "normal" && content.length <= 640) return result;
   if (output) {
     const { exit_code, stdout, stderr } = output;
+    if (detail !== "normal") {
+      const line =
+        detail === "brief"
+          ? [...stderr.split("\n"), ...stdout.split("\n")].find((line) =>
+              diagnostic.test(line),
+            ) ||
+            stderr ||
+            stdout
+          : "";
+      return {
+        ...result,
+        content: JSON.stringify({
+          exit_code,
+          compacted: true,
+          diagnostic: line ? excerpt(line, 100) : undefined,
+        }),
+      };
+    }
     const diagnostics = [...stderr.split("\n"), ...stdout.split("\n")]
       .filter((line) => diagnostic.test(line))
       .slice(0, 6)
@@ -63,10 +82,30 @@ function toolPreview(
       }),
     };
   }
+  if (content.length <= 640) return result;
   return {
     ...result,
     content: `[compacted tool output; re-read before editing]\n${excerpt(content, 400)}`,
   };
+}
+
+function shorterPreview(group: Exchange, detail: "brief" | "status") {
+  const [first, ...results] = group.original;
+  if (first?.role !== "assistant") return group.original;
+  const commands = new Set(
+    first.tool_calls?.filter((c) => c.name === "mars_execute").map((c) => c.id),
+  );
+  return [
+    first,
+    ...results.map((result) => {
+      if (result.role !== "tool") return result;
+      const output = commands.has(result.tool_call_id)
+        ? commandOutput(text(result))
+        : undefined;
+      const shortened = toolPreview(result, output, detail);
+      return jsonBytes(shortened) < jsonBytes(result) ? shortened : result;
+    }),
+  ];
 }
 
 const decision =
@@ -214,7 +253,13 @@ export function compactRequest(
   const newestFirst = groups.toReversed();
   prepareHistory(newestFirst);
   const latest = newestFirst[0];
-  if (latest?.preview && !select(latest, latest.preview)) return;
+  if (
+    latest?.preview &&
+    !select(latest, latest.preview) &&
+    !select(latest, shorterPreview(latest, "brief")) &&
+    !select(latest, shorterPreview(latest, "status"))
+  )
+    return;
 
   // Don't let successful commands crowd out failures or decisions.
   for (const group of newestFirst) {
