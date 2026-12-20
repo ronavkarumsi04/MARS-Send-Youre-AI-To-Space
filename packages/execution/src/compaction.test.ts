@@ -132,6 +132,18 @@ test("a rerun replaces just its own call and result in a parallel batch", () => 
   expect(compact?.messages.slice(-2)).toEqual(request.messages.slice(-2));
 });
 
+test("optional history cannot take the last reply tokens from a large pinned prompt", () => {
+  const messages: ChatMessage[] = [
+    ...prompt,
+    { role: "assistant", content: "x".repeat(900) },
+    { role: "user", content: "z".repeat(4000) },
+  ];
+  const request = { messages };
+  const bytes = Buffer.byteLength(JSON.stringify(request));
+  const compact = compactRequest(request, bytes, bytes, bytes - 1200);
+  expect(compact?.messages).toEqual([...prompt, messages.at(-1)]);
+});
+
 test("a tight request keeps the latest exit status without the whole diagnostic preview", () => {
   const log = `FAIL invoice replay\n${"error: ".padEnd(200, "x").concat("\n").repeat(20)}`;
   const request = { messages: [...prompt, ...execute("bad", 1, log)] };

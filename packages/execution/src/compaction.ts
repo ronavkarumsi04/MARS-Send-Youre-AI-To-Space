@@ -232,8 +232,9 @@ export function compactRequest(
   request: ChatRequest,
   maxBytes: number,
   fullBytes = jsonBytes(request),
+  preferredBytes = maxBytes,
 ): ChatRequest | undefined {
-  if (fullBytes <= maxBytes) return request;
+  if (fullBytes <= Math.min(preferredBytes, maxBytes)) return request;
   const groups = exchanges(request.messages);
   let remaining = maxBytes - jsonBytes({ ...request, messages: [] }) + 1;
   function select(group: Exchange, messages: ChatMessage[]) {
@@ -252,14 +253,24 @@ export function compactRequest(
 
   const newestFirst = groups.toReversed();
   prepareHistory(newestFirst);
+  // When instructions eat into the preferred reply allowance, split the
+  // remaining space between history and the answer. Only the latest tool
+  // result can borrow from the answer, and only at minimum detail.
+  const headroom = Math.min(
+    Math.max(0, maxBytes - preferredBytes),
+    Math.floor(remaining / 2),
+  );
+  remaining -= headroom;
   const latest = newestFirst[0];
   if (
     latest?.preview &&
     !select(latest, latest.preview) &&
-    !select(latest, shorterPreview(latest, "brief")) &&
-    !select(latest, shorterPreview(latest, "status"))
-  )
-    return;
+    !select(latest, shorterPreview(latest, "brief"))
+  ) {
+    remaining += headroom;
+    if (!select(latest, shorterPreview(latest, "status"))) return;
+    remaining = Math.max(0, remaining - headroom);
+  }
 
   // Don't let successful commands crowd out failures or decisions.
   for (const group of newestFirst) {
