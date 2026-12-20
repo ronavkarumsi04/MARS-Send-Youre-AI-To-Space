@@ -218,6 +218,8 @@ const artifactResponseFits = (bytes: number, mediaType: string) =>
 export { WORKBENCH_PACKAGE_VERSION } from "./host-shared";
 
 export interface WorkspaceHost extends ExecutionProvider {
+  /** Path semantics of the disposable check copy; defaults to the local host. */
+  readonly checkPathPlatform?: NodeJS.Platform;
   search?: LocalWorkspaceProvider["search"];
   reopen(context: RequestContext, taskId: string): Promise<WorkspaceRef>;
   cwd(context: RequestContext, workspace: WorkspaceRef): Promise<string>;
