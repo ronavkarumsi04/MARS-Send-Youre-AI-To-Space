@@ -51,10 +51,28 @@ export function redactSecrets(
   out = out
     .replace(/(https?:\/\/)[^/\s@]+@/gi, "$1[redacted]@")
     .replace(/(\bcookie:\s*)[^\r\n"']+/gi, "$1[redacted]")
-    .replace(assignment, (_match, prefix: string, value: string) => {
-      const quote = /^(?:\\"|["'])/.exec(value)?.[0] ?? "";
-      return prefix + quote + MASK + quote;
-    })
+    .replace(
+      assignment,
+      (
+        match,
+        prefix: string,
+        value: string,
+        offset: number,
+        source: string,
+      ) => {
+        // A negated requirement is prose, not a credential assignment.
+        if (
+          prefix.includes(":") &&
+          /^not$/i.test(value) &&
+          /^\s+(?:required|needed|configured|set|provided)\b/i.test(
+            source.slice(offset + match.length),
+          )
+        )
+          return match;
+        const quote = /^(?:\\"|["'])/.exec(value)?.[0] ?? "";
+        return prefix + quote + MASK + quote;
+      },
+    )
     .replace(
       /\b(?:Bearer\s+(?!(?:authentication|auth|tokens?)(?![a-z0-9._~+/=-]))[a-z0-9._~+/=-]+|Basic\s+(?!authentication(?![a-z0-9._~+/=-]))[a-z0-9._~+/=-]{8,})/gi,
       MASK,

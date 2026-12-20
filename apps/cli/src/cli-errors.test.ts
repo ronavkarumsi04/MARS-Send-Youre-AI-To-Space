@@ -13,6 +13,12 @@ test("redacts credentials in both usage and unexpected errors", () => {
     );
     expect(message).toContain("bad url");
     expect(message).not.toContain("fake-credential");
+    expect(cliErrorMessage(new Ctor("**Password**: not required"))).toBe(
+      "**Password**: not required",
+    );
+    expect(cliErrorMessage(new Ctor("Password: not-a-real-credential"))).toBe(
+      "Password: [redacted]",
+    );
   }
 });
 
