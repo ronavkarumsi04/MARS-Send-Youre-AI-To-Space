@@ -16,6 +16,7 @@ import { createProviderAdapter } from "./factory";
 import type { ModelProviderRegistry } from "./registry";
 
 export interface ModelRequirements {
+  freeOnly?: boolean;
   tools?: boolean;
   vision?: boolean;
   minContext?: number;
@@ -23,8 +24,18 @@ export interface ModelRequirements {
 
 export interface ModelSelection {
   model?: string;
+  /** Ordered alternatives to a preselected primary; omitted for pinned requests. */
+  fallbackModelIds?: readonly string[];
   route?: string;
   require?: ModelRequirements;
+}
+
+export interface StreamAttemptHooks {
+  /** Called outside provider error handling so reservation failures stop routing. */
+  prepare(
+    model: ModelConfig,
+  ): Promise<{ maxTokens: number; timeoutMs: number }>;
+  failed(model: ModelConfig, error: ProviderError): Promise<void>;
 }
 
 export interface ModelRouterOptions {
@@ -41,7 +52,8 @@ interface CandidateSet {
 export type RoutedChatResponse = ChatResponse & { routing: RoutingInfo };
 
 export class ModelRouter {
-  private readonly cooldowns = new Map<string, number>();
+  private readonly providerCooldowns = new Map<string, number>();
+  private readonly modelCooldowns = new Map<string, number>();
   private readonly adapterFactory: AdapterFactory;
   private readonly adapterOptions: AdapterOptions;
   private readonly now: () => number;
@@ -62,7 +74,7 @@ export class ModelRouter {
     const skipped: SkippedModel[] = [];
     const routeName = selection.route ?? "default";
     const ids = selection.model
-      ? [selection.model]
+      ? [selection.model, ...(selection.fallbackModelIds ?? [])]
       : this.registry.routes[routeName];
     if (!ids) {
       return {
@@ -72,7 +84,7 @@ export class ModelRouter {
     }
 
     const models: ModelConfig[] = [];
-    for (const id of ids) {
+    for (const id of new Set(ids)) {
       const model = this.registry.getModel(id);
       if (!model) {
         skipped.push({ modelId: id, reason: "Model is not configured." });
@@ -96,10 +108,15 @@ export class ModelRouter {
         });
         continue;
       }
-      if (!this.registry.policy.allowPaid && !model.pricing.free) {
+      if (
+        !model.pricing.free &&
+        (selection.require?.freeOnly || !this.registry.policy.allowPaid)
+      ) {
         skipped.push({
           modelId: id,
-          reason: "Paid model skipped by allowPaid=false policy.",
+          reason: selection.require?.freeOnly
+            ? "Paid model skipped by free-only selection."
+            : "Paid model skipped by allowPaid=false policy.",
         });
         continue;
       }
@@ -123,13 +140,17 @@ export class ModelRouter {
   }
 
   private cooldownSkip(model: ModelConfig): SkippedModel | undefined {
-    const cooldownUntil = this.cooldowns.get(model.providerId);
-    if (cooldownUntil === undefined || cooldownUntil <= this.now()) {
+    const cooldownUntil = Math.max(
+      this.providerCooldowns.get(model.providerId) ?? 0,
+      this.modelCooldowns.get(model.id) ?? 0,
+    );
+    const now = this.now();
+    if (cooldownUntil <= now) {
       return undefined;
     }
     return {
       modelId: model.id,
-      reason: `Provider is cooling down for ${cooldownUntil - this.now()}ms.`,
+      reason: `Provider is cooling down for ${cooldownUntil - now}ms.`,
     };
   }
 
@@ -143,18 +164,25 @@ export class ModelRouter {
       reason:
         attempts.length > 0
           ? `Fallback after ${attempts.length} retryable provider failure(s).`
-          : `Selected from ${selection.model ? "explicit model" : `route "${selection.route ?? "default"}"`}.`,
+          : selection.model && model.id !== selection.model
+            ? "Fallback because the primary model is unavailable."
+            : `Selected from ${selection.model ? "explicit model" : `route "${selection.route ?? "default"}"`}.`,
       attempts,
     };
   }
 
-  private adapterFor(model: ModelConfig, signal?: AbortSignal) {
+  private adapterFor(
+    model: ModelConfig,
+    signal?: AbortSignal,
+    timeoutMs?: number,
+  ) {
     const provider = this.registry.getProvider(model.providerId);
     if (!provider)
       throw new Error(`Provider "${model.providerId}" is not configured.`);
     return this.adapterFactory(provider, {
       env: this.registry.getProviderEnvironment(provider.id),
       ...this.adapterOptions,
+      ...(timeoutMs === undefined ? {} : { timeoutMs }),
       ...(signal
         ? {
             fetch: (url, init) =>
@@ -189,7 +217,11 @@ export class ModelRouter {
         providerError.retryAfterMs ?? 30_000,
         10 * 60 * 1000,
       );
-      this.cooldowns.set(model.providerId, this.now() + cooldownMs);
+      // A gateway may serve every model in the route. Only an explicit
+      // Retry-After asks us to back off the entire provider.
+      if (providerError.retryAfterMs !== undefined)
+        this.providerCooldowns.set(model.providerId, this.now() + cooldownMs);
+      else this.modelCooldowns.set(model.id, this.now() + cooldownMs);
     }
     return providerError;
   }
@@ -262,6 +294,7 @@ export class ModelRouter {
     request: ChatRequest,
     selection: ModelSelection = {},
     signal?: AbortSignal,
+    hooks?: StreamAttemptHooks,
   ): AsyncGenerator<StreamEvent> {
     signal?.throwIfAborted();
     const { models, skipped } = this.candidates(selection);
@@ -269,19 +302,33 @@ export class ModelRouter {
 
     const attempts: RoutingAttempt[] = [];
     let timedOut = false;
+    let definitelyNoGeneration = true;
     for (const model of models) {
       const cooling = this.cooldownSkip(model);
       if (cooling) {
         skipped.push(cooling);
         continue;
       }
+      signal?.throwIfAborted();
+      const limits = await hooks?.prepare(model);
+      signal?.throwIfAborted();
       let emitted = false;
       try {
-        for await (const event of this.adapterFor(model, signal).stream(
-          request,
+        for await (const event of this.adapterFor(
+          model,
+          signal,
+          limits?.timeoutMs,
+        ).stream(
+          limits ? { ...request, maxTokens: limits.maxTokens } : request,
           model,
         )) {
           signal?.throwIfAborted();
+          if (event.type === "error")
+            throw new ProviderError(
+              model.providerId,
+              "Provider stream failed.",
+              { retryable: event.retryable && !emitted },
+            );
           emitted = true;
           if (event.type === "done") {
             yield {
@@ -293,14 +340,27 @@ export class ModelRouter {
           }
         }
         signal?.throwIfAborted();
+        if (!emitted)
+          throw new ProviderError(
+            model.providerId,
+            "Provider stream ended without output.",
+            { retryable: true },
+          );
         return;
       } catch (error) {
         signal?.throwIfAborted();
         const providerError = this.handleProviderError(model, error, attempts);
         timedOut = providerError.timedOut;
         if (!providerError.retryable || emitted) throw providerError;
+        definitelyNoGeneration &&= providerError.definitelyNoGeneration;
+        await hooks?.failed(model, providerError);
       }
     }
-    throw this.noModelAvailable(skipped, attempts, timedOut);
+    throw this.noModelAvailable(
+      skipped,
+      attempts,
+      timedOut,
+      definitelyNoGeneration,
+    );
   }
 }

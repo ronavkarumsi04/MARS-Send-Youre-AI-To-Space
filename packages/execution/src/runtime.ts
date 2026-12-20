@@ -44,6 +44,7 @@ import {
   type BudgetLedger,
   createModelBridge,
   ExecutionLimitError,
+  executionFallbacks,
   type ModelFailureCode,
   maxOutputTokens,
   type SharedBudget,
@@ -338,6 +339,7 @@ export interface RuntimeTools {
 
 export interface RuntimeObservation {
   type: string;
+  summary?: string;
   session_id: string;
   journal_path: string;
   entry_id: string | null;
@@ -805,6 +807,8 @@ export interface RuntimeSessionOptions {
   sessionFile?: string;
   registry: ModelProviderRegistry;
   modelId?: string;
+  /** Frozen alternatives for a host-selected automatic route. Explicit pins omit these. */
+  fallbackModelIds?: readonly string[];
   /**
    * Earlier model ids a resumed journal may still be bound to. A journal bound
    * to one of them (same task, budget and workspace) is rebound to the
@@ -1049,6 +1053,24 @@ export async function openRuntimeSession(options: RuntimeSessionOptions) {
   const bridge = createModelBridge({
     registry: options.registry,
     selected,
+    fallbackModelIds:
+      options.fallbackModelIds ??
+      (options.modelId ? [] : executionFallbacks(options.registry, selected)),
+    async onFallback(summary) {
+      await observations;
+      const file = manager.getSessionFile();
+      if (observationFailure || disposed || !file)
+        throw new Error("Runtime event persistence failed.");
+      manager.appendCustomEntry("mars.model_fallback", { summary });
+      await manager.flush();
+      await options.onEvent?.({
+        type: "model_fallback",
+        session_id: manager.getSessionId(),
+        journal_path: file,
+        entry_id: manager.getLeafId(),
+        summary,
+      });
+    },
     budget: task.budget,
     ledger,
     persistLedger,

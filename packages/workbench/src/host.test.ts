@@ -2176,6 +2176,60 @@ test("usage never misrepresents a paid budget reservation as measured billing", 
   await api.close();
 });
 
+test("automatic launch freezes free alternatives across resume and exposes fallback evidence", async () => {
+  const f = await fixture();
+  const registry = (await f.routedRegistry(true)).extend({
+    routes: { default: ["fixture/free", "fixture/paid", "fixture/specialist"] },
+  });
+  const host = await f.makeHost(registry);
+  await host.create(context(), task());
+  await host.start(context(), {
+    task_id: "task",
+    expected_revision: 0,
+    approvals: { read: true, write: false, execute: false },
+  });
+  const first = required(f.sessions[0]);
+  expect(first.options.fallbackModelIds).toEqual(["fixture/specialist"]);
+  const summary = "fixture/free failed: HTTP 429; trying fixture/specialist.";
+  await first.options.onEvent?.({
+    type: "model_fallback",
+    session_id: "upstream",
+    entry_id: "fallback-entry",
+    journal_path: "private",
+    summary,
+  });
+  const payloads = [];
+  for await (const event of f.store.events(context(), "task")) {
+    if (event.event_type === "execution.observed")
+      payloads.push(
+        JSON.parse(
+          new TextDecoder().decode(
+            await f.store.artifacts.get(context(), event.payload),
+          ),
+        ),
+      );
+  }
+  expect(payloads).toContainEqual(
+    expect.objectContaining({ kind: "model_fallback", summary }),
+  );
+  first.finish("paused");
+  await first.disposed;
+  const paused = await host.inspect(context(), "task");
+  const changed = registry.extend({
+    models: [
+      { ...required(registry.getModel("fixture/free")), id: "fixture/new" },
+    ],
+    routes: { default: ["fixture/free", "fixture/new", "fixture/specialist"] },
+  });
+  const replacement = await f.makeHost(changed);
+  await replacement.resume(context(), "task", paused.revision);
+  expect(required(f.sessions[1]).options.fallbackModelIds).toEqual([
+    "fixture/specialist",
+  ]);
+  await replacement.cancel(context(), "task");
+  await required(f.sessions[1]).disposed;
+});
+
 test("host resumes the same journal/model/approvals and never prepares a replacement workspace", async () => {
   const f = await fixture();
   const api = await f.makeHost();
@@ -2192,6 +2246,7 @@ test("host resumes the same journal/model/approvals and never prepares a replace
   const replacement = await f.makeHost();
   await replacement.resume(context(), "task", paused.revision);
   expect(f.prepareCalls).toBe(1);
+  expect(f.sessions[1]?.options.fallbackModelIds).toBeUndefined();
   expect(f.sessions[1]?.options.sessionFile).toBe(
     f.sessions[0]?.options.sessionFile ??
       join(required(f.sessions[0]).options.stateDir, "session.jsonl"),

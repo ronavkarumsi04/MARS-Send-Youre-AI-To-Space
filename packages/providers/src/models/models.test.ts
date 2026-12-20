@@ -614,6 +614,177 @@ test("router falls back when a stream ends before emitting content", async () =>
   }
 });
 
+test("an empty text prelude is not output when the gateway then reports overload", async () => {
+  const root = await temporaryDirectory();
+  try {
+    const registry = await registryFor(
+      root,
+      [
+        provider("openai", "https://openai.invalid"),
+        provider("anthropic", "https://anthropic.invalid", {
+          kind: "anthropic",
+          apiKeyEnv: "FAKE_KEY",
+        }),
+        provider("final", "https://final.invalid"),
+      ],
+      [model("a", "openai"), model("b", "anthropic"), model("c", "final")],
+      ["a", "b", "c"],
+      {},
+      { FAKE_KEY: "not-real" },
+    );
+    const router = new ModelRouter(registry, {
+      adapterOptions: {
+        fetch: async (url) => {
+          const data = url.includes("openai.invalid")
+            ? [
+                { choices: [{ delta: { role: "assistant", content: "" } }] },
+                { error: { code: 429 } },
+              ]
+            : url.includes("anthropic.invalid")
+              ? [
+                  {
+                    type: "content_block_start",
+                    content_block: { type: "text", text: "" },
+                  },
+                  { type: "error", error: { type: "overloaded_error" } },
+                ]
+              : [
+                  {
+                    choices: [
+                      { delta: { content: "ok" }, finish_reason: "stop" },
+                    ],
+                  },
+                ];
+          return new Response(
+            data
+              .map((item) => "data: " + JSON.stringify(item) + "\n\n")
+              .join(""),
+            { headers: { "content-type": "text/event-stream" } },
+          );
+        },
+      },
+    });
+    const events: StreamEvent[] = [];
+    for await (const event of router.stream(request)) events.push(event);
+    expect(events).toMatchObject([
+      { type: "text-delta", text: "ok" },
+      {
+        type: "done",
+        routing: {
+          selected: "c",
+          attempts: [{ modelId: "a" }, { modelId: "b" }],
+        },
+      },
+    ]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("implicit cooldown skips the failed model, not other models at the same gateway", async () => {
+  const root = await temporaryDirectory();
+  try {
+    const registry = await registryFor(
+      root,
+      [provider("gateway", "https://gateway.invalid")],
+      [model("first", "gateway"), model("next", "gateway")],
+      ["first", "first", "next"],
+    );
+    let now = 0;
+    const calls: string[] = [];
+    const router = new ModelRouter(registry, {
+      now: () => now,
+      adapterOptions: {
+        fetch: async (_, init) => {
+          const id = JSON.parse(String(init?.body)).model;
+          calls.push(id);
+          if (calls.length === 1) return new Response(null, { status: 429 });
+          return Response.json({ choices: [{ message: { content: "ok" } }] });
+        },
+      },
+    });
+    const result = await router.complete(request);
+    expect(result.routing.selected).toBe("next");
+    expect(result.routing.attempts).toEqual([
+      { modelId: "first", error: "Provider returned HTTP 429." },
+    ]);
+    await router.complete(request);
+    now += 30_001;
+    await router.complete(request);
+    expect(calls).toEqual(["first", "next", "next", "first"]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a retryable stream error event falls back only before visible output", async () => {
+  const root = await temporaryDirectory();
+  try {
+    const registry = await registryFor(
+      root,
+      [provider("gateway", "https://gateway.invalid")],
+      [model("first", "gateway"), model("next", "gateway")],
+      ["first", "next"],
+    );
+    for (const partial of [false, true]) {
+      const calls: string[] = [];
+      const router = new ModelRouter(registry, {
+        adapterFactory: () => ({
+          async complete() {
+            throw new Error("not used");
+          },
+          async *stream(_, target) {
+            calls.push(target.id);
+            if (target.id === "first") {
+              if (partial) yield { type: "text-delta", text: "partial" };
+              yield {
+                type: "error",
+                error: "private response",
+                retryable: true,
+              };
+              return;
+            }
+            yield {
+              type: "done",
+              response: {
+                model: target.id,
+                providerId: target.providerId,
+                content: "",
+                toolCalls: [],
+                finishReason: "stop",
+              },
+            };
+          },
+        }),
+      });
+      const consume = async () => {
+        const events: StreamEvent[] = [];
+        for await (const event of router.stream(request)) events.push(event);
+        return events;
+      };
+      if (partial) {
+        await expect(consume()).rejects.toThrow("Provider stream failed.");
+        expect(calls).toEqual(["first"]);
+      } else {
+        expect(await consume()).toMatchObject([
+          {
+            type: "done",
+            routing: {
+              selected: "next",
+              attempts: [
+                { modelId: "first", error: "Provider stream failed." },
+              ],
+            },
+          },
+        ]);
+        expect(calls).toEqual(["first", "next"]);
+      }
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("router falls back after 429, retains retry-after cooldown, and records the failed attempt", async () => {
   let fallbackRequests = 0;
   let retryableProviderRequests = 0;

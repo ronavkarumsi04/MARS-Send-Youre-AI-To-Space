@@ -568,6 +568,208 @@ async function fixture(
   };
 }
 
+function fallbackRegistry(f: Awaited<ReturnType<typeof fixture>>) {
+  const first = selectExecutionModel(f.registry);
+  const backup = {
+    ...first,
+    id: "backup/free",
+    providerId: "backup",
+    model: "second",
+    maxOutputTokens: 512,
+  };
+  return f.registry.extend({
+    providers: [
+      {
+        id: "backup",
+        kind: "openai-compatible",
+        baseUrl: "https://backup.invalid/v1",
+      },
+    ],
+    models: [
+      { ...first, id: "fixture/sibling", model: "sibling" },
+      {
+        ...backup,
+        id: "backup/text",
+        model: "text",
+        capabilities: { ...first.capabilities, tools: false },
+      },
+      {
+        ...backup,
+        id: "backup/tiny",
+        model: "tiny",
+        capabilities: { ...first.capabilities, contextWindow: 1 },
+      },
+      backup,
+    ],
+    routes: {
+      default: [
+        first.id,
+        "fixture/sibling",
+        "fixture/paid",
+        "backup/text",
+        "backup/tiny",
+        backup.id,
+      ],
+    },
+  });
+}
+
+test("automatic execution recovers from HTTP 429, reports the switch and respects cooldown across turns", async () => {
+  const f = await fixture();
+  try {
+    const reports: string[] = [];
+    const calls: string[] = [];
+    const runtime = await f.open({
+      registry: fallbackRegistry(f),
+      task: { ...f.task, budget: { ...f.task.budget, max_tokens: 100_000 } },
+      onEvent: async (event) => {
+        if (event.type === "model_fallback") reports.push(event.summary ?? "");
+      },
+      fetch: async (url, init) => {
+        const body = JSON.parse(String(init?.body));
+        calls.push(body.model);
+        if (body.model === "stub")
+          return new Response("private upstream detail", {
+            status: 429,
+            headers: { "Retry-After": "60" },
+          });
+        expect(url).toStartWith("https://backup.invalid/");
+        expect(new Headers(init?.headers).get("authorization")).toBeNull();
+        expect(body.max_tokens).toBe(512);
+        return sse({ content: "recovered" });
+      },
+    });
+    const first = await runtime.run("First");
+    expect(first).toMatchObject({ status: "completed", content: "recovered" });
+    expect(first.usage.output_tokens).toBe(12);
+    expect(await runtime.run("Next")).toMatchObject({
+      status: "completed",
+      content: "recovered",
+    });
+    expect(calls).toEqual(["stub", "second", "second"]);
+    expect(reports[0]).toContain("fixture/free");
+    expect(reports[0]).toContain("HTTP 429");
+    expect(reports[0]).toContain("backup/free");
+    expect(reports[1]).toContain("cooldown");
+    const journal = await readFile(runtime.journalPath, "utf8");
+    expect(journal).toContain("mars.model_fallback");
+    expect(journal).not.toContain("private upstream detail");
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("automatic execution keeps an ambiguous failed reservation and tries the next model", async () => {
+  const f = await fixture();
+  const calls: string[] = [];
+  const holds: number[] = [];
+  try {
+    const session = await f.open({
+      registry: fallbackRegistry(f),
+      task: { ...f.task, budget: { ...f.task.budget, max_tokens: 100_000 } },
+      sharedBudget: {
+        reserve: async ({ tokens }) => {
+          holds.push(tokens);
+        },
+        record: async () => {},
+      },
+      fetch: async (_, init) => {
+        calls.push(JSON.parse(String(init?.body)).model);
+        if (calls.length === 1) return new Response(null, { status: 503 });
+        return sse({ content: "ok" });
+      },
+    });
+    const outcome = await session.run("Recover");
+    expect(outcome.status).toBe("completed");
+    expect(calls).toEqual(["stub", "sibling"]);
+    expect(holds).toHaveLength(2);
+    expect(holds[1]).toBe(2 * (holds[0] ?? 0));
+    expect(outcome.usage.reserved_tokens).toBeGreaterThan(holds[0] ?? 0);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("automatic route exhaustion reports each rejection without spending the token budget", async () => {
+  const f = await fixture();
+  try {
+    const calls: string[] = [];
+    const reports: string[] = [];
+    const session = await f.open({
+      registry: fallbackRegistry(f),
+      task: { ...f.task, budget: { ...f.task.budget, max_tokens: 8200 } },
+      onEvent: async (event) => {
+        if (event.type === "model_fallback") reports.push(event.summary ?? "");
+      },
+      fetch: async (_, init) => {
+        calls.push(JSON.parse(String(init?.body)).model);
+        return new Response(null, { status: 429 });
+      },
+    });
+    const outcome = await session.run("Exhaust");
+    expect(outcome).toMatchObject({
+      status: "failed",
+      failure_code: "provider_error",
+      usage: { reserved_tokens: 0 },
+    });
+    expect(calls).toEqual(["stub", "sibling", "second"]);
+    expect(reports).toHaveLength(3);
+    expect(reports[2]).toContain("no eligible models remain");
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("an ambiguous failure stops before an unaffordable fallback", async () => {
+  const f = await fixture();
+  try {
+    let calls = 0;
+    const session = await f.open({
+      registry: fallbackRegistry(f),
+      task: { ...f.task, budget: { ...f.task.budget, max_tokens: 8200 } },
+      fetch: async () => {
+        calls++;
+        return new Response(null, { status: 503 });
+      },
+    });
+    expect(await session.run("Exhaust")).toMatchObject({
+      status: "failed",
+      failure_code: "budget_exhausted",
+    });
+    expect(calls).toBe(1);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+for (const scenario of ["explicit", "nonretryable", "partial"]) {
+  test(`execution never switches models after ${scenario} selection or failure`, async () => {
+    const f = await fixture();
+    const calls: string[] = [];
+    try {
+      const runtime = await f.open({
+        registry: fallbackRegistry(f),
+        ...(scenario === "explicit" ? { modelId: "fixture/free" } : {}),
+        fetch: async (_, init) => {
+          calls.push(JSON.parse(String(init?.body)).model);
+          if (scenario === "partial")
+            return new Response(
+              'data: {"choices":[{"delta":{"content":"partial"}}]}\n\ndata: {"error":{"code":429}}\n\n',
+              { headers: { "content-type": "text/event-stream" } },
+            );
+          return new Response(null, {
+            status: scenario === "explicit" ? 429 : 400,
+          });
+        },
+      });
+      expect((await runtime.run("Fail")).status).toBe("failed");
+      expect(calls).toEqual(["stub"]);
+    } finally {
+      await f.cleanup();
+    }
+  });
+}
+
 test("execution chooses free models automatically and rejects unpriced paid models", async () => {
   const f = await fixture();
   try {
