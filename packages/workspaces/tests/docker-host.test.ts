@@ -28,6 +28,9 @@ test("the Docker default follows the Windows installation drive, not the working
 });
 
 test("Windows mount sources support common profile names but not device aliases", () => {
+  expect(
+    isSafeDockerWorkspacePath("C:\\Users\\ADMINI~1\\Temp\\deps", "win32"),
+  ).toBe(true);
   expect(isSafeDockerWorkspacePath("d:/Users/Zoë (dev)/project", "win32")).toBe(
     true,
   );

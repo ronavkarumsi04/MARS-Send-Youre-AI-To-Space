@@ -25,7 +25,7 @@ export function isSafeDockerWorkspacePath(
   if (platform === "win32") {
     return (
       isAbsoluteHostPath(path, platform) &&
-      /^[\p{L}\p{M}\p{N}._ ()\\/-]*$/u.test(path.slice(3))
+      /^[\p{L}\p{M}\p{N}._~ ()\\/-]*$/u.test(path.slice(3))
     );
   }
   return (
