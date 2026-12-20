@@ -49,15 +49,19 @@ function memoryStore() {
       );
       events.push({ ...event, payload: ref });
     },
-    async *events() {
-      yield* events;
-    },
-    artifacts: {
-      async get(_context: RequestContext, ref: string) {
-        const bytes = artifacts.get(ref);
+    scanEvents(
+      _context: RequestContext,
+      _taskId: string,
+      visit: (
+        event: (typeof events)[number],
+        payload: () => Uint8Array,
+      ) => void,
+    ) {
+      for (const event of events) {
+        const bytes = artifacts.get(event.payload);
         if (!bytes) throw new Error("missing artifact");
-        return bytes;
-      },
+        visit(event, () => bytes);
+      }
     },
   };
   return store as unknown as Parameters<typeof watchEvidence>[0];
@@ -146,6 +150,15 @@ test("without a binding function records are stored unbound and unchanged", asyn
     ...unbound
   } = record();
   expect(await sink.list()).toEqual([unbound]);
+});
+
+test("list keeps the most recent 50 valid records in order", async () => {
+  const sink = watchEvidence(memoryStore(), () => context, "task");
+  for (let i = 0; i < 120; i++) await sink.append(record([String(i)]));
+  const listed = await sink.list();
+  expect(listed).toHaveLength(50);
+  expect(listed[0]?.limitations).toEqual(["70"]);
+  expect(listed.at(-1)?.limitations).toEqual(["119"]);
 });
 
 test("list skips evidence artifacts that are not JSON", async () => {

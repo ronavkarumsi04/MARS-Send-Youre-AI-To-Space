@@ -41,6 +41,42 @@ test("journal separates reasoning, preserves untrusted text, hides private metad
     false,
   );
 });
+test("journal scan keeps only projected rows, in request order, with the last valid duplicate", async () => {
+  const root = await mkdtemp(join(tmpdir(), "mars-journal-"));
+  try {
+    const path = join(root, "session.jsonl");
+    const rows = [
+      { type: "session", id: "owned" },
+      ...["first", "last"].map((content) => ({
+        type: "message",
+        id: "a",
+        message: {
+          role: "assistant",
+          content,
+          details: "x".repeat(256 * 1024),
+        },
+      })),
+      { type: "custom", id: "a", data: "not visible" },
+      { type: "compaction", id: "b", summary: "summary" },
+    ];
+    await writeFile(path, rows.map((row) => JSON.stringify(row)).join("\n"));
+    expect(
+      await readJournalFile(
+        root,
+        path,
+        "owned",
+        ["b", "a", "a", "missing"],
+        false,
+      ),
+    ).toEqual([
+      { entry_id: "b", kind: "compaction", text: "summary" },
+      { entry_id: "a", kind: "assistant", text: "last" },
+      { entry_id: "missing", kind: "not_found", text: "" },
+    ]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 test("journal reader rejects foreign sessions and symlink paths and never rewrites files", async () => {
   const root = await mkdtemp(join(tmpdir(), "mars-journal-"));
   try {
@@ -48,21 +84,17 @@ test("journal reader rejects foreign sessions and symlink paths and never rewrit
     const text = `${JSON.stringify({ type: "title", v: 1 })}\n${JSON.stringify({ type: "session", id: "owned" })}\n${JSON.stringify({ type: "message", id: "entry", message: { role: "user", content: "data" } })}\n`;
     await writeFile(path, text);
     expect(
-      projectJournal(
-        await readJournalFile(root, path, "owned", ["entry"]),
-        ["entry"],
-        false,
-      ),
+      await readJournalFile(root, path, "owned", ["entry"], false),
     ).toEqual([{ entry_id: "entry", kind: "user", text: "data" }]);
     await expect(
-      readJournalFile(root, path, "foreign", ["entry"]),
+      readJournalFile(root, path, "foreign", ["entry"], false),
     ).rejects.toMatchObject({
       code: "not_found",
     });
     const link = join(root, "link.jsonl");
     await symlink(path, link);
     await expect(
-      readJournalFile(root, link, "owned", ["entry"]),
+      readJournalFile(root, link, "owned", ["entry"], false),
     ).rejects.toMatchObject({
       code: "not_found",
     });
@@ -91,9 +123,7 @@ test("journal streams files larger than 32 MiB and retains only requested record
     const before = await stat(path);
     expect(before.size).toBeGreaterThan(32 * 1024 * 1024);
     const ids = ["recent", "early", "foreign"];
-    const entries = await readJournalFile(root, path, "owned", ids);
-    expect(entries).toHaveLength(2);
-    expect(projectJournal(entries, ids, true)).toEqual([
+    expect(await readJournalFile(root, path, "owned", ids, true)).toEqual([
       { entry_id: "recent", kind: "assistant", text },
       { entry_id: "early", kind: "assistant", text: "first" },
       { entry_id: "foreign", kind: "not_found", text: "" },

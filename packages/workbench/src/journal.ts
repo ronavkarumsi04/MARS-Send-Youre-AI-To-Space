@@ -48,8 +48,9 @@ export async function readJournalFile(
   path: string,
   sessionId: string,
   requested: string[],
-): Promise<unknown[]> {
-  const wanted = new Set(JournalEntryIdsSchema.parse(requested));
+  free: boolean,
+): Promise<JournalResult> {
+  const projection = journalProjection(requested, free);
   const canonicalRoot = await realpath(root);
   if (
     canonicalRoot !== root ||
@@ -78,7 +79,6 @@ export async function readJournalFile(
         !(await hasPrivateStateAccess(path, info)))
     )
       throw new WorkbenchError("not_found");
-    const entries: unknown[] = [];
     let headerSeen = false;
     let titleSeen = false;
     let retainedBytes = 0;
@@ -123,12 +123,12 @@ export async function readJournalFile(
         entry !== null &&
         "id" in entry &&
         typeof entry.id === "string" &&
-        wanted.has(entry.id)
+        projection.wanted.has(entry.id)
       ) {
         retainedBytes += bytes;
         if (retainedBytes > MAX_RECORD_BYTES)
           throw new WorkbenchError("too_large");
-        entries.push(entry);
+        projection.add(entry);
       }
     };
     const buffer = Buffer.alloc(64 * 1024);
@@ -157,7 +157,7 @@ export async function readJournalFile(
     }
     if (lineBytes) consume(false);
     if (!headerSeen) throw new WorkbenchError("not_found");
-    return entries;
+    return projection.result();
   } finally {
     await file.close();
   }
@@ -169,17 +169,22 @@ export function projectJournal(
   requested: string[],
   free: boolean,
 ): JournalResult {
-  JournalEntryIdsSchema.parse(requested);
-  const wanted = new Set(requested);
+  const projection = journalProjection(requested, free);
+  for (const entry of entries) projection.add(entry);
+  return projection.result();
+}
+
+function journalProjection(requested: string[], free: boolean) {
+  const wanted = new Set(JournalEntryIdsSchema.parse(requested));
   const byId = new Map<string, JournalResult>();
-  for (const raw of entries) {
+  const add = (raw: unknown) => {
     const parsed = entrySchema.safeParse(raw);
-    if (!parsed.success || !wanted.has(parsed.data.id)) continue;
+    if (!parsed.success || !wanted.has(parsed.data.id)) return;
     const entry = parsed.data;
     const rows: JournalResult = [];
     if (entry.type === "message") {
       const message = messageSchema.safeParse(entry.message);
-      if (!message.success) continue;
+      if (!message.success) return;
       const { role, content, usage } = message.data;
       const kind =
         role === "toolResult"
@@ -187,7 +192,7 @@ export function projectJournal(
           : role === "assistant" || role === "user"
             ? role
             : null;
-      if (!kind) continue;
+      if (!kind) return;
       const blocks =
         typeof content === "string"
           ? [{ type: "text", text: content }]
@@ -223,11 +228,13 @@ export function projectJournal(
     if (rows.some((row) => row.text.length > 128 * 1024))
       throw new WorkbenchError("too_large");
     if (rows.length) byId.set(entry.id, rows);
-  }
-  return JournalResultSchema.parse(
-    [...new Set(requested)].flatMap(
-      (entry_id) =>
-        byId.get(entry_id) ?? [{ entry_id, kind: "not_found", text: "" }],
-    ),
-  );
+  };
+  const result = () =>
+    JournalResultSchema.parse(
+      [...wanted].flatMap(
+        (entry_id) =>
+          byId.get(entry_id) ?? [{ entry_id, kind: "not_found", text: "" }],
+      ),
+    );
+  return { wanted, add, result };
 }

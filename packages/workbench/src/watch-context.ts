@@ -29,7 +29,7 @@ export interface EvidenceBinding {
  * reads them back for `mars_watch_evidence`.
  */
 export function watchEvidence(
-  store: Pick<DurableTaskStore, "appendEvent" | "events" | "artifacts">,
+  store: Pick<DurableTaskStore, "appendEvent" | "scanEvents">,
   context: () => RequestContext,
   taskId: string,
   binding?: () => Promise<EvidenceBinding>,
@@ -61,17 +61,18 @@ export function watchEvidence(
     async list() {
       const records: WatchEvidenceRecord[] = [];
       const current = context();
-      for await (const event of store.events(current, taskId)) {
+      store.scanEvents(current, taskId, (event, readPayload) => {
         if (
           event.event_type !== "tool.completed" ||
           event.producer !== WATCH_EVIDENCE_PRODUCER
         )
-          continue;
-        const bytes = await store.artifacts.get(current, event.payload);
+          return;
+        const bytes = readPayload();
         const parsed = WatchEvidenceRecordSchema.safeParse(parseJson(bytes));
         if (parsed.success) records.push(parsed.data);
-      }
-      return records.slice(-MAX_LISTED_RECORDS);
+        if (records.length > MAX_LISTED_RECORDS) records.shift();
+      });
+      return records;
     },
   };
 }

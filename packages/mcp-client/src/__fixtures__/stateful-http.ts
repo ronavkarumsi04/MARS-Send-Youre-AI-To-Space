@@ -1,7 +1,7 @@
 export function startStatefulMcpServer(
   toolNames: string[] | ((identity: string | null) => string[]) = ["ping"],
   inputSchema: Record<string, unknown> = { type: "object" },
-  onCall?: () => void,
+  onCall?: () => void | Promise<void>,
   beforeInitializeResponse?: () => Promise<void>,
   onDelete?: () => void,
 ) {
@@ -77,7 +77,7 @@ export function startStatefulMcpServer(
           });
         case "tools/call":
           calls.push({ id, identity });
-          onCall?.();
+          await onCall?.();
           return result({ content: [{ type: "text", text: "pong" }] });
         default:
           return new Response(null, { status: 404 });

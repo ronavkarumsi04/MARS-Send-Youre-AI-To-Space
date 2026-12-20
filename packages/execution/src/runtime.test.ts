@@ -20,6 +20,7 @@ import { searchWorkspaceTree } from "@mars/workspaces";
 import type { Model } from "@oh-my-pi/pi-ai";
 import { AgentSession, SessionManager } from "@oh-my-pi/pi-coding-agent";
 import { startStatefulMcpServer } from "../../mcp-client/src/__fixtures__/stateful-http";
+import { parseJournal } from "../../memory/src/journal";
 import { anchorOf } from "./anchored-edit";
 import type { EditFormat } from "./edit-format";
 import {
@@ -1266,6 +1267,37 @@ test("mars_proposals is absent without read approval or a proposals source", asy
   }
 });
 
+test("slow observation persistence coalesces duplicate streaming updates without dropping text or lifecycle events", async () => {
+  const f = await fixture();
+  const events: string[] = [];
+  const delta =
+    'data: {"choices":[{"delta":{"content":"x"},"finish_reason":null}]}\n\n';
+  try {
+    const session = await f.open({
+      async onEvent(event) {
+        events.push(event.type);
+        if (event.type === "message_update") await Bun.sleep(5);
+      },
+      fetch: async () =>
+        new Response(
+          delta.repeat(160) +
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":50,"completion_tokens":40}}\n\ndata: [DONE]\n\n',
+          { headers: { "content-type": "text/event-stream" } },
+        ),
+    });
+    const result = await session.run(f.task.request);
+    expect(result.content).toBe("x".repeat(160));
+    const updates = events.filter((type) => type === "message_update");
+    expect(updates.length).toBeGreaterThan(0);
+    expect(updates.length).toBeLessThan(160);
+    expect(events.filter((type) => type === "message_end")).toHaveLength(2);
+    expect(events).toContain("turn_end");
+    expect(events).toContain("agent_end");
+  } finally {
+    await f.cleanup();
+  }
+}, 30000);
+
 test("actual Oh My Pi owns a two-turn write-tool session through the existing provider adapter", async () => {
   const f = await fixture();
   const requests: Record<string, unknown>[] = [];
@@ -1312,6 +1344,10 @@ test("actual Oh My Pi owns a two-turn write-tool session through the existing pr
     expect(outcome.usage.input_tokens).toBe(100);
     const journal = await readFile(session.journalPath, "utf8");
     const frozenJournal = session.journalSnapshot();
+    const history = session.journalSnapshot("history");
+    expect(parseJournal(history)).toEqual(parseJournal(frozenJournal));
+    expect(JSON.stringify(history)).not.toContain("call_write");
+    expect(JSON.stringify(history)).not.toContain("mars.binding");
     expect(frozenJournal.session_id).toBe(session.sessionId);
     const identities = (records: unknown[]) =>
       records.map((record) => {

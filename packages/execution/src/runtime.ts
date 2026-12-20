@@ -879,6 +879,21 @@ export interface RuntimeOutcome {
   usage: BudgetLedger;
 }
 
+function historyEntry(entry: ReturnType<SessionManager["getEntries"]>[number]) {
+  if (entry.type !== "message") return null;
+  const { type, id, parentId, timestamp, message } = entry;
+  const { role } = message;
+  const content =
+    role === "user" || role === "assistant"
+      ? typeof message.content === "string"
+        ? message.content
+        : message.content.flatMap((part) =>
+            part.type === "text" ? [{ type: "text", text: part.text }] : [],
+          )
+      : "";
+  return { type, id, parentId, timestamp, message: { role, content } };
+}
+
 export async function openRuntimeSession(options: RuntimeSessionOptions) {
   const {
     AuthStorage,
@@ -1259,6 +1274,7 @@ export async function openRuntimeSession(options: RuntimeSessionOptions) {
     sdkFailed: boolean;
   }
   let activeRun: RunTurns | undefined;
+  let queuedUpdate: RuntimeObservation | undefined;
   const unsubscribe = session.subscribe((event) => {
     if (
       activeRun &&
@@ -1290,8 +1306,23 @@ export async function openRuntimeSession(options: RuntimeSessionOptions) {
         ? { tool_name: event.toolName }
         : {}),
     };
+    // Updates carry only a journal pointer, not the streamed text. Keep one
+    // pending copy per consecutive run while the observer catches up.
+    if (observation.type === "message_update") {
+      if (
+        queuedUpdate &&
+        queuedUpdate.entry_id === observation.entry_id &&
+        queuedUpdate.session_id === observation.session_id &&
+        queuedUpdate.tool_name === observation.tool_name
+      )
+        return;
+      queuedUpdate = observation;
+    } else {
+      queuedUpdate = undefined;
+    }
     observations = observations
       .then(async () => {
+        if (queuedUpdate === observation) queuedUpdate = undefined;
         if (!observationFailure) await options.onEvent?.(observation);
       })
       .catch(() => {
@@ -1327,13 +1358,26 @@ export async function openRuntimeSession(options: RuntimeSessionOptions) {
     editFormat,
     /** Exact tool allow-list of this session, sorted; nothing outside it exists for the model. */
     toolNames: [...expectedTools],
-    journalSnapshot(): { session_id: string; entries: unknown[] } {
+    journalSnapshot(view: "full" | "history" = "full"): {
+      session_id: string;
+      entries: unknown[];
+    } {
       const header = manager.getHeader();
       if (!header) throw new Error("Runtime journal is unavailable.");
-      return structuredClone({
-        session_id: manager.getSessionId(),
-        entries: [header, ...manager.getEntries()],
-      });
+      const session_id = manager.getSessionId();
+      const entries = manager.getEntries();
+      if (view === "history") {
+        // Preserve journal positions and message IDs for indexing without
+        // copying tool payloads, images, reasoning or runtime metadata.
+        return {
+          session_id,
+          entries: [
+            { type: header.type, version: header.version, id: header.id },
+            ...entries.map(historyEntry),
+          ],
+        };
+      }
+      return structuredClone({ session_id, entries: [header, ...entries] });
     },
     async run(instruction: string): Promise<RuntimeOutcome> {
       if (disposed || running || controller.signal.aborted)

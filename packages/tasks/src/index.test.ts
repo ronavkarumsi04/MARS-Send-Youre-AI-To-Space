@@ -216,6 +216,68 @@ afterEach(() => {
 });
 
 describe("@mars/tasks durable store", () => {
+  test("bounded pages verify the entire snapshot and usage includes every page", async () => {
+    const rootDir = makeRoot();
+    const store = await openStore(rootDir);
+    const id = makeTask().task_id;
+    try {
+      await store.create(context(), makeTask());
+      for (let i = 0; i < 4; i++) {
+        await store.appendEvent(context(`page-${i}`), id, {
+          event_type: "tool.completed",
+          run_id: `run-${i}`,
+          producer: "test",
+          versions: [{ component: "test", revision: "1" }],
+          payload: { i },
+          usage: {
+            input_tokens: i,
+            output_tokens: 1,
+            cost_usd: i === 3 ? null : 1,
+          },
+        });
+      }
+      const all = await collect(store.events(context(), id));
+      const page = (cursor?: string) =>
+        collect(store.events(context(), id, cursor, 2));
+      expect(await page()).toEqual(all.slice(0, 2));
+      expect(await page(all[1]?.event_id)).toEqual(all.slice(2, 4));
+      expect(await page(all[3]?.event_id)).toEqual(all.slice(4));
+      expect(await page(all[4]?.event_id)).toEqual([]);
+      const firstTool = () =>
+        store.scanEvents(context(), id, (event, payload) =>
+          event.event_type === "tool.completed"
+            ? JSON.parse(new TextDecoder().decode(payload())).i
+            : undefined,
+        );
+      expect(firstTool()).toBe(0);
+      const expired = store.scanEvents(context(), id, (_, read) => read);
+      expect(() => expired?.()).toThrow("Event payload reader expired");
+      await expect(page("missing")).rejects.toMatchObject({
+        code: "unknown_cursor",
+      });
+      expect(await store.eventUsage(context(), id)).toEqual({
+        input_tokens: 6,
+        output_tokens: 4,
+        cost_usd: null,
+      });
+      const db = new Database(path.join(rootDir, "tasks.sqlite"));
+      db.query(
+        "UPDATE events SET chain_sha256 = 'bad' WHERE task_seq = 4",
+      ).run();
+      db.close();
+      expect(firstTool).toThrow("Corrupt event chain");
+      await expect(page()).rejects.toMatchObject({ code: "corrupt_record" });
+      await expect(page(all[4]?.event_id)).rejects.toMatchObject({
+        code: "corrupt_record",
+      });
+      await expect(store.eventUsage(context(), id)).rejects.toMatchObject({
+        code: "corrupt_record",
+      });
+    } finally {
+      await store.close();
+    }
+  });
+
   test("persists lifecycle, events, and child-process writes", async () => {
     const rootDir = makeRoot();
     const first = await openStore(rootDir);

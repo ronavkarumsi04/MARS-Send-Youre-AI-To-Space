@@ -156,6 +156,24 @@ export const LAUNCH_KEY_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 
 export interface DurableTaskStore extends TaskService {
   readonly artifacts: ArtifactStore;
+  events(
+    context: RequestContext,
+    taskId: string,
+    afterEventId?: string,
+    limit?: number,
+  ): AsyncIterable<EventEnvelope>;
+  eventUsage(
+    context: RequestContext,
+    taskId: string,
+  ): Promise<NonNullable<EventEnvelope["usage"]>>;
+  /** Synchronously project a snapshot without retaining its envelopes. Stop
+   * visiting on the first defined result, but validate through the tail.
+   * Keep projections local until the scan succeeds. */
+  scanEvents<T>(
+    context: RequestContext,
+    taskId: string,
+    visit: (event: EventEnvelope, payload: () => Uint8Array) => T | undefined,
+  ): T | undefined;
   create(
     context: RequestContext,
     task: Task,
@@ -1317,18 +1335,23 @@ export async function createTaskStore(
     }
     return parsed.data;
   };
-  const verifiedEvents = (key: string, taskId: string): EventEnvelope[] => {
+  function* verifiedEvents(
+    key: string,
+    taskId: string,
+  ): Generator<EventEnvelope> {
     const rows = db
-      .query(
+      .query<EventRow, [string, string]>(
         "SELECT scope_key, task_id, event_id, task_seq, record_json, record_sha256, chain_sha256 FROM events WHERE scope_key = ? AND task_id = ? ORDER BY task_seq",
       )
-      .all(key, taskId) as EventRow[];
+      .iterate(key, taskId);
     let previousId: string | null = null;
     let previousChain = "";
-    return rows.map((row, index) => {
+    let sequence = 0;
+    for (const row of rows) {
+      sequence++;
       const event = verifyEventRow(row, key, taskId);
       if (
-        row.task_seq !== index + 1 ||
+        row.task_seq !== sequence ||
         event.parent_event_id !== previousId ||
         sha256(`${previousChain}${row.record_sha256}`) !== row.chain_sha256
       ) {
@@ -1336,9 +1359,9 @@ export async function createTaskStore(
       }
       previousId = event.event_id;
       previousChain = row.chain_sha256;
-      return event;
-    });
-  };
+      yield event;
+    }
+  }
   const verifiedEventTail = (
     key: string,
     taskId: string,
@@ -1956,8 +1979,67 @@ export async function createTaskStore(
     });
     return transaction.immediate();
   };
+  // Finish all chain and privacy checks inside the transaction before exposing a page.
+  const scanEvents = <T>(
+    context: RequestContext,
+    taskId: string,
+    visit: (event: EventEnvelope, payload: () => Uint8Array) => T | undefined,
+  ) => {
+    const { scopeKey: key } = contextFor(context);
+    assertTaskId(taskId);
+    return db.transaction(() => {
+      readTask(key, taskId);
+      const binding = readBinding(key, taskId);
+      const paths = privateNeedles(key);
+      let result: T | undefined;
+      for (const event of verifiedEvents(key, taskId)) {
+        if (containsHostPrivateText(canonicalJson(event), paths)) {
+          fail("corrupt_record", "Event history contains host-private data");
+        }
+        let data: Uint8Array | undefined;
+        if (
+          binding &&
+          event.event_type === "task.updated" &&
+          event.producer === "mars.tasks"
+        ) {
+          data = readArtifactBytes(key, event.payload);
+          const text = new TextDecoder().decode(data);
+          let payload: unknown;
+          try {
+            payload = JSON.parse(text);
+          } catch {
+            fail("corrupt_record", "Corrupt task.updated payload");
+          }
+          if (
+            containsForbiddenHostPrivateKey(payload) ||
+            containsHostPrivateText(text, paths)
+          ) {
+            fail("corrupt_record", "Event history contains host-private data");
+          }
+        }
+        if (result === undefined) {
+          let ref: ArtifactRef | undefined = event.payload;
+          try {
+            result = visit(event, () => {
+              if (!ref) throw invalidInput("Event payload reader expired");
+              if (data) return data;
+              const bytes = readArtifactBytes(key, ref);
+              verifyArtifactPrivacy(bytes, paths);
+              return bytes;
+            });
+          } finally {
+            ref = undefined;
+            data = undefined;
+          }
+        }
+      }
+      return result;
+    })();
+  };
+
   const store: DurableTaskStore = {
     artifacts: artifactStore,
+    scanEvents,
     async create(context, taskInput, options) {
       const { context: parsedContext, scopeKey: key } = contextFor(context);
       const task = assertSchema(TaskSchema, taskInput, "Invalid task");
@@ -2856,52 +2938,35 @@ export async function createTaskStore(
       }
       return recovered;
     },
-    async *events(context, taskId, afterEventId) {
-      const { scopeKey: key } = contextFor(context);
-      assertTaskId(taskId);
-      const snapshot = db.transaction(() => {
-        readTask(key, taskId);
-        const events = verifiedEvents(key, taskId);
-        const binding = readBinding(key, taskId);
-        const paths = privateNeedles(key);
-        for (const event of events) {
-          if (containsHostPrivateText(canonicalJson(event), paths)) {
-            fail("corrupt_record", "Event history contains host-private data");
-          }
-          if (
-            !binding ||
-            event.event_type !== "task.updated" ||
-            event.producer !== "mars.tasks"
-          ) {
-            continue;
-          }
-          const text = new TextDecoder().decode(
-            readArtifactBytes(key, event.payload),
-          );
-          let payload: unknown;
-          try {
-            payload = JSON.parse(text);
-          } catch {
-            fail("corrupt_record", "Corrupt task.updated payload");
-          }
-          if (
-            containsForbiddenHostPrivateKey(payload) ||
-            containsHostPrivateText(text, paths)
-          ) {
-            fail("corrupt_record", "Event history contains host-private data");
-          }
-        }
-        let offset = 0;
-        if (afterEventId !== undefined) {
-          const index = events.findIndex(
-            (event) => event.event_id === afterEventId,
-          );
-          if (index < 0) fail("unknown_cursor", "Unknown event cursor");
-          offset = index + 1;
-        }
-        return events.slice(offset);
-      })();
+    async *events(context, taskId, afterEventId, limit) {
+      if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1))
+        throw invalidInput("Invalid event limit");
+      const snapshot: EventEnvelope[] = [];
+      let found = afterEventId === undefined;
+      scanEvents(context, taskId, (event) => {
+        if (!found) found = event.event_id === afterEventId;
+        else if (limit === undefined || snapshot.length < limit)
+          snapshot.push(event);
+      });
+      if (!found) fail("unknown_cursor", "Unknown event cursor");
       for (const event of snapshot) yield event;
+    },
+    async eventUsage(context, taskId) {
+      const usage: NonNullable<EventEnvelope["usage"]> = {
+        input_tokens: 0,
+        output_tokens: 0,
+        cost_usd: 0,
+      };
+      scanEvents(context, taskId, (event) => {
+        if (!event.usage) return;
+        usage.input_tokens += event.usage.input_tokens;
+        usage.output_tokens += event.usage.output_tokens;
+        usage.cost_usd =
+          usage.cost_usd === null || event.usage.cost_usd === null
+            ? null
+            : usage.cost_usd + event.usage.cost_usd;
+      });
+      return usage;
     },
     async reserveBudget(context, taskId, holdKey, amount) {
       const { scopeKey: key } = contextFor(context);

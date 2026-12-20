@@ -73,6 +73,8 @@ export interface McpTransportConnection {
 }
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
+const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
+const RESPONSE_TOO_LARGE = "MCP response exceeds 8 MiB";
 export class McpConnectionLostError extends Error {}
 const BASELINE_SAFE_ENV_KEYS = ["PATH", "HOME", "TMPDIR", "LANG", "TERM"];
 
@@ -253,6 +255,7 @@ export class StdioMcpTransport implements McpTransportConnection {
   private readonly config: StdioTransportConfig;
   private child: ChildProcessWithoutNullStreams | null = null;
   private buffer = "";
+  private bufferBytes = 0;
   private nextId = 1;
   private closed = false;
   private readonly pending = new Map<
@@ -306,6 +309,8 @@ export class StdioMcpTransport implements McpTransportConnection {
       );
     });
     proc.on("exit", (code, signal) => {
+      this.buffer = "";
+      this.bufferBytes = 0;
       this.rejectAllPending(
         new McpConnectionLostError(
           `MCP stdio process exited (code=${String(code)}, signal=${String(signal)})`,
@@ -315,12 +320,23 @@ export class StdioMcpTransport implements McpTransportConnection {
   }
 
   private onStdoutData(chunk: string): void {
-    this.buffer += chunk;
-    let newlineIdx = this.buffer.indexOf("\n");
-    while (newlineIdx !== -1) {
-      const line = this.buffer.slice(0, newlineIdx).trim();
-      this.buffer = this.buffer.slice(newlineIdx + 1);
-      newlineIdx = this.buffer.indexOf("\n");
+    if (this.closed) return;
+    let start = 0;
+    while (start < chunk.length) {
+      const newline = chunk.indexOf("\n", start);
+      const part = chunk.slice(start, newline === -1 ? chunk.length : newline);
+      this.bufferBytes += Buffer.byteLength(part);
+      if (this.bufferBytes > MAX_RESPONSE_BYTES) {
+        this.rejectAllPending(new McpConnectionLostError(RESPONSE_TOO_LARGE));
+        void this.close();
+        return;
+      }
+      this.buffer += part;
+      if (newline === -1) return;
+      const line = this.buffer.trim();
+      this.buffer = "";
+      this.bufferBytes = 0;
+      start = newline + 1;
       if (!line) continue;
       let msg: unknown;
       try {
@@ -488,6 +504,8 @@ export class StdioMcpTransport implements McpTransportConnection {
 
   async close(): Promise<void> {
     this.closed = true;
+    this.buffer = "";
+    this.bufferBytes = 0;
     this.rejectAllPending(new Error("MCP stdio transport closed"));
     const proc = this.child;
     this.child = null;
@@ -541,70 +559,57 @@ function parseSseEventBlock(
   return isRecord(parsed) && parsed.id === expectedId ? parsed : undefined;
 }
 
-async function readSseJsonRpcResponse(
+async function readHttpJsonRpcResponse(
   response: Response,
   expectedId: number,
   signal: AbortSignal,
-): Promise<Record<string, unknown>> {
-  if (!response.body) {
-    const text = await response.text();
-    for (const block of text.split(/\r?\n\r?\n/)) {
-      const match = parseSseEventBlock(block, expectedId);
-      if (match) return match;
-    }
-    throw new Error(
-      `MCP Streamable HTTP SSE stream did not contain response for id=${expectedId}`,
-    );
-  }
-
+  sse: boolean,
+): Promise<unknown> {
+  if (!response.body) throw new Error("MCP Streamable HTTP empty response");
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
+  const separator = /\r?\n\r?\n/g;
   let buffer = "";
-
+  let bytes = 0;
   const onAbort = () => {
     void reader.cancel().catch(() => {});
   };
-  if (signal.aborted) {
-    await reader.cancel().catch(() => {});
-    throw new Error("MCP Streamable HTTP request aborted");
-  }
   signal.addEventListener("abort", onAbort, { once: true });
-
   try {
-    while (true) {
-      if (signal.aborted) {
-        throw new Error("MCP Streamable HTTP request aborted");
-      }
+    while (!signal.aborted) {
       const { value, done } = await reader.read();
       if (done) break;
+      bytes += value.byteLength;
+      if (bytes > MAX_RESPONSE_BYTES) throw new Error(RESPONSE_TOO_LARGE);
+      // An SSE separator can straddle chunks; don't rescan the whole event.
+      separator.lastIndex = Math.max(0, buffer.length - 3);
       buffer += decoder.decode(value, { stream: true });
-      const separatorMatch = /\r?\n\r?\n/;
-      let matchIdx = buffer.search(separatorMatch);
-      while (matchIdx !== -1) {
-        const sep = buffer.slice(matchIdx).match(separatorMatch)?.[0] ?? "\n\n";
-        const block = buffer.slice(0, matchIdx);
-        buffer = buffer.slice(matchIdx + sep.length);
-        const found = parseSseEventBlock(block, expectedId);
-        if (found) {
-          await reader.cancel().catch(() => {});
-          return found;
-        }
-        matchIdx = buffer.search(separatorMatch);
+      if (!sse) continue;
+      for (
+        let match = separator.exec(buffer);
+        match;
+        match = separator.exec(buffer)
+      ) {
+        const found = parseSseEventBlock(
+          buffer.slice(0, match.index),
+          expectedId,
+        );
+        if (found) return found;
+        buffer = buffer.slice(separator.lastIndex);
+        separator.lastIndex = 0;
       }
     }
+    if (signal.aborted) throw new Error("MCP Streamable HTTP request aborted");
     buffer += decoder.decode();
-    if (buffer.trim().length > 0) {
-      const found = parseSseEventBlock(buffer, expectedId);
-      if (found) return found;
-    }
-    if (signal.aborted) {
-      throw new Error("MCP Streamable HTTP request aborted");
-    }
+    if (!sse) return JSON.parse(buffer);
+    const found = parseSseEventBlock(buffer, expectedId);
+    if (found) return found;
     throw new Error(
       `MCP Streamable HTTP SSE stream did not contain response for id=${expectedId}`,
     );
   } finally {
     signal.removeEventListener("abort", onAbort);
+    await reader.cancel().catch(() => {});
     reader.releaseLock();
   }
 }
@@ -735,46 +740,9 @@ export class StreamableHttpMcpTransport implements McpTransportConnection {
         const contentType = (
           response.headers.get("content-type") ?? ""
         ).toLowerCase();
-        if (contentType.includes("text/event-stream")) {
-          return await readSseJsonRpcResponse(response, id, signal);
-        }
-        if (contentType.includes("application/json")) {
-          const readJson = async (): Promise<unknown> => {
-            if (!response.body) {
-              return await response.json();
-            }
-            const reader = response.body.getReader();
-            const decoder = new TextDecoder();
-            let text = "";
-            const onAbort = () => {
-              void reader.cancel().catch(() => {});
-            };
-            if (signal.aborted) {
-              await reader.cancel().catch(() => {});
-              throw new Error("MCP Streamable HTTP request aborted");
-            }
-            signal.addEventListener("abort", onAbort, { once: true });
-            try {
-              while (true) {
-                if (signal.aborted) {
-                  throw new Error("MCP Streamable HTTP request aborted");
-                }
-                const { value, done } = await reader.read();
-                if (done) break;
-                text += decoder.decode(value, { stream: true });
-              }
-              text += decoder.decode();
-              if (signal.aborted) {
-                throw new Error("MCP Streamable HTTP request aborted");
-              }
-              return JSON.parse(text);
-            } finally {
-              signal.removeEventListener("abort", onAbort);
-              reader.releaseLock();
-            }
-          };
-          return await readJson();
-        }
+        const sse = contentType.includes("text/event-stream");
+        if (sse || contentType.includes("application/json"))
+          return readHttpJsonRpcResponse(response, id, signal, sse);
         await response.body?.cancel().catch(() => {});
         throw new Error("MCP Streamable HTTP unsupported Content-Type");
       },

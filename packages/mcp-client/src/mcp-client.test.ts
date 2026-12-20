@@ -1712,6 +1712,69 @@ writeFileSync(${JSON.stringify(markerPath)}, "ran");
     expect(out.content[0]?.text).toBe("authed-ok");
   });
 
+  it("releases idle HTTP sessions as the same credential rotates", async () => {
+    const started = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    let generation = 0;
+    const fixture = startStatefulMcpServer(undefined, undefined, async () => {
+      if (generation === 0) {
+        started.resolve();
+        await resume.promise;
+      }
+    });
+    activeServers.push(fixture.server);
+    const origin = fixture.server.url.origin;
+    const cp = await createControlPlane({
+      credentialResolver: {
+        async resolve() {
+          return `fixture-${generation}`;
+        },
+      },
+    });
+    const ctx = makeCtx();
+    const config = makeConfig({
+      id: "rotating",
+      transport: { type: "streamable-http", url: fixture.server.url.href },
+      permissions: [
+        { capability: "network.connect", resource: origin },
+        { capability: "tool.invoke", resource: "ping" },
+        { capability: "credential.use", resource: "primary" },
+      ],
+      credential_bindings: [{ ref_id: "primary", allowed_origin: origin }],
+    });
+    await registerReviewApprove(cp, ctx, config);
+    const invoke = () =>
+      cp.loader.invokeTool(ctx, {
+        server_id: config.id,
+        tool: "ping",
+        input: {},
+        credential_ref: "primary",
+      });
+    const first = invoke();
+    try {
+      await started.promise;
+      for (generation = 1; generation < 12; generation++) {
+        await invoke();
+        expect(fixture.calls.at(-1)?.identity).toBe(
+          `Bearer fixture-${generation}`,
+        );
+      }
+      expect(fixture.sessions.size).toBe(2);
+      // Roll back while the original call still holds its stateful session.
+      generation = 0;
+      await cp.loader.admitServer(ctx, config.id);
+    } finally {
+      resume.resolve();
+    }
+    expect((await first).content[0]?.text).toBe("pong");
+    expect(fixture.sessions.size).toBe(1);
+    await invoke();
+    expect(fixture.calls.at(-1)?.id).toBe(fixture.calls[0]?.id);
+    await cp.loader.closeAll();
+    expect(fixture.sessions.size).toBe(0);
+    expect(fixture.invalidSessionRequests).toBe(0);
+  });
+
   it("skips unresolved credentials and isolates and tears down identity-bound HTTP sessions", async () => {
     let descriptorDrift = false;
     const fixture = startStatefulMcpServer((identity) =>

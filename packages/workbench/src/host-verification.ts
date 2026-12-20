@@ -547,20 +547,20 @@ export async function verificationRecords(
   checkLogs?: Map<string, VerificationCheckLogs>,
 ): Promise<VerificationEvidenceRecord[]> {
   const records: VerificationEvidenceRecord[] = [];
-  for await (const event of host.store.events(context, taskId)) {
+  host.store.scanEvents(context, taskId, (event, readPayload) => {
     if (
       event.event_type !== "tool.completed" ||
       event.producer !== WORKBENCH_PRODUCER
     )
-      continue;
-    const bytes = await host.store.artifacts.get(context, event.payload);
+      return;
+    const bytes = readPayload();
     let payload: unknown;
     try {
       payload = JSON.parse(new TextDecoder().decode(bytes));
     } catch {
-      continue;
+      return;
     }
-    if (!payload || typeof payload !== "object") continue;
+    if (!payload || typeof payload !== "object") return;
     const { operation, logs } = payload as {
       operation?: unknown;
       logs?: unknown;
@@ -577,10 +577,11 @@ export async function verificationRecords(
           checkLogs.delete(firstRunId);
       }
     }
-    if (operation !== VERIFICATION_EVIDENCE_OPERATION) continue;
+    if (operation !== VERIFICATION_EVIDENCE_OPERATION) return;
     const parsed = VerificationEvidenceRecordSchema.safeParse(payload);
     if (parsed.success && parsed.data.task_id === taskId)
       records.push(parsed.data);
-  }
-  return records.slice(-MAX_VERIFICATION_RECORDS);
+    if (records.length > MAX_VERIFICATION_RECORDS) records.shift();
+  });
+  return records;
 }

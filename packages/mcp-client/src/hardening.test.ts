@@ -2,6 +2,50 @@ import { describe, expect, it } from "bun:test";
 import { StdioMcpTransport, StreamableHttpMcpTransport } from "./transports";
 
 describe("MCP transport boundaries", () => {
+  for (const type of ["application/json", "text/event-stream"]) {
+    it(`bounds an unterminated ${type} response by bytes`, async () => {
+      const server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch: () =>
+          new Response("🪐".repeat(2 * 1024 * 1024 + 1), {
+            headers: { "content-type": type },
+          }),
+      });
+      const transport = new StreamableHttpMcpTransport({
+        type: "streamable-http",
+        url: server.url.href,
+      });
+      try {
+        await expect(transport.callTool("ping", {})).rejects.toThrow(
+          "exceeds 8 MiB",
+        );
+      } finally {
+        await transport.close();
+        server.stop(true);
+      }
+    });
+  }
+  it("closes a stdio child that exceeds the frame limit without a newline", async () => {
+    const transport = new StdioMcpTransport({
+      type: "stdio",
+      command: process.execPath,
+      args: [
+        "-e",
+        "process.stdout.write('x'.repeat(8*1024*1024+1));setInterval(()=>{},1000)",
+      ],
+      env_allowlist: [],
+    });
+    try {
+      await expect(transport.initialize({ timeoutMs: 3000 })).rejects.toThrow(
+        "exceeds 8 MiB",
+      );
+      expect(transport.isRunning).toBe(false);
+    } finally {
+      await transport.close();
+    }
+  });
+
   const secret = "fake-credential-never-print";
 
   const cases: Array<
