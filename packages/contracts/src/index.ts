@@ -14,6 +14,7 @@ export * from "./core";
 export * from "./event-operations";
 export * from "./invisible";
 export * from "./path-policy";
+export * from "./prompt-injection";
 export * from "./session-folders";
 export * from "./workbench-read";
 

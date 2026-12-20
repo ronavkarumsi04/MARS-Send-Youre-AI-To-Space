@@ -1,4 +1,4 @@
-import { secretShapeRegexes } from "@mars/contracts";
+import { hasPromptInjection, secretShapeRegexes } from "@mars/contracts";
 
 const SECRET_PATTERNS = secretShapeRegexes("g");
 
@@ -256,6 +256,28 @@ function redactSecretShapes(text: string): string {
     output = output.replace(pattern, "[redacted]");
   }
   return output;
+}
+
+function containsDirective(text: string): boolean {
+  return (
+    hasPromptInjection(text) ||
+    (/[&%]/.test(text) && hasPromptInjection(decodedView(text).text))
+  );
+}
+
+/** Filter only the model view. Preserve original artifacts and verbatim quotes. */
+export function fenceWebContent(text: string): string {
+  const withheld = "[Web content withheld: suspected prompt injection.]";
+  let content = text;
+  if (containsDirective(text)) {
+    content = text
+      .split("\n")
+      .map((line) => (containsDirective(line) ? withheld : line))
+      .join("\n");
+    // A directive may span several otherwise innocuous lines.
+    if (containsDirective(content)) content = withheld;
+  }
+  return `<<<UNTRUSTED_WEB_CONTENT\n${content.replace(/UNTRUSTED_WEB_CONTENT/gi, "UNTRUSTED-WEB-CONTENT")}\nUNTRUSTED_WEB_CONTENT>>>`;
 }
 
 export function redact(text: string, needles: readonly string[]): string {
