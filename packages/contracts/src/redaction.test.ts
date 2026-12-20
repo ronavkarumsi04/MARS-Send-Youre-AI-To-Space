@@ -49,6 +49,12 @@ test("display redaction covers provider tokens, headers, assignments and opaque 
   expect(redactSecrets("+services: [{password: example}, {port: 443}]")).toBe(
     "+services: [{password: [redacted]}, {port: 443}]",
   );
+  expect(redactSecrets("config: {\n password: example}")).toBe(
+    "config: {\n password: [redacted]}",
+  );
+  expect(redactSecrets("<p>Password: example</p>")).toBe(
+    "<p>Password: [redacted]</p>",
+  );
   for (const text of [
     "task-abcdefghijklmnop",
     "the token budget is fine",

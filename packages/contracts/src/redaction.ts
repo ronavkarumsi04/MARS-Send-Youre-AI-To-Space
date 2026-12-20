@@ -56,8 +56,11 @@ function maskAssignments(text: string) {
     const between = text.slice(cursor, end);
     if (!tailBoundary || /^[\s*_]*$/.test(between)) return between;
     const boundary = between.search(tailBoundary);
-    if (boundary >= 0) return between.slice(boundary);
-    return end < text.length ? " " : "";
+    const tail = boundary < 0 ? between : between.slice(0, boundary);
+    // Preserve trailing syntax, never a brace inside a passphrase.
+    const closing = /(?:[}\]]+|(?:<\/[\w:.-]+>)+)[ \t]*$/.exec(tail)?.[0] ?? "";
+    if (boundary >= 0) return closing + between.slice(boundary);
+    return closing || (end < text.length ? " " : "");
   }
   for (const match of text.matchAll(assignment)) {
     const [raw, prefix, value] = match;
@@ -85,12 +88,13 @@ function maskAssignments(text: string) {
         text.lastIndexOf("\n", match.index - 1) + 1,
         match.index,
       );
-      const structured =
-        line.lastIndexOf("{") > line.lastIndexOf("}") ||
-        (line.match(/["\x60]/g)?.length ?? 0) % 2 === 1;
-      tailBoundary = structured
-        ? /[\r\n"\\\x60]|\}(?=[}\], \t]|$)|[,;]?[ \t,;][\w.-]+[ \t]*[:=]/
-        : /[\r\n]|[ \t][\w.-]+[ \t]*[:=]/;
+      const mapping = line.lastIndexOf("{") > line.lastIndexOf("}");
+      const quoted = (line.match(/["\x60]/g)?.length ?? 0) % 2 === 1;
+      if (mapping)
+        tailBoundary =
+          /[\r\n"\\\x60]|\}(?=[ \t]*,[ \t]*\{)|[,;]?[ \t,;][\w.-]+[ \t]*[:=]/;
+      else if (quoted) tailBoundary = /[\r\n"\\\x60]|[ \t][\w.-]+[ \t]*[:=]/;
+      else tailBoundary = /[\r\n]|[ \t][\w.-]+[ \t]*[:=]/;
     }
   }
   return out + gap(text.length);
