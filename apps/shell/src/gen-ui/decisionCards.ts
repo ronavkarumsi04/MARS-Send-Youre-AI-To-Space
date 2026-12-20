@@ -187,7 +187,7 @@ export function renderCommandPreview(
   );
 }
 
-function snippetDisclosure(
+export function snippetDisclosure(
   doc: ShellDocument,
   controls: CardControls,
   index: number,
@@ -290,6 +290,20 @@ export function renderVerificationSummary(
   );
 }
 
+export function fileCounts(
+  doc: ShellDocument,
+  additions: number,
+  deletions: number,
+) {
+  return h(
+    doc,
+    "span",
+    { class: "gen-file-counts" },
+    h(doc, "span", { "aria-label": `${additions} additions` }, `+${additions}`),
+    h(doc, "span", { "aria-label": `${deletions} deletions` }, `−${deletions}`),
+  );
+}
+
 export function renderFileChangeSummary(
   doc: ShellDocument,
   props: Props<"FileChangeSummary">,
@@ -310,23 +324,7 @@ export function renderFileChangeSummary(
             doc,
             path,
             status,
-            h(
-              doc,
-              "span",
-              { class: "gen-file-counts" },
-              h(
-                doc,
-                "span",
-                { "aria-label": `${additions} additions` },
-                `+${additions}`,
-              ),
-              h(
-                doc,
-                "span",
-                { "aria-label": `${deletions} deletions` },
-                `−${deletions}`,
-              ),
-            ),
+            fileCounts(doc, additions, deletions),
             snippetDisclosure(
               doc,
               controls,

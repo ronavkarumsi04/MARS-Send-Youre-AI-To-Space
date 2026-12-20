@@ -6,6 +6,7 @@ export const MAX_CARD_CHARS = 500_000;
 export const SUMMARY_JSON_CHARS = 19_000;
 export const SUMMARY_SNIPPET_CHARS = 2_000;
 export const SUMMARY_SNIPPET_BUDGET = 8_000;
+export const MAX_CODE_LINES = 200;
 
 export const Id = z
   .string()
@@ -15,6 +16,15 @@ const label = z.string().trim().min(1).max(120);
 const title = label.optional();
 const count = z.number().int().safe().nonnegative();
 const snippet = z.string().min(1).max(SUMMARY_SNIPPET_CHARS).optional();
+// Bound the line diff's worst-case work even for very short lines.
+const code = z
+  .string()
+  .max(8_000)
+  .refine(
+    (text) =>
+      text.replace(/\n$/, "").split("\n", MAX_CODE_LINES + 1).length <=
+      MAX_CODE_LINES,
+  );
 function summaryFits(props: object, snippets: (string | undefined)[]) {
   return (
     snippets.reduce(
@@ -120,6 +130,34 @@ export const registry = {
   DiffViewer: z
     .object({ title, file: label, diff: z.string().min(1).max(16000) })
     .strict(),
+  CodeDiff: z
+    .object({
+      title,
+      file: z.string().max(512).regex(/\S/),
+      before: code,
+      after: code,
+    })
+    .strict()
+    .refine((props) => JSON.stringify(props).length <= SUMMARY_JSON_CHARS),
+  TestResults: z
+    .object({
+      title,
+      passed: count,
+      failed: count,
+      skipped: count,
+      durationMs: count.optional(),
+      failures: z
+        .array(z.object({ name: label, output: snippet }).strict())
+        .max(24)
+        .optional(),
+    })
+    .strict()
+    .refine(
+      (props) =>
+        Number.isSafeInteger(props.passed + props.failed + props.skipped) &&
+        (props.failures?.length ?? 0) <= props.failed &&
+        summaryFits(props, props.failures?.map(({ output }) => output) ?? []),
+    ),
   PlanChecklist: z
     .object({
       title,
@@ -361,6 +399,8 @@ export function acceptsAction(
       );
     }
     case "MetricGrid":
+    case "CodeDiff":
+    case "TestResults":
     case "WorkbenchTask":
     case "TaskArtifacts":
       return false;

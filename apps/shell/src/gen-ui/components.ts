@@ -6,6 +6,7 @@ import {
   renderVerificationSummary,
 } from "./decisionCards";
 import type { Component, GenUIAction, Props } from "./registry";
+import { diffBlock, renderCodeDiff, renderTestResults } from "./reportCards";
 import {
   renderWorkbenchCard,
   type WorkbenchNavigation,
@@ -33,6 +34,8 @@ const titles = {
   ActionGroup: "Quick reply",
   ParameterForm: "Parameters",
   DiffViewer: "Diff preview",
+  CodeDiff: "Code diff",
+  TestResults: "Test results",
   PlanChecklist: "Plan checklist",
   CommandPreview: "Command preview",
   VerificationSummary: "Verification summary",
@@ -404,6 +407,12 @@ export function renderComponent(
     case "FileChangeSummary":
       content = renderFileChangeSummary(doc, component.props, id, controls);
       break;
+    case "CodeDiff":
+      content = renderCodeDiff(doc, component.props);
+      break;
+    case "TestResults":
+      content = renderTestResults(doc, component.props, controls);
+      break;
     case "DiffViewer": {
       const { file, diff } = component.props;
       content = h(
@@ -411,25 +420,7 @@ export function renderComponent(
         "div",
         {},
         h(doc, "strong", {}, file),
-        h(
-          doc,
-          "pre",
-          { class: "gen-diff" },
-          ...diff.split("\n").map((line) =>
-            h(
-              doc,
-              "span",
-              {
-                class: line.startsWith("+")
-                  ? "added"
-                  : line.startsWith("-")
-                    ? "removed"
-                    : "context",
-              },
-              line + "\n",
-            ),
-          ),
-        ),
+        diffBlock(doc, file, diff.split("\n")),
         h(
           doc,
           "p",
@@ -468,6 +459,8 @@ export function renderComponent(
   card.append(content);
   if (
     component.name !== "MetricGrid" &&
+    component.name !== "CodeDiff" &&
+    component.name !== "TestResults" &&
     controls.disabledReason &&
     !controls.saved
   )
