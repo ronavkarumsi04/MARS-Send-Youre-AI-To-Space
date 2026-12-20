@@ -28,6 +28,34 @@ const assignment = new RegExp(
 const negatedStatus =
   /^not[ \t]+(?:required|needed|configured|set|provided)\.?[ \t]*(?:\r?\n|$)/i;
 
+// Additions don't belong to the old file, and deletions don't belong to
+// the new one. Context lines can continue a header on either side.
+function maskDiffFolds(text: string) {
+  if (!/^[+-]/m.test(text)) return text;
+  let oldHeader = false;
+  let newHeader = false;
+  return text
+    .split("\n")
+    .map((line) => {
+      const marker = line[0];
+      if (marker !== "+" && marker !== "-" && marker !== " ") {
+        oldHeader = newHeader = false;
+        return line;
+      }
+      const content = line.slice(1);
+      const header =
+        /^[ \t]*(?:(?:set-)?cookie|(?:proxy-)?authorization):/i.test(content);
+      const indented = /^[ \t]/.test(content);
+      const folded =
+        indented &&
+        ((marker !== "+" && oldHeader) || (marker !== "-" && newHeader));
+      if (marker !== "+") oldHeader = header || (indented && oldHeader);
+      if (marker !== "-") newHeader = header || (indented && newHeader);
+      return folded ? marker + content.replace(/\S[^\r\n]*/, MASK) : line;
+    })
+    .join("\n");
+}
+
 function maskHeaders(text: string): string {
   if (!/\b(?:cookie|authorization):/i.test(text)) return text;
   // Delimit quoted examples at word boundaries, not at apostrophes inside
@@ -51,10 +79,8 @@ function maskHeaders(text: string): string {
     }
     return out + line.slice(cursor);
   }
-  // In a diff, a folded value is a line whose content after the marker is
-  // indented. Unindented context after a +/- header is unrelated.
-  return text.replace(
-    /^[+-][ \t]*(?:(?:set-)?cookie|(?:proxy-)?authorization):[^\r\n]*(?:\r?\n[+\- ][ \t]+\S[^\r\n]*)*|(?:(?<![\p{L}\p{N}_])|(?=["'\x60](?:(?:set-)?cookie|(?:proxy-)?authorization):))(["'\x60])(?:\\.|(?!\1)[^\\\r\n])*\1(?![\p{L}\p{N}_])|\b(?:cookie|authorization):[^\r\n]*(?:\r?\n[ \t][^\r\n]*)*/gimu,
+  return maskDiffFolds(text).replace(
+    /^[+-][ \t]*(?:(?:set-)?cookie|(?:proxy-)?authorization):[^\r\n]*|(?:(?<![\p{L}\p{N}_])|(?=["'\x60](?:(?:set-)?cookie|(?:proxy-)?authorization):))(["'\x60])(?:\\.|(?!\1)[^\\\r\n])*\1(?![\p{L}\p{N}_])|\b(?:cookie|authorization):[^\r\n]*(?:\r?\n[ \t][^\r\n]*)*/gimu,
     (match, quote: string | undefined) => {
       if (!quote) return header(match);
       if (quote === '"' && /\\[rn]/.test(match)) {
