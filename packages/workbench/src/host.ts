@@ -883,6 +883,7 @@ export async function createWorkbenchHost(
     const queued = new Map<string, string>();
     const applied = new Set<string>();
     let dispatchedThrough: string | undefined;
+    let lastCheckpoint: string | undefined;
     let input = 0;
     let output = 0;
     for await (const event of options.store.events(context, taskId)) {
@@ -921,10 +922,12 @@ export async function createWorkbenchHost(
       const result = z
         .object({
           operation: z.literal(EVENT_OPERATIONS.runtimeResult),
+          checkpoint_id: z.string().optional(),
           steering_event_ids: z.array(z.string()),
         })
         .safeParse(payload);
       if (event.producer === WORKBENCH_PRODUCER && result.success) {
+        lastCheckpoint = result.data.checkpoint_id;
         for (const id of result.data.steering_event_ids) applied.add(id);
         input += event.usage?.input_tokens ?? 0;
         output += event.usage?.output_tokens ?? 0;
@@ -932,6 +935,7 @@ export async function createWorkbenchHost(
     }
     return {
       queued: [...queued].filter(([id]) => !applied.has(id)),
+      lastCheckpoint,
       input,
       output,
     };
@@ -945,12 +949,20 @@ export async function createWorkbenchHost(
   ) => {
     const context = internalContext(options.scope);
     const previous = await runtimeResults(context, task.task_id);
+    if (
+      outcome.checkpoint_id &&
+      previous.lastCheckpoint === outcome.checkpoint_id
+    )
+      return;
     await options.store.appendEvent(
       context,
       task.task_id,
       workbenchEvent(
         {
           operation: EVENT_OPERATIONS.runtimeResult,
+          ...(outcome.checkpoint_id
+            ? { checkpoint_id: outcome.checkpoint_id }
+            : {}),
           status: outcome.status,
           ...(checkpoint
             ? {
@@ -1739,6 +1751,9 @@ export async function createWorkbenchHost(
       return result;
     };
     return {
+      readHooks: Boolean(
+        options.conventions?.hooks && approvals.execute && options.canExecute,
+      ),
       ...(includeSearch && options.workspace.search
         ? {
             grep: (request: Parameters<NonNullable<RuntimeTools["grep"]>>[0]) =>
@@ -3793,6 +3808,10 @@ export async function createWorkbenchHost(
           cwd,
           stateDir: taskState(task),
           sessionFile: binding.session_file,
+          resume: {
+            steeringIds: steeringEventIds,
+            reviewedInterruption: reviewedInterruption === true,
+          },
           registry: options.registry,
           modelId: launch.model_id,
           ...(launch.model_rebinds
