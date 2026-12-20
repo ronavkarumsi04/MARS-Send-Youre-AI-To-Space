@@ -2762,7 +2762,9 @@ function executeTool({ checkTool }: ToolDeps, tools: RuntimeTools): CustomTool {
       const text = JSON.stringify(result);
       if (Buffer.byteLength(text) > 256 * 1024)
         throw new Error("Command output exceeds tool limit.");
-      return toolResult(text);
+      // Keep this bounded JSON intact for the bridge: SDK artifact spill
+      // would elide the middle of stdout and invalidate the exit status.
+      return { ...toolResult(text), details: { meta: { pagedSource: true } } };
     },
   };
 }
