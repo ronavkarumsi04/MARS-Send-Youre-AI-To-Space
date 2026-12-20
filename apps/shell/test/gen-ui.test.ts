@@ -140,6 +140,23 @@ test("quoted credentials in a diff keep the card interactive", () => {
   expect(root.textContent).not.toContain("View Raw Data");
 });
 
+test("unquoted credentials in a diff preserve escaped line and quote boundaries", () => {
+  for (const diff of [
+    '+password: example-canary"\n+keep',
+    "+password: example-canary\n+keep",
+  ]) {
+    const { renderer, root } = harness();
+    renderer.append(
+      block("DiffViewer", "plain", { file: "ok.ts", diff }),
+      true,
+    );
+    expect(root.textContent).not.toContain("example-canary");
+    expect(root.textContent).toContain("keep");
+    expect(root.textContent).toContain("Accept");
+    expect(root.textContent).not.toContain("View Raw Data");
+  }
+});
+
 test("streams Markdown and multiple inline cards at arbitrary token boundaries", () => {
   const { renderer, root, one, all } = harness();
   const parts = [

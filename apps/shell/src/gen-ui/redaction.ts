@@ -7,9 +7,10 @@ import {
 // Cards are JSON embedded in Markdown. Check decoded string values too, but
 // never turn an escaped tag or quote into live markup.
 export function redactChatText(text: string, known: readonly string[] = []) {
-  const clean = redactSecrets(text, known);
-  if (!clean.includes("\\")) return clean;
-  const checked = clean.replace(
+  if (!text.includes("\\")) return redactSecrets(text, known);
+  // Decode first: a raw assignment could otherwise eat the escape that
+  // separates a diff line from the next one, or unbalance a JSON quote.
+  const checked = text.replace(
     /"(?:[^"\\]|\\.)*"/g,
     (literal, offset: number) => {
       if (!literal.includes("\\")) return literal;
@@ -17,7 +18,7 @@ export function redactChatText(text: string, known: readonly string[] = []) {
         const decoded: string = JSON.parse(literal);
         if (
           isCredentialField(decoded) &&
-          /^\s*:/.test(clean.slice(offset + literal.length))
+          /^\s*:/.test(text.slice(offset + literal.length))
         )
           return JSON.stringify(decoded);
         const safe = redactSecrets(decoded, known);
@@ -27,7 +28,7 @@ export function redactChatText(text: string, known: readonly string[] = []) {
       }
     },
   );
-  return checked === clean ? clean : redactSecrets(checked, known);
+  return redactSecrets(checked, known);
 }
 
 /** Hold incomplete words, headers and JSON until their credential boundaries
