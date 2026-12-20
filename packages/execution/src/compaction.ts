@@ -115,7 +115,6 @@ interface Exchange {
   selected?: ChatMessage[];
   preview?: ChatMessage[];
   note?: ReturnType<typeof assistantNote>;
-  superseded?: boolean;
   failed?: boolean;
 }
 
@@ -149,13 +148,29 @@ function prepareHistory(newestFirst: Exchange[]) {
         commands.set(call.id, JSON.stringify(call.arguments.argv));
     }
     if (!commands.size && group !== newestFirst[0]) continue;
-    group.superseded =
-      commands.size > 0 &&
-      [...commands.values()].every((key) => seenCommands.has(key));
-    if (group.superseded) continue;
-    group.preview = [first];
+    // A rerun supersedes a call/result pair, not its parallel siblings.
+    const stale = new Set(
+      [...commands]
+        .filter(([, key]) => seenCommands.has(key))
+        .map(([id]) => id),
+    );
+    const calls = first.tool_calls?.filter((call) => !stale.has(call.id)) ?? [];
+    const assistant = stale.size ? { ...first, tool_calls: calls } : first;
+    if (stale.size) {
+      group.original =
+        calls.length || text(first)
+          ? [
+              assistant,
+              ...results.filter(
+                (result) =>
+                  result.role === "tool" && !stale.has(result.tool_call_id),
+              ),
+            ]
+          : [];
+    }
+    group.preview = [assistant];
     for (const result of results) {
-      if (result.role !== "tool") continue;
+      if (result.role !== "tool" || stale.has(result.tool_call_id)) continue;
       const key = commands.get(result.tool_call_id);
       const output = key ? commandOutput(text(result)) : undefined;
       if (key && !seenCommands.has(key) && output && output.exit_code !== 0)
@@ -211,7 +226,7 @@ export function compactRequest(
     }
   }
   for (const group of newestFirst) {
-    if (group.superseded) continue;
+    if (!group.original.length) continue;
     if (!select(group, group.original)) {
       if (group.preview) select(group, group.preview);
       break;

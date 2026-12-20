@@ -88,6 +88,50 @@ test("under pressure retain decisions, patch paths, real failure evidence and th
   expect(compactRequest(request, 3000)).toEqual(compact);
 });
 
+test("a rerun replaces just its own call and result in a parallel batch", () => {
+  const request: ChatRequest = {
+    messages: [
+      ...prompt,
+      { role: "assistant", content: noise },
+      {
+        role: "assistant",
+        content: "",
+        tool_calls: [
+          { id: "read", name: "mars_read", arguments: { path: "src/tax.ts" } },
+          {
+            id: "old",
+            name: "mars_execute",
+            arguments: { argv: ["bun", "test"] },
+          },
+        ],
+      },
+      {
+        role: "tool",
+        tool_call_id: "old",
+        content: JSON.stringify({
+          exit_code: 1,
+          stdout: "FAIL old case",
+          stderr: "",
+        }),
+      },
+      {
+        role: "tool",
+        tool_call_id: "read",
+        content: "export const rates = [0.08]",
+      },
+      ...execute("ok", 0, "all passed"),
+    ],
+  };
+  const compact = compactRequest(request, 2000);
+  expect(compact?.messages[2]).toMatchObject({
+    role: "assistant",
+    tool_calls: [{ id: "read" }],
+  });
+  expect(compact?.messages[3]).toEqual(request.messages[5]);
+  expect(JSON.stringify(compact)).not.toContain("FAIL old case");
+  expect(compact?.messages.slice(-2)).toEqual(request.messages.slice(-2));
+});
+
 test("a passing rerun supersedes the same failing command during compaction", () => {
   const request: ChatRequest = {
     messages: [
