@@ -211,6 +211,32 @@ test("shell operators after a password preserve commands but not later credentia
     expect(redactSecrets(text)).not.toContain("second");
 });
 
+test("multiline JSON preserves blank settings, diff markers and neighboring lines", () => {
+  for (const marker of ["+", "-", ""]) {
+    const diff = [
+      "password:",
+      "  one_time_code: 123456",
+      "max_connections: 100",
+    ]
+      .map((line) => marker + line)
+      .join("\r\n");
+    const expected = diff.replace("123456", "[redacted]");
+    expect(redactSecrets(diff)).toBe(expected);
+    const input = JSON.stringify({
+      diff,
+      password: "first\nsecond",
+      count: 27,
+    });
+    const safe = redactSecrets(input);
+    expect(JSON.parse(safe)).toEqual({
+      diff: expected,
+      password: "[redacted]",
+      count: 27,
+    });
+    expect(redactSecrets(safe)).toBe(safe);
+  }
+});
+
 test("numeric passcodes are not public YAML settings", () => {
   for (const label of [
     "one_time_code",
