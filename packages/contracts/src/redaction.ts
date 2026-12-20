@@ -28,7 +28,7 @@ const assignment = new RegExp(
 const negatedStatus =
   /^not[ \t]+(?:required|needed|configured|set|provided)\.?[ \t]*(?:\r?\n|$)/i;
 
-function maskHeaders(text: string) {
+function maskHeaders(text: string): string {
   if (!/\b(?:cookie|authorization):/i.test(text)) return text;
   // Delimit quoted examples at word boundaries, not at apostrophes inside
   // prose. A raw header covers its full line and any folded continuations.
@@ -51,10 +51,25 @@ function maskHeaders(text: string) {
     }
     return out + line.slice(cursor);
   }
+  // A +/- diff line ends before the next context line, even if indented.
   return text.replace(
-    /(?:(?<![\p{L}\p{N}_])|(?=["'\x60](?:(?:set-)?cookie|(?:proxy-)?authorization):))(["'\x60])(?:\\.|(?!\1)[^\\\r\n])*\1(?![\p{L}\p{N}_])|\b(?:cookie|authorization):[^\r\n]*(?:\r?\n[ \t][^\r\n]*)*/giu,
-    (match, quote: string | undefined) =>
-      quote ? quote + header(match.slice(1, -1)) + quote : header(match),
+    /^[+-][ \t]*(?:(?:set-)?cookie|(?:proxy-)?authorization):[^\r\n]*|(?:(?<![\p{L}\p{N}_])|(?=["'\x60](?:(?:set-)?cookie|(?:proxy-)?authorization):))(["'\x60])(?:\\.|(?!\1)[^\\\r\n])*\1(?![\p{L}\p{N}_])|\b(?:cookie|authorization):[^\r\n]*(?:\r?\n[ \t][^\r\n]*)*/gimu,
+    (match, quote: string | undefined) => {
+      if (!quote) return header(match);
+      if (quote === '"' && /\\[rn]/.test(match)) {
+        // Diff cards encode the same line boundaries inside a JSON string.
+        try {
+          const decoded: string = JSON.parse(match);
+          if (/[\r\n]/.test(decoded)) {
+            const safe = maskHeaders(decoded);
+            return safe === decoded ? match : JSON.stringify(safe);
+          }
+        } catch {
+          // Treat non-JSON quoted strings as plain text below.
+        }
+      }
+      return quote + header(match.slice(1, -1)) + quote;
+    },
   );
 }
 

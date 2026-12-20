@@ -115,6 +115,26 @@ test("quoted authorization headers preserve shell arguments and surrounding JSON
   }
 });
 
+test("diff context is not a folded header continuation", () => {
+  for (const line of [
+    "+Authorization: MyScheme header-canary",
+    "-  Proxy-Authorization: Basic header-canary",
+    "+Cookie: key=header-canary",
+  ]) {
+    const patch =
+      "@@ -1 +1,2 @@\n" + line + "\r\n unchanged\r\n   indented\n+next";
+    const expected = patch.replace(/: .*canary/, ": [redacted]");
+    expect(redactSecrets(patch)).toBe(expected);
+    const card = JSON.stringify({ diff: patch, file: "headers.txt" });
+    expect(JSON.parse(redactSecrets(card)).diff).toBe(expected);
+  }
+  expect(
+    redactSecrets(
+      "Authorization: MyScheme header-canary\n folded-canary\nNext: ok",
+    ),
+  ).toBe("Authorization: [redacted]\nNext: ok");
+});
+
 test("complete cookie headers and PEM blocks are scrubbed before field matching", () => {
   const cookie = 'Cookie: id="opaque-canary"; second=more-canary';
   const curl = "curl -H'Cookie:' https://example.test";
