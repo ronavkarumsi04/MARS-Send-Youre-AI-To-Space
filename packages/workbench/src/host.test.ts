@@ -3922,6 +3922,60 @@ const threeModelDelegation = async (f: Awaited<ReturnType<typeof fixture>>) => {
   };
 };
 
+test("a reviewer after restart skips the coordinator's fallback but not unused alternatives", async () => {
+  const f = await fixture();
+  const {
+    registry,
+    rooms,
+    launches,
+    delegationOf,
+    untilResults,
+    request,
+    finish,
+  } = await threeModelDelegation(f);
+  const open = () =>
+    f.makeHost(registry, undefined, undefined, undefined, rooms);
+  const api = await open();
+  const base = task();
+  await api.create(context(), {
+    ...base,
+    budget: { ...base.budget, max_duration_ms: 60_000, max_concurrency: 3 },
+  });
+  await api.start(context(), {
+    task_id: "task",
+    expected_revision: 0,
+    approvals: { read: true, write: false, execute: false },
+  });
+  const first = required(f.sessions[0]);
+  expect(first.options.fallbackModelIds).toEqual([
+    "fixture/alt",
+    "fixture/third",
+  ]);
+  await first.options.onEvent?.({
+    type: "model_fallback",
+    fallback_model_id: "fixture/alt",
+    session_id: "upstream",
+    entry_id: "fallback-entry",
+    journal_path: "private",
+    summary: "Switched after a rate limit.",
+  });
+  first.finish("paused");
+  await first.disposed;
+  await api.close();
+
+  const replacement = await open();
+  const paused = await replacement.inspect(context(), "task");
+  await replacement.resume(context(), "task", paused.revision);
+  await delegationOf(1).delegate({ ...request, role_label: "reviewer" });
+  expect(required(launches[0]).model_id).toBe("fixture/third");
+  finish(0, "Independent review.");
+  await untilResults(1, "Independent review.");
+  const resumed = required(f.sessions[1]);
+  resumed.finish("completed");
+  await resumed.disposed;
+  await replacement.close();
+});
+
 test("a reviewer after pause, host restart and resume skips every model used before the pause", async () => {
   const f = await fixture();
   const {

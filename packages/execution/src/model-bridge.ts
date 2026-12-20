@@ -231,7 +231,7 @@ export interface ModelBridgeOptions {
   registry: ModelProviderRegistry;
   selected: ModelConfig;
   fallbackModelIds?: readonly string[];
-  onFallback?(summary: string): Promise<void>;
+  onFallback?(summary: string, targetModelId?: string): Promise<void>;
   budget: Budget;
   ledger: BudgetLedger;
   persistLedger(ledger: BudgetLedger): Promise<void>;
@@ -412,6 +412,7 @@ export function createModelBridge(options: ModelBridgeOptions) {
                   `${routeLabel(selected)} (cooldown or unavailable)`;
                 await options.onFallback?.(
                   `${from}; trying ${routeLabel(target)}.`,
+                  target.id,
                 );
               }
               lastFailure = undefined;

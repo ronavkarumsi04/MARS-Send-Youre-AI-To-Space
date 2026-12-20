@@ -340,6 +340,7 @@ export interface RuntimeTools {
 export interface RuntimeObservation {
   type: string;
   summary?: string;
+  fallback_model_id?: string;
   session_id: string;
   journal_path: string;
   entry_id: string | null;
@@ -1056,7 +1057,7 @@ export async function openRuntimeSession(options: RuntimeSessionOptions) {
     fallbackModelIds:
       options.fallbackModelIds ??
       (options.modelId ? [] : executionFallbacks(options.registry, selected)),
-    async onFallback(summary) {
+    async onFallback(summary, targetModelId) {
       await observations;
       const file = manager.getSessionFile();
       if (observationFailure || disposed || !file)
@@ -1065,6 +1066,7 @@ export async function openRuntimeSession(options: RuntimeSessionOptions) {
       await manager.flush();
       await options.onEvent?.({
         type: "model_fallback",
+        ...(targetModelId ? { fallback_model_id: targetModelId } : {}),
         session_id: manager.getSessionId(),
         journal_path: file,
         entry_id: manager.getLeafId(),

@@ -847,6 +847,18 @@ export async function createWorkbenchHost(
     return false;
   };
   const observe = (taskId: string) => async (event: RuntimeObservation) => {
+    const target = event.fallback_model_id;
+    if (delegation && event.type === "model_fallback" && target) {
+      // Record the coordinator's alternate before it can delegate a review.
+      await withTaskModelLock(taskId, async () => {
+        const history = await loadTaskModels(taskId);
+        if (!history.models.includes(target))
+          await saveTaskModels(taskId, {
+            ...history,
+            models: [...history.models, target],
+          });
+      });
+    }
     if (!event.entry_id) return;
     await options.store.appendEvent(internalContext(options.scope), taskId, {
       event_type: "execution.observed",

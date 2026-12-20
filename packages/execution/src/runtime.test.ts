@@ -618,12 +618,16 @@ test("automatic execution recovers from HTTP 429, reports the switch and respect
   const f = await fixture();
   try {
     const reports: string[] = [];
+    const targets: (string | undefined)[] = [];
     const calls: string[] = [];
     const runtime = await f.open({
       registry: fallbackRegistry(f),
       task: { ...f.task, budget: { ...f.task.budget, max_tokens: 100_000 } },
       onEvent: async (event) => {
-        if (event.type === "model_fallback") reports.push(event.summary ?? "");
+        if (event.type === "model_fallback") {
+          reports.push(event.summary ?? "");
+          targets.push(event.fallback_model_id);
+        }
       },
       fetch: async (url, init) => {
         const body = JSON.parse(String(init?.body));
@@ -647,6 +651,7 @@ test("automatic execution recovers from HTTP 429, reports the switch and respect
       content: "recovered",
     });
     expect(calls).toEqual(["stub", "second", "second"]);
+    expect(targets).toEqual(["backup/free", "backup/free"]);
     expect(reports[0]).toContain("fixture/free");
     expect(reports[0]).toContain("HTTP 429");
     expect(reports[0]).toContain("backup/free");
