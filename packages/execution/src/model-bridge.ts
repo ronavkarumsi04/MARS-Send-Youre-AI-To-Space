@@ -147,15 +147,22 @@ const WITHHELD_RESULT =
 
 // Exclude only the originating tool's fixed navigation hint from comparison.
 // The rest of the result, including file previews and graph labels, is scanned.
-function evidenceForScan(tool: string, content: string): string {
+function evidenceForScan(
+  tool: string,
+  content: string,
+  details: unknown,
+): string {
   switch (tool) {
     case "mars_read":
-      if (content.endsWith(OUTLINE_HINT))
+      if (
+        details &&
+        typeof details === "object" &&
+        "marsReadOutline" in details &&
+        details.marsReadOutline === true &&
+        content.endsWith(OUTLINE_HINT)
+      )
         return content.slice(0, -OUTLINE_HINT.length);
-      return content.replace(
-        /\[line \d+ truncated; use (?:mars_edit range replacement|mars_apply_patch|mars_replace) or mars_execute to inspect; continue with offset=\d+\]$/,
-        "",
-      );
+      return content;
     case "mars_graph_build":
       return content.replace(/; use mars_graph_query to explore\.$/, "");
     case "mars_graph_query":
@@ -190,7 +197,7 @@ export function toChatRequest(
       hasResults = true;
       const content = redact(textContent(message.content));
       const withheld = hasPromptInjection(
-        evidenceForScan(message.toolName, content),
+        evidenceForScan(message.toolName, content, message.details),
       );
       answerOnly ||= withheld;
       messages.push({
