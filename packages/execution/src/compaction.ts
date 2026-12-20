@@ -154,7 +154,7 @@ interface Exchange {
   selected?: ChatMessage[];
   preview?: ChatMessage[];
   note?: ReturnType<typeof assistantNote>;
-  failed?: boolean;
+  evidence?: "failure" | "recovery";
 }
 
 // Keep a parallel call and all its results together, even if results arrive
@@ -172,7 +172,7 @@ function exchanges(messages: ChatMessage[]): Exchange[] {
 
 function prepareHistory(newestFirst: Exchange[]) {
   const seenNotes = new Set<string>();
-  const seenCommands = new Set<string>();
+  const seenCommands = new Map<string, Exchange>();
   for (const group of newestFirst) {
     const [first, ...results] = group.original;
     if (first?.role !== "assistant") continue;
@@ -209,12 +209,18 @@ function prepareHistory(newestFirst: Exchange[]) {
     }
     group.preview = [assistant];
     for (const result of results) {
-      if (result.role !== "tool" || stale.has(result.tool_call_id)) continue;
+      if (result.role !== "tool") continue;
       const key = commands.get(result.tool_call_id);
       const output = key ? commandOutput(text(result)) : undefined;
+      if (stale.has(result.tool_call_id)) {
+        const rerun = key && seenCommands.get(key);
+        if (rerun && output && output.exit_code !== 0)
+          rerun.evidence ??= "recovery";
+        continue;
+      }
       if (key && output) {
-        seenCommands.add(key);
-        if (output.exit_code !== 0) group.failed = true;
+        seenCommands.set(key, group);
+        if (output.exit_code !== 0) group.evidence = "failure";
       }
       group.preview.push(toolPreview(result, output));
     }
@@ -272,9 +278,16 @@ export function compactRequest(
     remaining = Math.max(0, remaining - headroom);
   }
 
-  // Don't let successful commands crowd out failures or decisions.
-  for (const group of newestFirst) {
-    if (group.preview && group.failed) select(group, group.preview);
+  // Keep the latest verified outcome for commands that have failed.
+  for (const kind of ["failure", "recovery"]) {
+    for (const group of newestFirst) {
+      if (group.evidence !== kind || group.selected || !group.preview) continue;
+      if (
+        !select(group, group.preview) &&
+        !select(group, shorterPreview(group, "brief"))
+      )
+        select(group, shorterPreview(group, "status"));
+    }
   }
   for (const kind of ["decision", "edit"]) {
     for (const group of newestFirst) {

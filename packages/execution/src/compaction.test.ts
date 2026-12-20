@@ -141,7 +141,7 @@ test("optional history cannot take the last reply tokens from a large pinned pro
   const request = { messages };
   const bytes = Buffer.byteLength(JSON.stringify(request));
   const compact = compactRequest(request, bytes, bytes, bytes - 1200);
-  expect(compact?.messages).toEqual([...prompt, messages.at(-1)]);
+  expect(compact?.messages).toEqual([...prompt, ...messages.slice(-1)]);
 });
 
 test("a tight request keeps the latest exit status without the whole diagnostic preview", () => {
@@ -204,6 +204,43 @@ test("a passing rerun supersedes the same failing command during compaction", ()
   const compact = compactRequest(request, 2000);
   expect(JSON.stringify(compact)).not.toContain("FAIL old case");
   expect(compact?.messages.slice(-2)).toEqual(request.messages.slice(-2));
+});
+
+test("a passing rerun stays visible alongside an unrelated failure across a history gap", () => {
+  const request: ChatRequest = {
+    messages: [
+      ...prompt,
+      {
+        role: "assistant",
+        content: "",
+        tool_calls: ["test", "lint"].map((name) => ({
+          id: name,
+          name: "mars_execute",
+          arguments: { argv: ["bun", name] },
+        })),
+      },
+      ...["test", "lint"].map((name) => ({
+        role: "tool" as const,
+        tool_call_id: name,
+        content: JSON.stringify({
+          exit_code: 1,
+          stdout: `FAIL ${name}`,
+          stderr: "",
+        }),
+      })),
+      ...execute("ok", 0, "all passed"),
+      { role: "assistant", content: noise },
+      { role: "user", content: "What is still failing?" },
+    ],
+  };
+  const compact = ChatRequestSchema.parse(compactRequest(request, 2000));
+  const wire = JSON.stringify(compact);
+  expect(wire).toContain("FAIL lint");
+  expect(wire).not.toContain("FAIL test");
+  expect(compact.messages.slice(-3)).toEqual([
+    ...request.messages.slice(5, 7),
+    ...request.messages.slice(-1),
+  ]);
 });
 
 test("parallel tools remain paired and untrusted output never becomes a decision or instruction", () => {
