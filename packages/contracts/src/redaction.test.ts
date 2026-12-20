@@ -63,6 +63,28 @@ test("display redaction covers provider tokens, headers, assignments and opaque 
   }
 });
 
+test("complete cookie headers and PEM blocks are scrubbed before field matching", () => {
+  const cookie = 'Cookie: id="opaque-canary"; second=more-canary';
+  const pem =
+    "-----BEGIN PRIVATE KEY-----\nopaque-canary\n-----END PRIVATE KEY-----";
+  for (const text of [
+    cookie,
+    "Set-" + cookie,
+    "Password: " + pem,
+    "Password: example " + pem,
+  ]) {
+    const safe = redactSecrets(text + "\nNext: ok");
+    expect(safe).not.toContain("canary");
+    expect(safe).toContain("\nNext: ok");
+    expect(redactSecrets(safe)).toBe(safe);
+  }
+  const json = redactSecrets(JSON.stringify({ message: cookie, safe: true }));
+  expect(JSON.parse(json)).toEqual({
+    message: "Cookie: [redacted]",
+    safe: true,
+  });
+});
+
 test("redaction preserves JSON and surrounding diagnostics, including repeated scrubbing", () => {
   const value = {
     Authorization: "Bearer fake",

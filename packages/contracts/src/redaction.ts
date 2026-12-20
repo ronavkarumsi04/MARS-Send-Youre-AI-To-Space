@@ -3,8 +3,9 @@ import { SECRET_TOKEN_PATTERNS } from "./secret-shapes";
 const MASK = "[redacted]";
 // Display boundaries also see quoted JSON, CLI arguments, URLs and provider
 // formats not covered by the cross-language publishability policy.
+const privateKey =
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g;
 const tokens = [
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
   ...SECRET_TOKEN_PATTERNS.map((p) => new RegExp(p.source, p.flags + "g")),
   /(?<![a-z0-9])(?:sk-|xai-|gsk_|AIza|nvapi-|hf_|glpat-|npm_|csk-)[a-z0-9_-]{16,}/gi,
   /\beyJ[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+/gi,
@@ -26,6 +27,18 @@ const assignment = new RegExp(
 );
 const negatedStatus =
   /^not[ \t]+(?:required|needed|configured|set|provided)\.?[ \t]*(?:\r?\n|$)/i;
+
+function maskCookies(text: string) {
+  if (!/\bcookie:/i.test(text)) return text;
+  // A header occupies the whole line, or the remainder of a JSON string.
+  return text.replace(
+    /"(?:[^"\\\r\n]|\\.)*"|(\bcookie:[ \t]*)[^\r\n]*/gi,
+    (match, header: string | undefined) =>
+      header
+        ? header + MASK
+        : match.replace(/(\bcookie:[ \t]*).*"$/i, '$1[redacted]"'),
+  );
+}
 
 function maskAssignments(text: string) {
   let out = "";
@@ -82,15 +95,13 @@ export function redactSecrets(
   known: readonly string[] = [],
 ): string {
   if (!text) return text;
-  let out = text;
+  let out = maskCookies(text.replace(privateKey, MASK));
   for (const value of known.length > 1
     ? known.toSorted((a, b) => b.length - a.length)
     : known) {
     out = maskLiteral(out, value);
   }
-  out = out
-    .replace(/(https?:\/\/)[^/\s@]+@/gi, "$1[redacted]@")
-    .replace(/(\bcookie:\s*)[^\r\n"']+/gi, "$1[redacted]");
+  out = out.replace(/(https?:\/\/)[^/\s@]+@/gi, "$1[redacted]@");
   out = maskAssignments(out).replace(
     /\b(?:Bearer\s+(?!(?:authentication|auth|tokens?)(?![a-z0-9._~+/=-]))[a-z0-9._~+/=-]+|Basic\s+(?!authentication(?![a-z0-9._~+/=-]))[a-z0-9._~+/=-]{8,})/gi,
     MASK,

@@ -48,6 +48,8 @@ test("credential contexts survive arbitrary delta cuts, including whitespace and
     "**API key:** `opaque-canary`\n",
     "**API key**: `opaque-canary`\n",
     "hello Bearer opaque-canary\n",
+    'Cookie: id="opaque-canary"; other=opaque-canary\n',
+    "Password: -----BEGIN PRIVATE KEY-----\nopaque-canary\n-----END PRIVATE KEY-----\n",
     'hello {"api\\u005fkey":"opaque-canary"}\n',
     "hello -----BEGIN PRIVATE KEY-----\nopaque-canary\n-----END PRIVATE KEY-----\n",
     "-----BEGIN PRIVATE KEY-----\n</gen-ui>\nopaque-canary\n-----END PRIVATE KEY-----\n",
