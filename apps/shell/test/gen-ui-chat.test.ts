@@ -39,6 +39,8 @@ test("credential contexts survive arbitrary delta cuts, including whitespace and
     "hello API key: opaque-canary\n",
     "**Password**: not required opaque-canary\n",
     "Password: not set-opaque-canary\n",
+    "Password: example, opaque-canary\n",
+    "Password: example;opaque-canary\n",
     'Password: example token="opaque-canary"\n',
     "Password: example API key: opaque-canary\n",
     "Password: example **API key:** opaque-canary\n",

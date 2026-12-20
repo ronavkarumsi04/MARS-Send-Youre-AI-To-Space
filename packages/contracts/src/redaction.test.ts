@@ -40,6 +40,9 @@ test("display redaction covers provider tokens, headers, assignments and opaque 
   }
   const known = ["opaque.canary", "opaque.canary.long"];
   expect(redactSecrets("see opaque.canary.long", known)).toBe("see [redacted]");
+  expect(redactSecrets("Password: example host: db.test port: 443")).toBe(
+    "Password: [redacted] host: db.test port: 443",
+  );
   for (const text of [
     "task-abcdefghijklmnop",
     "the token budget is fine",

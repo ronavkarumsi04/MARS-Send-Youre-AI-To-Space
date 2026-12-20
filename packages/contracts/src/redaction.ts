@@ -36,10 +36,11 @@ function maskAssignments(text: string) {
   function gap(end: number) {
     const between = text.slice(cursor, end);
     if (!passphrase || /^[\s*_]*$/.test(between)) return between;
-    return between.replace(
-      /^[ \t]+[^\r\n"\\<>]*/,
-      end < text.length ? " " : "",
+    const boundary = between.search(
+      /[\r\n"\\<>]|[,;]?[ \t,;][\w.-]+[ \t]*[:=]/,
     );
+    if (boundary >= 0) return between.slice(boundary);
+    return end < text.length ? " " : "";
   }
   for (const match of text.matchAll(assignment)) {
     const [raw, prefix, value] = match;
