@@ -16,7 +16,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { join, relative, resolve } from "node:path";
 import {
   type ArtifactRef,
   buildDockerRunArgs,
@@ -2128,7 +2128,7 @@ test("Docker args are constrained and include the fixed hardening flags [stub ru
     maxFileBytes: 10485760,
   });
   const request: SandboxRunRequest = {
-    workspaceDir: "/tmp/workspaces/ws_abc/tree",
+    workspaceDir: resolve("/tmp/workspaces/ws_abc/tree"),
     argv: ["sh", "-c", "echo safe"],
     timeoutMs: 1000,
     maxOutputBytes: 1000,
@@ -2174,7 +2174,7 @@ test("Docker args are constrained and include the fixed hardening flags [stub ru
     "--tmpfs",
     "/tmp:rw,noexec,nosuid,nodev,size=67108864",
     "--mount",
-    "type=bind,src=/tmp/workspaces/ws_abc/tree,dst=/workspace",
+    `type=bind,src=${resolve("/tmp/workspaces/ws_abc/tree")},dst=/workspace`,
     "--workdir",
     "/workspace",
     "--env",
@@ -2187,16 +2187,16 @@ test("Docker args are constrained and include the fixed hardening flags [stub ru
   expect(() => createDockerSandbox({ image: "busybox:latest" })).toThrow();
   const spaced = buildDockerRunArgs(
     resolved,
-    { ...request, workspaceDir: "/tmp/Application Support/workspace" },
+    { ...request, workspaceDir: resolve("/tmp/Application Support/workspace") },
     "mars-ws-run-123",
   );
   expect(spaced[spaced.indexOf("--mount") + 1]).toBe(
-    "type=bind,src=/tmp/Application Support/workspace,dst=/workspace",
+    `type=bind,src=${resolve("/tmp/Application Support/workspace")},dst=/workspace`,
   );
   expect(() =>
     buildDockerRunArgs(
       resolved,
-      { ...request, workspaceDir: "/tmp/a,b" },
+      { ...request, workspaceDir: resolve("/tmp/a,b") },
       "mars-ws-run-123",
     ),
   ).toThrow();
@@ -2206,7 +2206,7 @@ test("Docker config is validated by one rule set at resolve and build time [stub
   const image = `mirror.gcr.io/library/busybox@sha256:${digest}`;
   const valid = resolveDockerConfig({ image, user: { uid: 1000, gid: 1000 } });
   const request: SandboxRunRequest = {
-    workspaceDir: "/tmp/workspaces/ws_abc/tree",
+    workspaceDir: resolve("/tmp/workspaces/ws_abc/tree"),
     argv: ["true"],
     timeoutMs: 1000,
     maxOutputBytes: 1000,
@@ -2276,7 +2276,7 @@ test("provider and Docker sandbox share one argv policy [stub runner — not iso
     user: { uid: 1000, gid: 1000 },
   });
   const request: SandboxRunRequest = {
-    workspaceDir: "/tmp/workspaces/ws_abc/tree",
+    workspaceDir: resolve("/tmp/workspaces/ws_abc/tree"),
     argv: ["true"],
     timeoutMs: 1000,
     maxOutputBytes: 1000,
@@ -2764,7 +2764,7 @@ test("resolveSafePath rejects traversal, absolute paths, backslashes, and relati
 test("Docker sandbox short-circuits pre-aborted signals without spawning docker", async () => {
   const sandbox = createDockerSandbox({
     image: `mars-sandbox@sha256:${"a".repeat(64)}`,
-    dockerPath: "/nonexistent/mars-docker-binary",
+    dockerPath: resolve("/nonexistent/mars-docker-binary"),
   });
   const controller = new AbortController();
   controller.abort(new Error("already cancelled"));
@@ -2931,7 +2931,7 @@ test("Docker args and runCheck validate and mount readonly directories", async (
     user: { uid: 1000, gid: 1000 },
   });
   const baseRequest: SandboxRunRequest = {
-    workspaceDir: "/tmp/workspaces/ws_abc/tree",
+    workspaceDir: resolve("/tmp/workspaces/ws_abc/tree"),
     argv: ["bun", "test"],
     timeoutMs: 1000,
     maxOutputBytes: 1000,
@@ -2944,21 +2944,24 @@ test("Docker args and runCheck validate and mount readonly directories", async (
     {
       ...baseRequest,
       readonlyMounts: [
-        { source: "/tmp/approvals/deps/node_modules", target: "node_modules" },
+        {
+          source: resolve("/tmp/approvals/deps/node_modules"),
+          target: "node_modules",
+        },
       ],
     },
     "mars-ws-run-ro",
   );
   expect(args).toContain(
-    "type=bind,src=/tmp/approvals/deps/node_modules,dst=/workspace/node_modules,readonly",
+    `type=bind,src=${resolve("/tmp/approvals/deps/node_modules")},dst=/workspace/node_modules,readonly`,
   );
   for (const bad of [
-    [{ source: "/tmp/bad,path", target: "node_modules" }],
-    [{ source: "/tmp/approvals/deps", target: "../escape" }],
-    [{ source: "/tmp/approvals/deps", target: "/abs" }],
+    [{ source: resolve("/tmp/bad,path"), target: "node_modules" }],
+    [{ source: resolve("/tmp/approvals/deps"), target: "../escape" }],
+    [{ source: resolve("/tmp/approvals/deps"), target: "/abs" }],
     [
-      { source: "/tmp/approvals/a", target: "node_modules" },
-      { source: "/tmp/approvals/b", target: "node_modules/sub" },
+      { source: resolve("/tmp/approvals/a"), target: "node_modules" },
+      { source: resolve("/tmp/approvals/b"), target: "node_modules/sub" },
     ],
   ]) {
     expect(() =>

@@ -1,7 +1,7 @@
 import { constants } from "node:fs";
-import { access } from "node:fs/promises";
-import { isAbsolute } from "node:path";
+import { access, stat } from "node:fs/promises";
 import {
+  defaultDockerPath,
   isDockerDaemonUnavailable,
   isLocalDockerHost,
   isSafeDockerWorkspacePath,
@@ -11,6 +11,11 @@ import {
   DockerSandboxRootUserError,
   SandboxUnavailableError,
 } from "./errors";
+import {
+  isAbsoluteHostPath,
+  isSupportedWorkspacePath,
+  workspacePathsOverlap,
+} from "./paths";
 import { compareStrings, DEFAULT_WORKSPACE_LIMITS } from "./tree";
 import type {
   DockerSandboxOptions,
@@ -49,9 +54,7 @@ export function isSafeReadonlyMountTarget(target: unknown): target is string {
     target.endsWith("/")
   )
     return false;
-  return target
-    .split("/")
-    .every((segment) => segment !== "" && segment !== "." && segment !== "..");
+  return isSupportedWorkspacePath(target);
 }
 
 export function isValidArgv(argv: unknown): argv is readonly string[] {
@@ -73,12 +76,16 @@ export function resolveDockerConfig(
 ): ResolvedDockerConfig {
   const config: ResolvedDockerConfig = {
     image: options.image,
-    dockerPath: options.dockerPath ?? "/usr/bin/docker",
+    dockerPath: options.dockerPath ?? defaultDockerPath(),
     ...(options.dockerHost !== undefined
       ? { dockerHost: options.dockerHost }
       : {}),
-    uid: options.user?.uid ?? process.getuid?.() ?? 1000,
-    gid: options.user?.gid ?? process.getgid?.() ?? 1000,
+    uid:
+      options.user?.uid ??
+      (process.platform === "win32" ? 1000 : (process.getuid?.() ?? 1000)),
+    gid:
+      options.user?.gid ??
+      (process.platform === "win32" ? 1000 : (process.getgid?.() ?? 1000)),
     memoryBytes: options.memoryBytes ?? 512 * 1024 * 1024,
     pids: options.pids ?? 128,
     cpus: options.cpus ?? 1,
@@ -128,11 +135,8 @@ export function buildDockerRunArgs(
       throw new TypeError("Unsafe Docker readonly mount target path");
     }
     if (
-      seenTargets.some(
-        (existing) =>
-          existing === mount.target ||
-          existing.startsWith(`${mount.target}/`) ||
-          mount.target.startsWith(`${existing}/`),
+      seenTargets.some((existing) =>
+        workspacePathsOverlap(existing, mount.target),
       )
     ) {
       throw new TypeError("Overlapping Docker readonly mount target paths");
@@ -201,7 +205,7 @@ function validateResolvedConfig(config: ResolvedDockerConfig): void {
   if (!PINNED_IMAGE_PATTERN.test(config.image)) {
     throw new TypeError("Docker image must be pinned to a sha256 digest");
   }
-  if (!isAbsolute(config.dockerPath))
+  if (!isAbsoluteHostPath(config.dockerPath))
     throw new TypeError("dockerPath must be absolute");
   if (config.uid === 0 || config.gid === 0)
     throw new DockerSandboxRootUserError();
@@ -236,6 +240,22 @@ function assertSafeLabel(key: string, value: string): void {
   }
 }
 
+function dockerCliError(error: unknown): SandboxUnavailableError {
+  if (
+    ["ENOENT", "ENOTDIR", "EACCES", "EPERM"].includes(
+      (error as NodeJS.ErrnoException).code ?? "",
+    )
+  ) {
+    return new DockerSandboxPrerequisiteError(
+      "Docker CLI is not executable at the configured path",
+      { cause: error },
+    );
+  }
+  return new SandboxUnavailableError("Unable to start Docker CLI", {
+    cause: error,
+  });
+}
+
 export function createDockerSandbox(
   options: DockerSandboxOptions,
 ): SandboxRunner {
@@ -246,18 +266,14 @@ export function createDockerSandbox(
       try {
         try {
           await access(resolved.dockerPath, constants.X_OK);
-        } catch (error) {
-          if (
-            ["ENOENT", "ENOTDIR", "EACCES"].includes(
-              (error as NodeJS.ErrnoException).code ?? "",
-            )
-          ) {
+          if (!(await stat(resolved.dockerPath)).isFile()) {
             throw new DockerSandboxPrerequisiteError(
-              "Docker CLI is not executable at the configured path",
-              { cause: error },
+              "Docker CLI is not a regular file",
             );
           }
-          throw error;
+        } catch (error) {
+          if (error instanceof DockerSandboxPrerequisiteError) throw error;
+          throw dockerCliError(error);
         }
         const version = await invoke(
           resolved,
@@ -504,9 +520,7 @@ async function invoke(
       env: sandboxEnvironment(resolved),
     });
   } catch (error) {
-    throw new SandboxUnavailableError("Unable to start Docker CLI", {
-      cause: error,
-    });
+    throw dockerCliError(error);
   }
   const outputs = Promise.all([
     new Response(child.stdout).arrayBuffer(),

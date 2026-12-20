@@ -3,16 +3,18 @@ import { constants } from "node:fs";
 import { access } from "node:fs/promises";
 import { join } from "node:path";
 import { createDockerSandbox, type LocalWorkspaceProvider } from "../src";
+import { defaultDockerPath } from "../src/docker-host";
 import { artifactText, budget, context, first, makeFixture } from "./helpers";
 
 const defaultImage =
   "mirror.gcr.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec";
 const image = process.env.MARS_WORKSPACES_TEST_IMAGE ?? defaultImage;
+const dockerPath = defaultDockerPath();
 
 const dockerAvailable = await (async () => {
   try {
-    await access("/usr/bin/docker", constants.X_OK);
-    const child = Bun.spawn(["/usr/bin/docker", "image", "inspect", image], {
+    await access(dockerPath, constants.X_OK);
+    const child = Bun.spawn([dockerPath, "image", "inspect", image], {
       stdin: "ignore",
       stdout: "ignore",
       stderr: "ignore",
@@ -62,7 +64,7 @@ async function execute(
 async function dockerPs(workspaceId: string): Promise<string> {
   const child = Bun.spawn(
     [
-      "/usr/bin/docker",
+      dockerPath,
       "ps",
       "-a",
       "--filter",

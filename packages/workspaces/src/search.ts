@@ -1,15 +1,15 @@
 import { lstat, realpath } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative } from "node:path";
-import { isSecretPath } from "@mars/contracts";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { isInsideOrEqual } from "@mars/contracts/path-containment";
 import { grep } from "@oh-my-pi/pi-natives";
 import { z } from "zod";
 import { WorkspacePolicyError } from "./errors";
 import {
   ignoredNames,
-  isIgnored,
+  relativeWorkspacePath,
   resolveSafePath,
   validateRelativePath,
+  workspacePathKey,
 } from "./paths";
 import { DEFAULT_WORKSPACE_LIMITS, type WorkspaceLimits } from "./tree";
 
@@ -122,13 +122,18 @@ export async function searchWorkspaceTree(
     return { lineNumber: value.lineNumber, line };
   };
   for (const match of found.matches) {
-    const path = relative(
+    const path = relativeWorkspacePath(
       tree,
       isAbsolute(match.path) ? match.path : join(searchRoot, match.path),
     );
-    if (fileScope && path !== scope) continue;
+    if (
+      path === null ||
+      (fileScope &&
+        scope !== undefined &&
+        workspacePathKey(path) !== workspacePathKey(scope))
+    )
+      continue;
     try {
-      if (isIgnored(path, extraIgnores) || isSecretPath(path)) continue;
       validateRelativePath(path, limits, extraIgnores);
       const safe = await resolveSafePath(tree, path);
       if (
