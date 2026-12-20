@@ -101,15 +101,23 @@ function maskHeaders(text: string): string {
 }
 
 function startsSetting(prefix: string, rest: string) {
-  // Blank lines alone don't distinguish a setting from a wrapped password.
-  // Require a top-level env assignment or a recognizable YAML scalar.
-  if (/=\s*\n$/.test(prefix))
-    return /^(?:export[ \t]+)?[A-Z_][A-Z0-9_]*[ \t]*=[ \t]*[^=\s]/.test(rest);
+  // Match the label's syntax and indentation first. An arbitrary lower-case
+  // word followed by '=' can be part of a wrapped password, even after a gap.
+  const env = /=\s*\n$/.test(prefix);
+  if (!env && !/:\s*\n[ \t]*$/.test(prefix)) return false;
+  if (env && /^export[ \t]+[a-z_]\w*[ \t]*=/i.test(rest)) return true;
+  const setting = env
+    ? /^([a-z_]\w*)[ \t]*=[ \t]*([^=\s][^\r\n]*)/i.exec(rest)
+    : /^([a-z_][\w.-]*):[ \t]+([^\r\n]+)/i.exec(rest);
+  if (!setting) return false;
+  const [, key, value] = setting;
+  if (!key || !value) return false;
+  if (env && /^[A-Z_][A-Z0-9_]*$/.test(key)) return true;
+  if (isCredentialField(key)) return true;
+  const scalar = value.trimEnd();
   return (
-    /:\s*\n[ \t]*$/.test(prefix) &&
-    /^(?:[a-z_][\w.-]*:[ \t]+(?:\d+|true|false|null)|host:[ \t]+[\w.-]+)[ \t]*(?:\r?\n|$)/i.test(
-      rest,
-    )
+    /^(?:\d+|true|false|null)$/i.test(scalar) ||
+    (/^(?:(?:host|user)(?:name)?|mode)$/i.test(key) && /^[\w.-]+$/.test(scalar))
   );
 }
 
