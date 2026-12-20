@@ -4,6 +4,24 @@ import { CommandsUsageError } from "./commands";
 import { TeamUsageError } from "./team";
 import { VaultUsageError } from "./vault";
 
+test("redacts credentials in both usage and unexpected errors", () => {
+  for (const Ctor of [CliUsageError, Error]) {
+    const message = cliErrorMessage(
+      new Ctor(
+        "bad url ?access_token=fake-credential&safe=ok Authorization: Bearer fake-credential",
+      ),
+    );
+    expect(message).toContain("bad url");
+    expect(message).not.toContain("fake-credential");
+    expect(cliErrorMessage(new Ctor("**Password**: not required"))).toBe(
+      "**Password**: not required",
+    );
+    expect(cliErrorMessage(new Ctor("Password: not-a-real-credential"))).toBe(
+      "Password: [redacted]",
+    );
+  }
+});
+
 describe("cliErrorMessage", () => {
   test("every command's usage error is a CliUsageError printed verbatim", () => {
     for (const UsageError of [

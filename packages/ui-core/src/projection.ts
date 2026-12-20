@@ -1,6 +1,7 @@
 import {
   EVENT_OPERATIONS,
   type EventEnvelope,
+  redactData,
   type VerificationView,
 } from "@mars/contracts";
 import { LIMITS } from "./limits";
@@ -709,7 +710,7 @@ export function projectTranscript(
     entries.unshift({ kind: "earlier", id: "earlier", count: trimmed });
   }
   return {
-    entries,
+    entries: redactData(entries),
     trimmed,
     totals,
     children: [...children.values()].filter((status) => status === "running")

@@ -687,7 +687,9 @@ export async function createWorkbenchService(
             }),
           })
         : undefined;
+    const token = randomBytes(32).toString("base64url");
     host = await createWorkbenchHost({
+      privateValues: [token],
       ...(options.mcp ? { mcp: options.mcp } : {}),
       scope,
       workspaceLabel: basename(source),
@@ -751,7 +753,6 @@ export async function createWorkbenchService(
         ? { runtimeFactory: options.runtimeFactory }
         : {}),
     });
-    const token = randomBytes(32).toString("base64url");
     server = serveWorkbench({
       api: host,
       token,

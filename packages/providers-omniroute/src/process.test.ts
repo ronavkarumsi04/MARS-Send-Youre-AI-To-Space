@@ -31,6 +31,21 @@ function fakeChild(onKill: (signal: string) => void): SpawnedProcess & {
 }
 
 describe("omniroute process lifecycle", () => {
+  test("process logs do not expose a configured gateway key in the URL path", async () => {
+    const events: string[] = [];
+    const proc = createOmniRouteProcess({
+      mode: "attach",
+      url: "https://gateway.example/opaque-canary",
+      env: { CUSTOM_GATEWAY: "opaque-canary" },
+      apiKeyEnv: "CUSTOM_GATEWAY",
+      fetch: async () => Response.json({ data: [] }),
+      log: (event) => events.push(JSON.stringify(event)),
+    });
+    await proc.start();
+    await proc.stop();
+    expect(events.join("")).toContain("attached");
+    expect(events.join("")).not.toContain("opaque-canary");
+  });
   test("attach mode uses a running instance and never spawns", async () => {
     const fake = await startFakeOmniRoute({ models: [] });
     fakes.push(fake);

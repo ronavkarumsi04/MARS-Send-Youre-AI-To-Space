@@ -39,6 +39,36 @@ import {
   type RuntimeTools,
 } from "./runtime";
 
+test("execution journal stores no user or echoed credentials while authentication still works", async () => {
+  const f = await fixture();
+  try {
+    let authorized = false;
+    const session = await f.open({
+      fetch: async (_url, init) => {
+        authorized =
+          new Headers(init?.headers).get("authorization") ===
+          "Bearer " + f.env.MARS_FIXTURE_KEY;
+        return sse({ content: "reply " + f.env.MARS_FIXTURE_KEY });
+      },
+    });
+    const reply = await session.run("hello Bearer synthetic-canary");
+    expect(reply.status).toBe("completed");
+    expect(authorized).toBe(true);
+    const stored = await readFile(session.journalPath, "utf8");
+    expect(stored).toContain("reply");
+    for (const output of [
+      stored,
+      JSON.stringify(session.journalSnapshot()),
+      reply.content,
+    ]) {
+      expect(output.includes("synthetic-canary")).toBe(false);
+      expect(output.includes(f.env.MARS_FIXTURE_KEY)).toBe(false);
+    }
+  } finally {
+    await f.cleanup();
+  }
+});
+
 test("mars_grep is essential only with read approval and a provider search binding", async () => {
   for (const read of [true, false])
     for (const available of [true, false]) {

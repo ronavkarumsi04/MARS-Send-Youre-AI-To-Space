@@ -14,6 +14,8 @@ import {
   ModelConfigSchema,
   ModelsFileSchema,
   ProviderConfigSchema,
+  redactData,
+  secretValues,
 } from "@mars/contracts";
 import type { AdapterFactory } from "./adapter-types";
 import { BUILTIN_MODELS, BUILTIN_PROVIDERS, BUILTIN_ROUTES } from "./presets";
@@ -323,6 +325,21 @@ export class ModelProviderRegistry {
   ): Record<string, string | undefined> {
     const key = this.getProvider(providerId)?.apiKeyEnv;
     return key ? { [key]: this.env[key] } : {};
+  }
+
+  /** Keep provider credentials inside the host, including custom env names. */
+  outputRedactor(
+    extra: readonly string[] = [],
+    env?: Record<string, string | undefined>,
+  ) {
+    const known = new Set([...extra, ...secretValues(this.env)]);
+    for (const { apiKeyEnv } of this.providers) {
+      if (!apiKeyEnv) continue;
+      for (const value of [this.env[apiKeyEnv], env?.[apiKeyEnv]])
+        if (value) known.add(value);
+    }
+    const values = [...known];
+    return <T>(value: T): T => redactData(value, values);
   }
 
   unavailableReason(providerId: string): string | undefined {

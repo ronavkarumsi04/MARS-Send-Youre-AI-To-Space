@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { ModelConfig, ProviderConfig } from "@mars/contracts";
 import { createProviderAdapter } from "@mars/providers";
 import { findComponent } from "../gen-ui/parser";
+import { chatDeltaFilter, redactChatText } from "../gen-ui/redaction";
 import { acceptsAction } from "../gen-ui/registry";
 import { buildGenUISystemPrompt } from "../gen-ui/systemPrompt";
 import { actionText } from "../gen-ui/useGenUIActions";
@@ -22,6 +23,7 @@ import type { SetupJournal } from "./setup-journal";
 type Context = {
   workspace: string;
   key?: string | undefined;
+  privateValues?: readonly string[];
   provider?: ActiveChatProviderTarget | undefined;
   configuredProviders?: Array<{ id: string; label: string }> | undefined;
   signal?: AbortSignal;
@@ -246,6 +248,16 @@ export function createAssistant(options: Options) {
         };
       }
       const target = resolveTarget(context);
+      const known = [
+        ...(context.privateValues ?? []),
+        ...(target ? [target.key] : []),
+      ];
+      if (redactChatText(text, known) !== text)
+        return {
+          ok: false,
+          error:
+            "Remove credentials from your message or card. Nothing was sent.",
+        };
       const targetIdentity = target ? `${target.id}:${target.key}` : undefined;
       keyHealth(targetIdentity);
       if (target) void options.journal?.mark("key_connected");
@@ -272,7 +284,7 @@ export function createAssistant(options: Options) {
       const path = join(options.directory, `${id}.sqlite`);
       let sessions: AssistantSession[];
       try {
-        sessions = await readHistory(path);
+        sessions = await readHistory(path, known);
       } catch {
         return {
           ok: false,
@@ -364,10 +376,10 @@ export function createAssistant(options: Options) {
         active = context;
         let replied = false;
         try {
-          const onChunk = (chunk: string) => {
+          const onChunk = chatDeltaFilter(known, (chunk) => {
             if (!context.signal?.aborted && request.turnId)
               onDelta?.({ turnId: request.turnId, text: chunk });
-          };
+          });
           const reply = options.complete
             ? await options.complete(
                 messages,
@@ -384,19 +396,27 @@ export function createAssistant(options: Options) {
                 options.fetch,
               );
           context.signal?.throwIfAborted();
+          onChunk("", true);
           replied = true;
           health = { state: "ok", at: now().toISOString() };
           void options.journal?.mark("first_chat_reply");
           const updated: AssistantSession = {
             id: request.id,
             title: existing?.title ?? text.slice(0, 80),
-            messages: [...messages, { role: "assistant", content: reply }],
+            messages: [
+              ...messages,
+              {
+                role: "assistant",
+                content: redactChatText(reply, known).slice(0, 32000),
+              },
+            ],
           };
           const saved = await saveTurn(
             path,
             updated,
             existing?.messages.length ?? 0,
             context.signal,
+            known,
           );
           if (!saved)
             return {

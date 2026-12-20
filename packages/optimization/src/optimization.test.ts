@@ -580,6 +580,24 @@ describe("bounds against a misbehaving worker", () => {
     created_at: "2026-01-01T00:00:00.000Z",
   });
 
+  test("scrubs stderr, worker log events and worker failures before retaining them", async () => {
+    const outcome = await runGepaWorker({
+      launcher: fakeLauncher("redaction"),
+      context,
+      start: start(),
+      budget,
+      backend: createFixtureScoringBackend({ score: constantScore(0.5) }),
+      reflection: createScriptedReflectionResponder(() => REFLECTION_TEXT),
+      hardMetricCalls: 100,
+      maxReflectionTokens: 512,
+      estimatedUsdPerMetricCall: null,
+      candidateMeta: meta,
+    });
+    expect(outcome.worker.log_tail.join(" ")).toContain("starting");
+    expect(outcome.worker.log_tail.join(" ")).toContain("diagnostic");
+    expect(JSON.stringify(outcome)).not.toContain("synthetic-canary");
+  });
+
   test("kills a stalled worker at the deadline", async () => {
     const backend = createFixtureScoringBackend({ score: constantScore(0.5) });
     const began = Date.now();

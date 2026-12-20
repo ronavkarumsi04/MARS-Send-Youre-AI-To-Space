@@ -7,7 +7,7 @@ import {
   type BrowserWorkerContext,
   type BrowserWorkerInput,
 } from "@mars/browser";
-import type { ArtifactRef } from "@mars/contracts";
+import { type ArtifactRef, redactData } from "@mars/contracts";
 import {
   estimateTokens,
   type FetchLike,
@@ -151,7 +151,9 @@ export function createBrowserWorker(
       throw new Error("Browser request deadline is not a valid timestamp.");
     const { signal } = context;
     const log = (event: string, detail: BrowserWorkerLogEvent["detail"] = {}) =>
-      options.log?.({ event, request_id: input.request_id, detail });
+      options.log?.(
+        redactData({ event, request_id: input.request_id, detail }),
+      );
     const remainingMs = () =>
       Math.max(1, deadlineMs - config.deadline_margin_ms - now());
     const guardedFetch = createGuardedBrowserFetch({

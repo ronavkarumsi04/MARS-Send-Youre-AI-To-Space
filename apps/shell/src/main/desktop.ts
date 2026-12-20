@@ -1120,6 +1120,9 @@ export async function createDesktop(
       return {
         workspace: source,
         key: activeProvider?.key,
+        privateValues: Object.values(providerKeys).filter(
+          (key): key is string => !!key,
+        ),
         provider: activeProvider,
         configuredProviders,
         signal: chatLifetime.signal,

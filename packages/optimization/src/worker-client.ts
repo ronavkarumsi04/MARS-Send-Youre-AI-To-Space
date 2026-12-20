@@ -5,7 +5,11 @@ import type {
   ScoringRequest,
   ScoringResult,
 } from "@mars/contracts";
-import { ScoringResultSchema } from "@mars/contracts";
+import {
+  redactSecrets,
+  ScoringResultSchema,
+  secretValues,
+} from "@mars/contracts";
 import { candidateId } from "./canonical";
 import { OptimizationError } from "./errors";
 import {
@@ -253,8 +257,9 @@ export async function runGepaWorker(
     exit_code: null,
     log_tail: [],
   };
+  const known = secretValues(globalThis.process.env);
   const log = (message: string) => {
-    worker.log_tail.push(message.slice(0, 2000));
+    worker.log_tail.push(redactSecrets(message, known).slice(0, 2000));
     if (worker.log_tail.length > LOG_TAIL) worker.log_tail.shift();
   };
 
@@ -269,7 +274,7 @@ export async function runGepaWorker(
   const stop = (reason: StopReason, detail?: string) => {
     if (state.reason !== null) return;
     state.reason = reason;
-    if (detail) error = detail;
+    if (detail) error = redactSecrets(detail, known);
     inflight.abort(new Error(reason));
     process.kill();
   };
@@ -520,7 +525,7 @@ export async function runGepaWorker(
       } catch {
         stop(
           "protocol_error",
-          `worker emitted non-JSON output: ${line.slice(0, 200)}`,
+          `worker emitted non-JSON output: ${redactSecrets(line, known).slice(0, 200)}`,
         );
         break;
       }
@@ -528,7 +533,7 @@ export async function runGepaWorker(
       if (!parsed.success) {
         stop(
           "protocol_error",
-          `worker emitted an unknown message: ${line.slice(0, 200)}`,
+          `worker emitted an unknown message: ${redactSecrets(line, known).slice(0, 200)}`,
         );
         break;
       }

@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { chmod, mkdir, open } from "node:fs/promises";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { redactData } from "@mars/contracts";
+import { redactChatText } from "../gen-ui/redaction";
 import {
   type AssistantSession,
   AssistantSessionSchema,
@@ -42,7 +44,27 @@ function withParents(db: DatabaseSync, sessions: AssistantSession[]) {
   return sessions;
 }
 
-export async function readHistory(path: string): Promise<AssistantSession[]> {
+function cleanSession(
+  session: AssistantSession,
+  known: readonly string[],
+): AssistantSession {
+  return {
+    ...session,
+    title: redactChatText(session.title, known).slice(0, 100),
+    messages: session.messages.map((message) => ({
+      ...message,
+      content: redactChatText(message.content, known).slice(0, 32000),
+      ...(message.interaction
+        ? { interaction: redactData(message.interaction, known) }
+        : {}),
+    })),
+  };
+}
+
+export async function readHistory(
+  path: string,
+  known: readonly string[] = [],
+): Promise<AssistantSession[]> {
   try {
     await (await open(path, "r")).close();
   } catch (error) {
@@ -55,7 +77,10 @@ export async function readHistory(path: string): Promise<AssistantSession[]> {
     db.exec("PRAGMA busy_timeout=2000; BEGIN");
     // A second instance may have just created the database for its first send.
     if (!hasTable(db, "chats")) return [];
-    return withParents(db, list(db));
+    return withParents(
+      db,
+      list(db).map((session) => cleanSession(session, known)),
+    );
   } finally {
     db.close();
   }
@@ -75,11 +100,14 @@ function putChat(
 /** Commit one complete turn only if its input history is still current. */
 export async function saveTurn(
   path: string,
-  updated: AssistantSession,
+  turn: AssistantSession,
   previousLength: number,
   signal?: AbortSignal,
+  known: readonly string[] = [],
 ) {
-  return writeHistory(path, signal, (db, fresh) => {
+  const updated = cleanSession(turn, known);
+  return writeHistory(path, signal, (db, rows) => {
+    const fresh = rows.map((session) => cleanSession(session, known));
     const previous = fresh.find((chat) => chat.id === updated.id);
     if (
       (previous?.messages.length ?? 0) !== previousLength ||
@@ -90,10 +118,24 @@ export async function saveTurn(
     ) {
       return null;
     }
-    const saved = putChat(db, updated);
+    // Existing messages are an immutable sync prefix. Compare and return
+    // sanitized views, but append only the new, scrubbed turn to that prefix.
+    const original = rows.find((chat) => chat.id === updated.id);
+    putChat(
+      db,
+      original
+        ? {
+            ...updated,
+            messages: [
+              ...original.messages,
+              ...updated.messages.slice(previousLength),
+            ],
+          }
+        : updated,
+    );
     return withParents(db, [
-      saved,
-      ...fresh.filter((chat) => chat.id !== saved.id),
+      updated,
+      ...fresh.filter((chat) => chat.id !== updated.id),
     ]);
   });
 }

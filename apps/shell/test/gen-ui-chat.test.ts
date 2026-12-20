@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { chatDeltaFilter, redactChatText } from "../src/gen-ui/redaction";
 import { createAssistant } from "../src/main/assistant";
 import { createController } from "../src/renderer/controller";
 import type {
@@ -21,6 +22,104 @@ const decision = {
   messageIndex: 1,
   action: { componentId: "d1", event: "accept" as const, payload: null },
 };
+
+test("ordinary punctuation does not stall a streaming answer", () => {
+  const deltas: string[] = [];
+  const send = chatDeltaFilter([], (text) => deltas.push(text));
+  send("Review: x = 3. ");
+  expect(deltas.join("")).toBe("Review: x = 3. ");
+});
+
+test("credential contexts survive arbitrary delta cuts, including whitespace and escaped JSON", () => {
+  for (const value of [
+    "hello token = opaque-canary\n",
+    "hello X-API-Key: opaque-canary\n",
+    "hello OPENAI_API_KEY = opaque-canary\n",
+    "hello --token opaque-canary\n",
+    "hello API key: opaque-canary\n",
+    "**Password**: not required opaque-canary\n",
+    "Password: not set-opaque-canary\n",
+    "Password: example, opaque-canary\n",
+    "Password: example;opaque-canary\n",
+    "Password: example}opaque-canary\n",
+    "Password: example} opaque-canary\n",
+    "`Password: example} opaque-canary`\n",
+    "Password: example},{opaque-canary\n",
+    "Password: example,word=opaque-canary\n",
+    "Password: example;word:opaque-canary\n",
+    'Password: example token="opaque-canary"\n',
+    "Password: example API key: opaque-canary\n",
+    "Password: example **API key:** opaque-canary\n",
+    '**Password:** "hello opaque-canary"\n',
+    "**API key:** `opaque-canary`\n",
+    "**API key**: `opaque-canary`\n",
+    "hello Bearer opaque-canary\n",
+    'Cookie: id="opaque-canary"; other=opaque-canary\n',
+    "Cookie: first=test;\r\n\tsecond=opaque-canary\n",
+    "Password: -----BEGIN PRIVATE KEY-----\nopaque-canary\n-----END PRIVATE KEY-----\n",
+    'hello {"api\\u005fkey":"opaque-canary"}\n',
+    "hello -----BEGIN PRIVATE KEY-----\nopaque-canary\n-----END PRIVATE KEY-----\n",
+    "-----BEGIN PRIVATE KEY-----\n</gen-ui>\nopaque-canary\n-----END PRIVATE KEY-----\n",
+  ]) {
+    const deltas: string[] = [];
+    const send = chatDeltaFilter([], (text) => deltas.push(text));
+    for (const ch of value) send(ch);
+    send("", true);
+    expect(deltas.join("")).not.toContain("opaque-canary");
+    expect(deltas.join("")).toBe(redactChatText(value));
+  }
+});
+
+test("split key echoes never reach chat deltas, persisted history or replay", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "mars-secret-chat-"));
+  const key = "opaque-fixture-canary";
+  const reply =
+    "ok " +
+    key +
+    '\n<gen-ui name="Bad">{"refresh_token":"other-canary"}</gen-ui>';
+  const chat = createAssistant({
+    directory,
+    context: () => ({ workspace: "project", key }),
+    complete: async (_messages, _key, _signal, emit) => {
+      for (const c of reply) emit?.(c);
+      return reply;
+    },
+  });
+  const chunks: string[] = [];
+  try {
+    const request = {
+      action: "send",
+      workspace,
+      seenMessages: 0,
+      id: randomUUID(),
+      turnId: randomUUID(),
+      consent: true,
+    };
+    const result = await chat.call({ ...request, text: "question" }, (d) =>
+      chunks.push(d.text),
+    );
+    expect(result.ok).toBe(true);
+    expect(chunks.join("")).toContain("ok");
+    for (const source of [
+      chunks.join(""),
+      JSON.stringify(result),
+      JSON.stringify(await chat.call({ action: "load" })),
+      await Bun.file(join(directory, workspace + ".sqlite")).text(),
+    ]) {
+      expect(source.includes(key)).toBe(false);
+      expect(source.includes("other-canary")).toBe(false);
+    }
+    for (const text of [
+      "Bearer other-canary",
+      "Password: not required other-canary",
+    ]) {
+      const rejected = await chat.call({ ...request, id: randomUUID(), text });
+      expect(rejected.ok).toBe(false);
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 test("the real provider path requests SSE, includes schemas and relays bounded deltas", async () => {
   const directory = await mkdtemp(join(tmpdir(), "mars-gen-stream-"));

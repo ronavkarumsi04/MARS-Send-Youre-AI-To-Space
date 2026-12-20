@@ -30,6 +30,17 @@ const start = JSON.parse(await next()) as {
   validation: { instance_id: string }[];
   budget: unknown;
 };
+if (mode === "redaction") {
+  console.error("diagnostic refresh_token=synthetic-canary");
+  out({ type: "log", message: "starting Bearer synthetic-canary" });
+  out({
+    type: "error",
+    code: "gepa_error",
+    message: '{"apiKey":"synthetic-canary"}',
+  });
+  await forever();
+}
+
 if (mode === "stall") await forever();
 if (mode === "garbage") {
   process.stdout.write("this is not json\n");

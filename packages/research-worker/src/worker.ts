@@ -1,4 +1,4 @@
-import type { ArtifactRef } from "@mars/contracts";
+import { type ArtifactRef, redactData } from "@mars/contracts";
 import {
   type FindingProposal,
   ResearchError,
@@ -282,7 +282,9 @@ export function createResearchWorker(
     const fingerprints = new Set<string>();
     const learnings: Learning[] = [];
     const log = (event: string, detail: WorkerLogEvent["detail"] = {}) =>
-      options.log?.({ event, request_id: input.request_id, detail });
+      options.log?.(
+        redactData({ event, request_id: input.request_id, detail }),
+      );
 
     const allowHost = (hostname: string) =>
       hostAllowed(hostname, config.allow_hosts, config.deny_hosts);

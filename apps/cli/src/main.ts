@@ -31,13 +31,14 @@ async function runModels(args: string[]): Promise<void> {
     return;
   }
   const registry = await loadModelRegistry({ trustProjectConfig });
+  const clean = registry.outputRedactor();
   if (registry.ignoredProjectConfig) {
     console.error(
-      `Ignoring untrusted project model config at ${registry.ignoredProjectConfig}; pass --trust-project or set MARS_TRUST_PROJECT_CONFIG=1 to load it.`,
+      `Ignoring untrusted project model config at ${clean(registry.ignoredProjectConfig)}; pass --trust-project or set MARS_TRUST_PROJECT_CONFIG=1 to load it.`,
     );
   }
   for (const notice of registry.notices) {
-    console.error(`Notice: ${notice}`);
+    console.error(`Notice: ${clean(notice)}`);
   }
   if (subcommand === "list") {
     const { values } = parseArgs({
@@ -57,7 +58,7 @@ async function runModels(args: string[]): Promise<void> {
         (!values.free || model.pricing.free) &&
         (!values.available || availableProviders.has(model.providerId)),
     );
-    console.log(JSON.stringify(models, null, 2));
+    console.log(JSON.stringify(clean(models), null, 2));
     return;
   }
   if (subcommand === "providers") {
@@ -71,7 +72,7 @@ async function runModels(args: string[]): Promise<void> {
       ...(provider.freeTier ? { freeTier: provider.freeTier } : {}),
       ...(provider.docsUrl ? { docsUrl: provider.docsUrl } : {}),
     }));
-    console.log(JSON.stringify(providers, null, 2));
+    console.log(JSON.stringify(clean(providers), null, 2));
     return;
   }
   if (subcommand === "add-provider") {
@@ -105,7 +106,7 @@ async function runModels(args: string[]): Promise<void> {
     await registry.addProvider(provider, { force: values.force === true });
     console.log(
       JSON.stringify(
-        { added: provider.id, file: registry.userFilePath },
+        clean({ added: provider.id, file: registry.userFilePath }),
         null,
         2,
       ),
@@ -151,7 +152,11 @@ async function runModels(args: string[]): Promise<void> {
     };
     await registry.addModel(model, { force: values.force === true });
     console.log(
-      JSON.stringify({ added: model.id, file: registry.userFilePath }, null, 2),
+      JSON.stringify(
+        clean({ added: model.id, file: registry.userFilePath }),
+        null,
+        2,
+      ),
     );
     return;
   }
@@ -182,7 +187,7 @@ async function runModels(args: string[]): Promise<void> {
         knownModels.add(model.id);
       }
     }
-    console.log(JSON.stringify(models, null, 2));
+    console.log(JSON.stringify(clean(models), null, 2));
     return;
   }
   if (subcommand === "test") {
@@ -218,7 +223,7 @@ async function runModels(args: string[]): Promise<void> {
       },
       { model: modelId },
     );
-    console.log(JSON.stringify(response, null, 2));
+    console.log(JSON.stringify(clean(response), null, 2));
     return;
   }
   throw new Error(`Unknown models command "${subcommand}".`);

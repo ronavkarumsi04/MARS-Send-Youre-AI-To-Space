@@ -1,4 +1,4 @@
-import type { Task } from "@mars/contracts";
+import { redactSecrets, type Task } from "@mars/contracts";
 import { h, type ShellDocument } from "../renderer/dom";
 
 type LocalTask = Pick<Task, "task_id" | "status" | "revision" | "request"> & {
@@ -52,7 +52,7 @@ export function renderWorkbenchCard(
       "aria-label": title,
     },
     h(doc, "span", { class: "gen-label" }, title),
-    h(doc, "h3", {}, task.request.slice(0, 200)),
+    h(doc, "h3", {}, redactSecrets(task.request).slice(0, 200)),
     h(
       doc,
       "div",
@@ -78,7 +78,7 @@ export function renderWorkbenchCard(
                 doc,
                 "li",
                 {},
-                h(doc, "span", {}, artifact.media_type),
+                h(doc, "span", {}, redactSecrets(artifact.media_type)),
                 h(
                   doc,
                   "span",

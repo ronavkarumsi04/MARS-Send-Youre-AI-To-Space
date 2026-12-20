@@ -107,6 +107,56 @@ function harness() {
   return { renderer, root, one, all, sent };
 }
 
+test("Gen UI scrubs streamed Markdown, decoded cards and malformed raw fallbacks", () => {
+  const { renderer, root } = harness();
+  const secret = "synthetic-canary";
+  const text = [
+    "Authorization: Bearer " + secret,
+    block("DiffViewer", "safe", {
+      file: "ok.ts",
+      diff: "+api_key=" + secret,
+    }).replace("api_key", "api\\u005fkey"),
+    '<gen-ui name="Bad">{"token":"' + secret + '"}</gen-ui>',
+    "after",
+  ].join("\n");
+  for (const c of text) {
+    renderer.append(c);
+    expect(root.textContent.includes(secret)).toBe(false);
+  }
+  renderer.append("", true);
+  expect(root.textContent).not.toContain(secret);
+  expect(root.textContent).toContain("ok.ts");
+  expect(root.textContent).toContain("View Raw Data");
+  expect(root.textContent).toContain("after");
+});
+
+test("quoted credentials in a diff keep the card interactive", () => {
+  const { renderer, root } = harness();
+  const diff = '+password = "example-canary"\n+keep';
+  renderer.append(block("DiffViewer", "quoted", { file: "ok.ts", diff }), true);
+  expect(root.textContent).not.toContain("example-canary");
+  expect(root.textContent).toContain("keep");
+  expect(root.textContent).toContain("Accept");
+  expect(root.textContent).not.toContain("View Raw Data");
+});
+
+test("unquoted credentials in a diff preserve escaped line and quote boundaries", () => {
+  for (const diff of [
+    '+password: example-canary"\n+keep',
+    "+password: example-canary\n+keep",
+  ]) {
+    const { renderer, root } = harness();
+    renderer.append(
+      block("DiffViewer", "plain", { file: "ok.ts", diff }),
+      true,
+    );
+    expect(root.textContent).not.toContain("example-canary");
+    expect(root.textContent).toContain("keep");
+    expect(root.textContent).toContain("Accept");
+    expect(root.textContent).not.toContain("View Raw Data");
+  }
+});
+
 test("streams Markdown and multiple inline cards at arbitrary token boundaries", () => {
   const { renderer, root, one, all } = harness();
   const parts = [

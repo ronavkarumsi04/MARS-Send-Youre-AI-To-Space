@@ -1,3 +1,4 @@
+import { redactData, secretValues } from "@mars/contracts";
 import { type FetchLike, type OmniRouteProbe, probeOmniRoute } from "./health";
 import { OMNIROUTE_PIN } from "./pin";
 import {
@@ -123,7 +124,11 @@ export function createOmniRouteProcess(
   const spawn = options.spawn ?? spawnWithBun;
   const run = options.run ?? runWithBun;
   const env = options.env ?? process.env;
-  const log = options.log ?? (() => {});
+  const known = secretValues(env);
+  const key = env[options.apiKeyEnv ?? OMNIROUTE_API_KEY_ENV];
+  if (key) known.push(key);
+  const log = (event: OmniRouteProcessEvent) =>
+    options.log?.(redactData(event, known));
   let child: SpawnedProcess | undefined;
   let attached = false;
   let running = false;
