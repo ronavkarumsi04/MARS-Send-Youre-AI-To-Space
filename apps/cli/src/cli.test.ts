@@ -32,7 +32,6 @@ test("CLI rejects unknown commands with a usage error", async () => {
   ]);
   expect(exit).toBe(2);
   expect(output).toBe("");
-  expect(errors).toContain(
-    "<doctor|smoke|models|serve|parallel|session|render|commands|vault|mcp|memory|skills|team|evolution|datasets|specialists|bench>",
-  );
+  expect(errors).toContain('Unknown command "unknown"');
+  expect(errors).toContain("mars --help");
 }, 30_000);

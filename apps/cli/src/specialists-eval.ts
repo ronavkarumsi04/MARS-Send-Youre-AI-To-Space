@@ -1,21 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { parseArgs } from "node:util";
 import type { JobRef, RequestContext } from "@mars/contracts";
 import {
   createHeldOutGuard,
   type HeldOutSplit,
   parseHeldOutSplit,
 } from "@mars/datasets";
-import {
-  createHmacReportSigner,
-  createServingArmEvaluator,
-  createSpecialistComparisonService,
-  type HeldOutGuard,
-  type SpecialistComparisonVerdict,
-  subjectResolverFromRegistry,
-  verdictSinkFromRegistry,
+import type {
+  HeldOutGuard,
+  SpecialistComparisonVerdict,
 } from "@mars/evaluation";
 import { loadModelRegistry } from "@mars/providers";
 import {
@@ -33,20 +27,11 @@ import {
   type SpecialistRegistry,
 } from "@mars/specialists";
 import { z } from "zod";
+import { parseArgs } from "./cli-args";
 import { CliUsageError } from "./cli-errors";
+import { SPECIALISTS_EVAL_USAGE } from "./usage";
 import { attachVllm } from "./vllm";
-
-export const SPECIALISTS_EVAL_USAGE = [
-  "Usage: mars specialists evaluate --specialist ID@REVISION --held-out FILE",
-  "         --model-key-env NAME --serving URL",
-  "         --registry DIR --trust FILE --signing-key-id ID --vllm-profile FILE --expectations FILE --project ID",
-  "         [--owner ID] [--max-tokens N] [--max-duration-ms N] [--prompt-optimized FILE]",
-  "  Trust secrets are UTF-8. Temperature is zero; the matched job seed is forwarded to serving (best effort).",
-  "  Self-hosted cost is zero; without --prompt-optimized both baseline prompts are identical.",
-  "  Runs the candidate adapter against base on a held-out split (mars.held-out-split/v1)",
-  "  under matched budget and seed, then records the verdict with the registry.",
-  "  Refuses without a model key in NAME or reachable serving at URL.",
-].join("\n");
+export { SPECIALISTS_EVAL_USAGE };
 
 export type SpecialistsEvalRefusalCode =
   | "usage"
@@ -57,6 +42,7 @@ export type SpecialistsEvalRefusalCode =
   | "live_evaluation_unavailable"
   | "trust_invalid"
   | "expectations_invalid"
+  | "prompt_unreadable"
   | "candidate_not_served"
   | "profile_mismatch"
   | "evaluation_refused";
@@ -66,8 +52,9 @@ export class SpecialistsEvalRefusal extends CliUsageError {
   constructor(
     readonly code: SpecialistsEvalRefusalCode,
     message: string,
+    exitCode: 1 | 2 = code === "usage" || code === "serving_missing" ? 2 : 1,
   ) {
-    super(`mars specialists evaluate refused (${code}): ${message}`);
+    super(`mars specialists evaluate refused (${code}): ${message}`, exitCode);
   }
 }
 
@@ -178,18 +165,26 @@ export async function runSpecialistsEvaluate(
         "prompt-optimized": { type: "string" },
       },
     }));
-  } catch {
-    throw new SpecialistsEvalRefusal("usage", SPECIALISTS_EVAL_USAGE);
+  } catch (error) {
+    if (error instanceof CliUsageError)
+      throw new SpecialistsEvalRefusal("usage", error.message);
+    throw error;
   }
   const ref = typeof values.specialist === "string" ? values.specialist : "";
   const at = ref.lastIndexOf("@");
   if (
     at <= 0 ||
     at === ref.length - 1 ||
-    typeof values["held-out"] !== "string"
+    typeof values["held-out"] !== "string" ||
+    !values["held-out"]
   ) {
-    throw new SpecialistsEvalRefusal("usage", SPECIALISTS_EVAL_USAGE);
+    throw new SpecialistsEvalRefusal(
+      "usage",
+      "pass --specialist ID@REVISION and --held-out FILE.",
+    );
   }
+  if (values["prompt-optimized"] === "")
+    throw new SpecialistsEvalRefusal("usage", "pass --prompt-optimized FILE.");
   const id = ref.slice(0, at);
   const revision = ref.slice(at + 1);
   const heldOutFile = values["held-out"];
@@ -210,6 +205,7 @@ export async function runSpecialistsEvaluate(
     throw new SpecialistsEvalRefusal(
       "model_key_missing",
       "pass --model-key-env NAME naming the environment variable that holds the model key",
+      2,
     );
   }
   if (!env[keyEnv]) {
@@ -397,7 +393,7 @@ async function openServingEvaluation(
       optimized = await readFile(values["prompt-optimized"], "utf8");
     } catch {
       throw new SpecialistsEvalRefusal(
-        "usage",
+        "prompt_unreadable",
         "--prompt-optimized must be readable",
       );
     }
@@ -431,6 +427,13 @@ async function openServingEvaluation(
   });
   const artifacts = createFileArtifactStore(resolve(root, "artifacts"));
   let registry: SpecialistRegistry;
+  const {
+    createHmacReportSigner,
+    createServingArmEvaluator,
+    createSpecialistComparisonService,
+    subjectResolverFromRegistry,
+    verdictSinkFromRegistry,
+  } = await import("@mars/evaluation");
   const service = createSpecialistComparisonService({
     stateDir: resolve(root, "evaluations"),
     artifacts,

@@ -55,6 +55,7 @@ async function withTerminal<T>(
   if (!ask && !stdin.isTTY)
     throw new CliUsageError(
       "Open a terminal and run this command again. Nothing has been started.",
+      1,
     );
   const reader = ask
     ? undefined
@@ -63,6 +64,7 @@ async function withTerminal<T>(
   if (!question)
     throw new CliUsageError(
       "A terminal is required. Nothing has been started.",
+      1,
     );
   try {
     return await run(question);
@@ -77,7 +79,7 @@ async function confirmDiscovery(ask: Ask) {
       .trim()
       .toLowerCase() !== "yes"
   )
-    throw new CliUsageError("Canceled. Your server remains paused.");
+    throw new CliUsageError("Canceled. Your server remains paused.", 1);
 }
 
 export const confirmMigrationRefresh = (ask?: Ask) =>

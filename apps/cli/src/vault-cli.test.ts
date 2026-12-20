@@ -159,8 +159,8 @@ test("mars vault export/status/import run against a temp state dir and only crea
     }
 
     const usage = await run(["bogus"]);
-    expect(usage.exit).toBe(1);
-    expect(usage.stderr).toContain("Usage: mars vault");
+    expect(usage.exit).toBe(2);
+    expect(usage.stderr).toContain("mars vault --help");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

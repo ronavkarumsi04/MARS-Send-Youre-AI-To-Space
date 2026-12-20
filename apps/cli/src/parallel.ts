@@ -1,15 +1,8 @@
 import { resolve } from "node:path";
-import { parseArgs } from "node:util";
-import { loadModelRegistry } from "@mars/providers";
-import { type ParallelOptions, runParallelTasks } from "@mars/workbench";
+import type { ParallelOptions } from "@mars/workbench";
+import { parseArgs } from "./cli-args";
 import { CliUsageError } from "./cli-errors";
-
-const USAGE = [
-  'Usage: mars parallel --task "request" --model ID --model ID [--source DIR] [--jobs N] --approve-read [--approve-write]',
-  "Run 2–8 free, tool-capable models against the same committed HEAD. Repeat an ID for multiple attempts.",
-  "Approvals apply to all candidates. No command execution, verification or merge. Ctrl-C cancels the batch.",
-  "Prints unverified answers and diffs as JSON. --jobs defaults to 2 (1–4).",
-].join("\n");
+import { PARALLEL_USAGE as USAGE } from "./usage";
 
 export async function runParallel(
   args: string[],
@@ -35,23 +28,33 @@ export async function runParallel(
     out(USAGE);
     return 0;
   }
+  if (!values["approve-read"])
+    throw new CliUsageError(
+      `Reading the repository requires --approve-read.\n${USAGE}`,
+    );
+  if (!values.task?.trim() || values.task.length > 16000)
+    throw new CliUsageError(
+      "--task requires a request of 1 to 16000 characters.",
+    );
   if (
-    !values["approve-read"] ||
-    !values.task?.trim() ||
-    values.task.length > 16000 ||
     !values.model ||
     values.model.length < 2 ||
     values.model.length > 8 ||
-    values.model.some((id) => !id.trim()) ||
-    !/^[1-4]$/.test(values.jobs)
+    values.model.some((id) => !id.trim())
   )
-    throw new CliUsageError(USAGE);
+    throw new CliUsageError("Repeat --model ID for 2 to 8 candidates.");
+  if (!/^[1-4]$/.test(values.jobs))
+    throw new CliUsageError("--jobs must be an integer between 1 and 4.");
 
   const controller = new AbortController();
   const cancel = () => controller.abort();
   process.on("SIGINT", cancel);
   process.on("SIGTERM", cancel);
   try {
+    const [{ runParallelTasks }, { loadModelRegistry }] = await Promise.all([
+      import("@mars/workbench"),
+      import("@mars/providers"),
+    ]);
     const result = await runParallelTasks({
       sourceRoot: resolve(values.source ?? process.cwd()),
       request: values.task,

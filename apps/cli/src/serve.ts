@@ -1,6 +1,5 @@
 import { accessSync, constants, statSync } from "node:fs";
 import { basename, isAbsolute, resolve } from "node:path";
-import { parseArgs } from "node:util";
 import { createPlaywrightEngine } from "@mars/browser-worker";
 import { applyPatch, discoverInstructions } from "@mars/codex-tools";
 import { registerRuntimeCleanup } from "@mars/execution";
@@ -26,17 +25,13 @@ import {
   type WorkbenchResearchOptions,
 } from "@mars/workbench";
 import { remoteWorkspaceFromFlags } from "@mars/workspaces-remote";
+import { parseArgs } from "./cli-args";
 import { ServeUsageError } from "./cli-errors";
 import { openRuntimeMcp } from "./mcp";
 import { omnirouteFromFlags } from "./omniroute";
-import {
-  VLLM_SERVE_HELP,
-  VLLM_SERVE_USAGE,
-  type VllmServeFlags,
-  vllmServeRegistry,
-} from "./vllm";
+import { SERVE_USAGE } from "./usage";
+import { type VllmServeFlags, vllmServeRegistry } from "./vllm";
 import { resolveWorkbenchLocation } from "./workbench-location";
-
 export { ServeUsageError };
 
 export function specialistsFromFlags(flags: {
@@ -214,6 +209,7 @@ export function researchFromFlags(
     if (!apiKey)
       throw new ServeUsageError(
         `Research search provider "${flags.search}" needs the ${apiKeyEnv} environment variable; it is not set.`,
+        1,
       );
     search =
       flags.search === "brave"
@@ -295,30 +291,14 @@ export async function runServer(
     },
   });
   if (values.help) {
-    console.log(
-      [
-        `Usage: mars serve [--source DIR] [--state PRIVATE_DIR] [--port ${DEFAULT_WORKBENCH_PORT}] [--owner ID] [--project ID] [--image REPO@sha256:DIGEST] [--checks HOST_CHECKS.json] [--trust-project] [--no-conventions]`,
-        "                  [--mcp-state-dir PRIVATE_DIR]",
-        "                  [--research-search brave|searxng|tavily] [--research-api-key-env NAME] [--research-searxng-url URL] [--research-model ID] [--research-deny-host PATTERN]... [--browser-chromium PATH] [--browser-deny-host PATTERN]... [--browser-allow-input] [--graphify ARG]... [--graphify-os-wrapper]",
-        "                  [--omniroute] [--omniroute-url http://localhost:20128] [--omniroute-start] [--omniroute-allow web-session|browser-session|caution|ambiguous|unknown]...",
-        ...VLLM_SERVE_USAGE,
-        "                  [--specialists-registry DIR --specialists-trust FILE --specialists-domain AREA/KIND] [--specialists-complexity light|medium|heavy]",
-        "                  [--edit-format-evidence DIR [--edit-format-repository NAME] [--edit-format-key-env NAME --edit-format-key-id ID]]",
-        "--edit-format-evidence loads `mars bench edit-formats` reports (report.json files; digest re-derived, HMAC checked when a key is given); each launch uses the best verified edit format for its model on this repository (default: the --source directory name), else the static default, and records the decision as task evidence. Simulated reports never decide.",
-        "Specialists route per step with paid consent disabled. Trust secrets are UTF-8 environment values. Adapters fail closed to baseline unless --vllm and --vllm-profile attest the loaded adapter.",
-        "                  [--workspace-provider local|remote] [--agent-server URL] [--agent-server-key-env MARS_AGENT_SERVER_API_KEY] [--agent-server-root /workspace/mars] [--agent-server-allow-insecure-http]",
-        "--workspace-provider remote runs workspace shell/files/artifacts on a pinned OpenHands Agent Server (1.59.0) at --agent-server; planning and model calls stay in MARS. The session key is read from the named environment variable and never printed. A remote server interface is not an OS isolation guarantee: commands run with the Agent Server process's privileges on its host. Live remote acceptance is unverified.",
-        "Without a pre-pulled digest-pinned image, command execution is disabled. No model request is made at startup. Connection credentials are written only to the private connection file.",
-        "Code knowledge graph tools (mars_graph_build, mars_graph_query) are offered only with --graphify ARG (repeatable; the argv prefix of the pinned graphify 0.9.101 executable from a uv/venv install, optionally behind an OS sandbox such as bwrap, then pass --graphify-os-wrapper). Confinement without a wrapper is process-level only (argv, env allowlist, offline flags); the graph is a derived, rebuildable artifact.",
-        "Repository conventions are read once from --source at startup: skill folders (skills/, .claude/skills, .codex/skills, .agents/skills) and slash commands (.mars/commands, .claude/commands) always; AGENTS.md/AGENTS.override.md/CLAUDE.md instruction files and .mars/hooks.json only with --trust-project. Hook commands run only through the sandboxed execute path with execute approval. --no-conventions disables all of it, including mars_apply_patch.",
-        "Background research runs only with --research-search. The search credential is read from BRAVE_SEARCH_API_KEY / TAVILY_API_KEY (or --research-api-key-env NAME) at startup and never stored; the worker uses the free default model unless --research-model names another free model. Live research is unverified.",
-        "Background browser tasks (mars_browse, mars_browse_result) run only with --browser-chromium PATH (a local Chromium/Chrome executable driven through playwright-core). Browsing is read-only unless --browser-allow-input grants typing and key presses, every request passes the MARS egress guard (no private addresses, no credentials in URLs), and the planner is the free default model. Live browsing is unverified.",
-        "--omniroute adds a self-hosted OmniRoute gateway as the `omniroute` provider target (attach to a running instance; --omniroute-start spawns the pinned omniroute CLI on 127.0.0.1). Only free, non-excluded catalog models route; MARS keeps policy and sends its paid-consent state. OMNIROUTE_API_KEY (OmniRoute's own key) is read by name; upstream credentials stay in OmniRoute. Live OmniRoute use is unverified.",
-        VLLM_SERVE_HELP,
-      ].join("\n"),
-    );
+    console.log(SERVE_USAGE);
     return;
   }
+  if (
+    values.port !== undefined &&
+    (!/^\d+$/.test(values.port) || Number(values.port) > 65535)
+  )
+    throw new ServeUsageError("--port must be an integer between 0 and 65535.");
   const specialistFlags = specialistsFromFlags({
     ...(values["specialists-registry"] !== undefined
       ? { registry: values["specialists-registry"] }
@@ -438,7 +418,7 @@ export async function runServer(
               process.env,
             );
           } catch {
-            throw new ServeUsageError("--specialists-trust: trust_invalid");
+            throw new ServeUsageError("--specialists-trust: trust_invalid", 1);
           }
           const registry = createSpecialistRegistry({
             rootDir: resolve(specialistFlags.registry),
@@ -471,7 +451,7 @@ export async function runServer(
           );
         const secret = keyEnv ? process.env[keyEnv] : undefined;
         if (keyEnv && !secret)
-          throw new ServeUsageError("--edit-format-key-env: variable unset");
+          throw new ServeUsageError("--edit-format-key-env: variable unset", 1);
         try {
           const { loadEditFormatEvidence } = await import("./bench");
           return {
@@ -484,7 +464,10 @@ export async function runServer(
             ),
           };
         } catch {
-          throw new ServeUsageError("--edit-format-evidence: report_invalid");
+          throw new ServeUsageError(
+            "--edit-format-evidence: report_invalid",
+            1,
+          );
         }
       })()
     : undefined;

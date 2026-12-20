@@ -1,5 +1,4 @@
 import { join, resolve } from "node:path";
-import { parseArgs } from "node:util";
 import type { RequestContext } from "@mars/contracts";
 import { createMemoryStore } from "@mars/memory";
 import {
@@ -15,16 +14,11 @@ import {
   vaultStatus,
 } from "@mars/memory-vault";
 import { SkillStore } from "@mars/skills";
-import { CliUsageError } from "./cli-errors";
+import { parseArgs } from "./cli-args";
+import { CliUsageError, unknownCommand } from "./cli-errors";
+import { VAULT_USAGE } from "./usage";
 import { resolveWorkbenchLocation } from "./workbench-location";
-
-export const VAULT_USAGE = [
-  "Usage: mars vault <export|import|status> --vault DIR [--state PRIVATE_DIR] [--source DIR] [--owner ID] [--project ID] [--workspace ID] [--graph ARTIFACT.json]... [--actor ID] [--allow-remove] [--strict] [--json]",
-  "  export  mirror curated memory, skills and optional knowledge-graph artifacts into an Obsidian-compatible vault",
-  "  import  turn vault edits into pending proposals (never writes to the memory or skill stores)",
-  "  status  compare the vault manifest with the current store revisions",
-  "  Defaults match mars serve: --owner local, --project project-<sha256(source)>, --state ~/.mars/workbench/<project>.",
-].join("\n");
+export { VAULT_USAGE };
 
 export class VaultUsageError extends CliUsageError {}
 
@@ -32,9 +26,7 @@ const SOURCE = "memory-vault";
 
 function requiredString(value: unknown, name: string): string {
   if (typeof value !== "string" || value.length === 0)
-    throw new VaultUsageError(
-      `Missing required option --${name}.\n${VAULT_USAGE}`,
-    );
+    throw new VaultUsageError(`Missing required option --${name}.`);
   return value;
 }
 
@@ -49,12 +41,12 @@ export async function readGraphArtifactFile(
 ): Promise<VaultGraphArtifact> {
   const source = Bun.file(file);
   if (!(await source.exists()))
-    throw new VaultUsageError(`Cannot read graph artifact "${file}".`);
+    throw new VaultUsageError(`Cannot read graph artifact "${file}".`, 1);
   let raw: unknown;
   try {
     raw = await source.json();
   } catch {
-    throw new VaultUsageError(`Graph artifact "${file}" is not valid JSON.`);
+    throw new VaultUsageError(`Graph artifact "${file}" is not valid JSON.`, 1);
   }
   const candidate =
     raw !== null &&
@@ -69,6 +61,7 @@ export async function readGraphArtifactFile(
   if (!parsed.success)
     throw new VaultUsageError(
       `Graph artifact "${file}" does not match the knowledge-graph schema: ${parsed.error.issues[0]?.message ?? "invalid"}.`,
+      1,
     );
   return parsed.data;
 }
@@ -141,9 +134,7 @@ export async function runVault(args: string[]): Promise<void> {
     subcommand !== "import" &&
     subcommand !== "status"
   )
-    throw new VaultUsageError(
-      `Unknown vault command "${subcommand}".\n${VAULT_USAGE}`,
-    );
+    throw new VaultUsageError(unknownCommand(subcommand, "vault"));
   const { values } = parseArgs({
     args: args.slice(1),
     strict: true,
@@ -167,12 +158,12 @@ export async function runVault(args: string[]): Promise<void> {
     console.log(VAULT_USAGE);
     return;
   }
+  const vaultDir = resolve(requiredString(values.vault, "vault"));
   const { source, project, state } = await resolveWorkbenchLocation({
     source: values.source,
     project: values.project,
     state: values.state,
   });
-  const vaultDir = resolve(requiredString(values.vault, "vault"));
   const memoryRoot = join(state, "memory");
   const skillsRoot = join(state, "skills");
   const ctx: RequestContext = {
@@ -218,7 +209,7 @@ export async function runVault(args: string[]): Promise<void> {
     }
   } catch (error) {
     if (error instanceof VaultError || error instanceof VaultPathError)
-      throw new VaultUsageError(error.message);
+      throw new VaultUsageError(error.message, 1);
     throw error;
   } finally {
     await memory.close();

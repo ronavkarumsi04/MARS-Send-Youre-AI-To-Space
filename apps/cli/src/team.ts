@@ -3,7 +3,6 @@ import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync } from "node:fs";
 import { link, open, rename, unlink } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
-import { parseArgs } from "node:util";
 import { createRemoteRepoMirror, createRepoRegistry } from "@mars/code-refs";
 import { registerRuntimeCleanup } from "@mars/execution";
 import { scanThreat } from "@mars/memory";
@@ -29,7 +28,8 @@ import {
   runTeamAgentRequest,
   type TeamAgentWorker,
 } from "../../../packages/team-agent/src/index";
-import { CliUsageError } from "./cli-errors";
+import { parseArgs } from "./cli-args";
+import { CliUsageError, unknownCommand } from "./cli-errors";
 
 /**
  * `mars team`: the pilot operator entry point for the Team Chat service
@@ -41,24 +41,8 @@ import { CliUsageError } from "./cli-errors";
  * requests for a `@mars/team-agent` worker.
  */
 
-export const TEAM_USAGE = [
-  "Usage: mars team serve --state DIR [--port 7332] [--team ID] (--dev-users a,b,c | --auth-provider token|github|none) [--members a,b,c] [--auth-secret-env VAR] [--auth-issuer ISS] [--auth-audience AUD] [--github-api-url URL] [--github-allowed-ids 101,102] [--repo ID=DIR]... [--remote-repo ID=URL]... [--remote-auth-host HOST] [--repo-access ID=user,user]... [--agent-model ID] [--enable] [--quiet]",
-  "       mars team enable|disable --state DIR",
-  "       mars team stats --state DIR",
-  "       mars team export --state DIR --out FILE [--force]",
-  "       mars team import --state DIR --in FILE",
-  "       mars team revoke --state DIR --user ID [--repo ID]",
-  "       mars team readmit --state DIR --user ID",
-  "       mars team grant --state DIR --user ID --repo ID",
-  "       mars team rotate-tokens --state DIR",
-  "  serve        open the store (pending migrations run first), register local/remote repos, start @MARS worker when --agent-model is set, listen on loopback, write <state>/team-connection.json (0600, no token)",
-  "  enable/disable  flip the server-side team.enabled kill switch (default off; disable never deletes data, open streams are closed)",
-  "  stats        print the redacted counters (team.metrics) and the flag state",
-  "  export/import  JSON snapshot of every durable row (no tokens); import refuses a non-empty store",
-  "  revoke       remove a user's repo access (--repo) or their team membership and dev token (no --repo)",
-  "  rotate-tokens  replace every dev token; clients must re-import the new file",
-  "  Auth providers: token (HS256 verified bearer tokens via MARS_TEAM_AUTH_SECRET), github (GitHub OAuth/PAT via /user), dev (--dev-users offline fallback), or none.",
-].join("\n");
+import { TEAM_USAGE } from "./usage";
+export { TEAM_USAGE };
 
 export class TeamUsageError extends CliUsageError {}
 
@@ -91,7 +75,7 @@ export type DevTokensFile = z.infer<typeof DevTokensFileSchema>;
 
 function stateDir(value: unknown): string {
   if (typeof value !== "string" || value.length === 0)
-    throw new TeamUsageError(`Missing required option --state.\n${TEAM_USAGE}`);
+    throw new TeamUsageError("Missing required option --state.");
   const dir = resolve(value);
   if (existsSync(dir)) {
     const stat = lstatSync(dir);
@@ -143,6 +127,7 @@ async function publishNewExport(
     if ((error as NodeJS.ErrnoException).code === "EEXIST")
       throw new TeamUsageError(
         "export refuses to overwrite an existing file; pass --force.",
+        1,
       );
     throw error;
   }
@@ -355,9 +340,13 @@ export function teamServeOptions(args: string[]): TeamServeOptions | null {
     },
   });
   if (values.help) return null;
-  const state = stateDir(values.state);
   const port = values.port === undefined ? DEFAULT_PORT : Number(values.port);
-  if (!Number.isInteger(port) || port < 0 || port > 65_535)
+  if (
+    (values.port !== undefined && !/^\d+$/.test(values.port)) ||
+    !Number.isInteger(port) ||
+    port < 0 ||
+    port > 65_535
+  )
     throw new TeamUsageError("--port must be an integer between 0 and 65535.");
   const team = teamId(values.team);
   const rawProvider = values["auth-provider"];
@@ -376,7 +365,7 @@ export function teamServeOptions(args: string[]): TeamServeOptions | null {
     );
   if (values["dev-users"] === undefined && rawProvider === undefined)
     throw new TeamUsageError(
-      `Identity is required: --auth-provider token|github|none or --dev-users a,b,c (local dev fallback).\n${TEAM_USAGE}`,
+      "Identity is required: --auth-provider token|github|none or --dev-users a,b,c (local dev fallback).",
     );
   const authProvider: TeamAuthProviderKind =
     rawProvider === "token" ||
@@ -438,7 +427,7 @@ export function teamServeOptions(args: string[]): TeamServeOptions | null {
   )
     throw new TeamUsageError("--agent-model must be a model id.");
   return {
-    state,
+    state: stateDir(values.state),
     port,
     team,
     authProvider,
@@ -634,6 +623,7 @@ async function runServe(
     if (!secret || Buffer.byteLength(secret, "utf8") < 32)
       throw new TeamUsageError(
         `--auth-provider token requires ${options.authSecretEnv} to be set to at least 32 bytes.`,
+        1,
       );
     authenticators.push(
       createVerifiedTokenAuthenticator({
@@ -885,16 +875,16 @@ export async function runTeam(
       throw new TeamUsageError("import needs --in FILE.");
     const source = Bun.file(resolve(values.in));
     if (!(await source.exists()))
-      throw new TeamUsageError("import: snapshot file not found.");
+      throw new TeamUsageError("import: snapshot file not found.", 1);
     let raw: unknown;
     try {
       raw = await source.json();
     } catch {
-      throw new TeamUsageError("import: snapshot file is not valid JSON.");
+      throw new TeamUsageError("import: snapshot file is not valid JSON.", 1);
     }
     const parsed = TeamStoreSnapshotSchema.safeParse(raw);
     if (!parsed.success)
-      throw new TeamUsageError("import: not a team store snapshot.");
+      throw new TeamUsageError("import: not a team store snapshot.", 1);
     const store = openStore(stateDir(values.state));
     try {
       const report = store.importSnapshot(parsed.data);
@@ -943,7 +933,10 @@ export async function runTeam(
     // Membership and a fresh dev token come back on the next `serve` with the user listed in --dev-users.
     const tokens = await readDevTokens(state);
     if (!tokens)
-      throw new TeamUsageError("readmit: no dev token file in this state dir.");
+      throw new TeamUsageError(
+        "readmit: no dev token file in this state dir.",
+        1,
+      );
     const revoked = tokens.revoked.filter((id) => id !== userId);
     await writePrivate(
       join(state, DEV_TOKENS_FILE),
@@ -1016,6 +1009,7 @@ export async function runTeam(
     if (!tokens)
       throw new TeamUsageError(
         "rotate-tokens: no dev token file in the state directory.",
+        1,
       );
     const users = tokens.users.map((u) => ({ ...u, token: newToken() }));
     await writePrivate(
@@ -1025,9 +1019,7 @@ export async function runTeam(
     out(JSON.stringify({ rotated: users.length, restart_required: true }));
     return;
   }
-  throw new TeamUsageError(
-    `Unknown team subcommand "${subcommand}".\n${TEAM_USAGE}`,
-  );
+  throw new TeamUsageError(unknownCommand(subcommand, "team"));
 }
 
 /** `mars doctor` team section: static facts plus, with a state directory, the flag and ledger read without running migrations. */

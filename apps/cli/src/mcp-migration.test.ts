@@ -269,7 +269,10 @@ for line in sys.stdin:
     const before = (await cp.readState()).state.reviews.length;
     await expect(
       run(["reapprove", "demo"], [...answers.slice(0, -1), "no"]),
-    ).rejects.toThrow("remains paused");
+    ).rejects.toMatchObject({
+      exitCode: 1,
+      message: expect.stringContaining("remains paused"),
+    });
     expect((await cp.readState()).state.reviews).toHaveLength(before);
     const migration = await run(["reapprove", "demo"], answers);
     expect(answers).toHaveLength(0);

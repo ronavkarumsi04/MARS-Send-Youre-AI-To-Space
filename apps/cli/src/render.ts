@@ -1,13 +1,13 @@
-import { parseArgs } from "node:util";
 import { followUps, processOutput, renderTerminal } from "@mars/output-format";
+import { parseArgs } from "./cli-args";
+import { CliUsageError } from "./cli-errors";
 
-const USAGE =
-  "Usage: mars render [file] [--connectors id1,id2] [--address a@b.com]... [--follow-up N] [--json] [--width N] [--color]\nReads MARS Output Format text from FILE or stdin and prints it for a terminal. Nothing is executed: follow-ups, app triggers and review links are listed as proposals. --follow-up N prints only the hidden prompt of follow-up N.";
+import { RENDER_USAGE as USAGE } from "./usage";
 
 function positiveInteger(value: string, name: string): number {
   const parsed = Number(value);
-  if (!/^\d+$/.test(value) || parsed < 1)
-    throw new Error(`--${name} must be a positive integer.`);
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(parsed) || parsed < 1)
+    throw new CliUsageError(`--${name} must be a positive integer.`);
   return parsed;
 }
 
@@ -18,7 +18,9 @@ async function readInput(file: string | undefined): Promise<string> {
     return source.text();
   }
   if (process.stdin.isTTY)
-    throw new Error("No input: pass a file or pipe model output on stdin.");
+    throw new CliUsageError(
+      "No input: pass a file or pipe model output on stdin.",
+    );
   return Bun.stdin.text();
 }
 
@@ -42,7 +44,15 @@ export async function runRender(args: string[]): Promise<void> {
     return;
   }
   if (positionals.length > 1)
-    throw new Error(`Pass at most one input file.\n${USAGE}`);
+    throw new CliUsageError("Pass at most one input file.");
+  const width =
+    values.width === undefined
+      ? undefined
+      : positiveInteger(values.width, "width");
+  const index =
+    values["follow-up"] === undefined
+      ? undefined
+      : positiveInteger(values["follow-up"], "follow-up");
   const text = await readInput(positionals[0]);
   const processed = processOutput(text, {
     connector_ids: (values.connectors ?? "")
@@ -51,8 +61,7 @@ export async function runRender(args: string[]): Promise<void> {
       .filter((id) => id.length > 0),
     allowed_addresses: values.address ?? [],
   });
-  if (values["follow-up"] !== undefined) {
-    const index = positiveInteger(values["follow-up"], "follow-up");
+  if (index !== undefined) {
     const choices = followUps(processed.document);
     const chosen = choices[index - 1];
     if (!chosen)
@@ -69,9 +78,7 @@ export async function runRender(args: string[]): Promise<void> {
   process.stdout.write(
     renderTerminal(processed.document, {
       errors: processed.errors,
-      ...(values.width !== undefined
-        ? { width: positiveInteger(values.width, "width") }
-        : {}),
+      ...(width !== undefined ? { width } : {}),
       ...(values.color ? { color: true } : {}),
     }),
   );

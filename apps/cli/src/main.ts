@@ -1,43 +1,42 @@
-import { parseArgs } from "node:util";
 import type { ModelConfig, ProviderConfig } from "@mars/contracts";
-import {
-  discoverModels,
-  loadModelRegistry,
-  ModelRouter,
-} from "@mars/providers";
-import { cliErrorMessage } from "./cli-errors";
+import { parseArgs } from "./cli-args";
+import { CliUsageError, cliErrorMessage, unknownCommand } from "./cli-errors";
+import { helpOutput, isCommand } from "./cli-help";
+import { MODELS_USAGE } from "./usage";
 
 function requiredString(value: unknown, name: string): string {
-  if (typeof value !== "string" || value.length === 0) {
-    throw new Error(`Missing required option --${name}.`);
+  if (typeof value !== "string" || !value.trim()) {
+    throw new CliUsageError(`Missing required option --${name}.`);
   }
   return value;
 }
 
 async function runModels(args: string[]): Promise<void> {
+  const end = args.indexOf("--");
+  const options = end === -1 ? args : args.slice(0, end);
   const trustProjectConfig =
-    args.includes("--trust-project") ||
+    options.includes("--trust-project") ||
     process.env.MARS_TRUST_PROJECT_CONFIG === "1";
-  const commandArgs = args.filter((arg) => arg !== "--trust-project");
+  const commandArgs = options
+    .filter((arg) => arg !== "--trust-project")
+    .concat(args.slice(options.length));
   const subcommand = commandArgs[0];
   if (!subcommand || subcommand === "help" || subcommand === "--help") {
-    console.log(
-      [
-        "Usage: mars models [--trust-project] <list|providers|add-provider|add|discover|test> [options]",
-        "  add --provider ID --model ID [--id ID] [--tools] [--vision] [--context N] [--free]",
-        "  Project configuration is ignored unless --trust-project is set (or MARS_TRUST_PROJECT_CONFIG=1).",
-      ].join("\n"),
-    );
+    console.log(MODELS_USAGE);
     return;
   }
-  const registry = await loadModelRegistry({ trustProjectConfig });
-  if (registry.ignoredProjectConfig) {
-    console.error(
-      `Ignoring untrusted project model config at ${registry.ignoredProjectConfig}; pass --trust-project or set MARS_TRUST_PROJECT_CONFIG=1 to load it.`,
-    );
-  }
-  for (const notice of registry.notices) {
-    console.error(`Notice: ${notice}`);
+  async function openRegistry() {
+    const { loadModelRegistry } = await import("@mars/providers");
+    const registry = await loadModelRegistry({ trustProjectConfig });
+    if (registry.ignoredProjectConfig) {
+      console.error(
+        `Ignoring untrusted project model config at ${registry.ignoredProjectConfig}; pass --trust-project or set MARS_TRUST_PROJECT_CONFIG=1 to load it.`,
+      );
+    }
+    for (const notice of registry.notices) {
+      console.error(`Notice: ${notice}`);
+    }
+    return registry;
   }
   if (subcommand === "list") {
     const { values } = parseArgs({
@@ -47,8 +46,9 @@ async function runModels(args: string[]): Promise<void> {
         available: { type: "boolean" },
       },
       strict: true,
-      allowPositionals: true,
+      allowPositionals: false,
     });
+    const registry = await openRegistry();
     const availableProviders = new Set(
       registry.available().map(({ id }) => id),
     );
@@ -61,6 +61,8 @@ async function runModels(args: string[]): Promise<void> {
     return;
   }
   if (subcommand === "providers") {
+    parseArgs({ args: commandArgs.slice(1), options: {} });
+    const registry = await openRegistry();
     const providers = registry.providers.map((provider) => ({
       id: provider.id,
       kind: provider.kind,
@@ -85,7 +87,7 @@ async function runModels(args: string[]): Promise<void> {
         force: { type: "boolean" },
       },
       strict: true,
-      allowPositionals: true,
+      allowPositionals: false,
     });
     const provider: ProviderConfig = {
       id: requiredString(values.id, "id"),
@@ -100,8 +102,27 @@ async function runModels(args: string[]): Promise<void> {
       values.kind !== "anthropic" &&
       values.kind !== "openai-compatible"
     ) {
-      throw new Error("--kind must be openai-compatible or anthropic.");
+      throw new CliUsageError("--kind must be openai-compatible or anthropic.");
     }
+    const url = URL.parse(provider.baseUrl);
+    if (
+      !url ||
+      !["https:", "http:"].includes(url.protocol) ||
+      url.username ||
+      url.password
+    )
+      throw new CliUsageError(
+        "--base-url must be an HTTP(S) URL without credentials.",
+      );
+    if (
+      provider.apiKeyEnv !== undefined &&
+      !/^[A-Za-z_][A-Za-z0-9_]*$/.test(provider.apiKeyEnv) &&
+      !Object.hasOwn(process.env, provider.apiKeyEnv)
+    )
+      throw new CliUsageError(
+        "--api-key-env must name an environment variable, not the key itself.",
+      );
+    const registry = await openRegistry();
     await registry.addProvider(provider, { force: values.force === true });
     console.log(
       JSON.stringify(
@@ -126,19 +147,19 @@ async function runModels(args: string[]): Promise<void> {
         force: { type: "boolean" },
       },
       strict: true,
-      allowPositionals: true,
+      allowPositionals: false,
     });
     const providerId = requiredString(values.provider, "provider");
     const upstreamModel = requiredString(values.model, "model");
     const contextWindow =
       values.context === undefined ? 8192 : Number(values.context);
     if (!Number.isSafeInteger(contextWindow) || contextWindow <= 0) {
-      throw new Error("--context must be a positive integer.");
+      throw new CliUsageError("--context must be a positive integer.");
     }
     const model: ModelConfig = {
       id:
         typeof values.id === "string"
-          ? values.id
+          ? requiredString(values.id, "id")
           : `${providerId}/${upstreamModel}`,
       providerId,
       model: upstreamModel,
@@ -149,6 +170,7 @@ async function runModels(args: string[]): Promise<void> {
       },
       pricing: { free: values.free === true },
     };
+    const registry = await openRegistry();
     await registry.addModel(model, { force: values.force === true });
     console.log(
       JSON.stringify({ added: model.id, file: registry.userFilePath }, null, 2),
@@ -163,8 +185,12 @@ async function runModels(args: string[]): Promise<void> {
       allowPositionals: true,
     });
     const providerId = positionals[0];
-    if (!providerId)
-      throw new Error("Usage: mars models discover <providerId> [--save].");
+    if (!providerId || positionals.length !== 1)
+      throw new CliUsageError(
+        "mars models discover takes exactly one PROVIDER_ID.",
+      );
+    const registry = await openRegistry();
+    const { discoverModels } = await import("@mars/providers");
     const provider = registry.getProvider(providerId);
     if (!provider)
       throw new Error(`Provider "${providerId}" is not configured.`);
@@ -193,8 +219,10 @@ async function runModels(args: string[]): Promise<void> {
       allowPositionals: true,
     });
     const modelId = positionals[0];
-    if (!modelId)
-      throw new Error("Usage: mars models test <modelId> [--prompt].");
+    if (!modelId || positionals.length !== 1)
+      throw new CliUsageError("mars models test takes exactly one MODEL_ID.");
+    const registry = await openRegistry();
+    const { ModelRouter } = await import("@mars/providers");
     const { DEFAULT_MODEL_REQUEST_TIMEOUT_MS } = await import(
       "@mars/execution"
     );
@@ -221,7 +249,7 @@ async function runModels(args: string[]): Promise<void> {
     console.log(JSON.stringify(response, null, 2));
     return;
   }
-  throw new Error(`Unknown models command "${subcommand}".`);
+  throw new CliUsageError(unknownCommand(subcommand, "models"));
 }
 
 /** Commands whose non-usage errors may carry paths or configuration, so they print this instead. */
@@ -249,8 +277,25 @@ const REDACTED_FAILURES = new Map<string | undefined, string>([
 ]);
 
 const command = process.argv[2];
+const args = process.argv.slice(3);
 try {
-  if (command === "doctor") {
+  const help = helpOutput(command, args);
+  if (help !== undefined) console.log(help);
+  else if (command === "doctor") {
+    const doctorArgs = parseArgs({
+      args,
+      strict: true,
+      options: {
+        "team-state": { type: "string" },
+        "agent-server": { type: "string" },
+        "agent-server-key-env": { type: "string" },
+        "agent-server-root": { type: "string" },
+        "agent-server-allow-insecure-http": { type: "boolean" },
+        vllm: { type: "string" },
+        "vllm-allow-remote": { type: "boolean" },
+        "vllm-api-key-env": { type: "string" },
+      },
+    }).values;
     const [
       { remoteWorkspaceDoctor },
       { omnirouteDoctorReport },
@@ -266,20 +311,6 @@ try {
       import("./vllm"),
       import("@mars/execution"),
     ]);
-    const doctorArgs = parseArgs({
-      args: process.argv.slice(3),
-      strict: true,
-      options: {
-        "team-state": { type: "string" },
-        "agent-server": { type: "string" },
-        "agent-server-key-env": { type: "string" },
-        "agent-server-root": { type: "string" },
-        "agent-server-allow-insecure-http": { type: "boolean" },
-        vllm: { type: "string" },
-        "vllm-allow-remote": { type: "boolean" },
-        "vllm-api-key-env": { type: "string" },
-      },
-    }).values;
     const report = {
       product: "MARS - Send You're AI To Space",
       milestone: "0: source and integration baseline",
@@ -357,70 +388,66 @@ try {
     };
     console.log(JSON.stringify(report, null, 2));
   } else if (command === "smoke") {
+    parseArgs({ args, strict: true, options: {} });
     const { probeExecution } = await import("@mars/execution");
     console.log(JSON.stringify(await probeExecution(), null, 2));
   } else if (command === "models") {
-    await runModels(process.argv.slice(3));
+    await runModels(args);
   } else if (command === "parallel") {
     const { runParallel } = await import("./parallel");
-    process.exitCode = await runParallel(process.argv.slice(3));
+    process.exitCode = await runParallel(args);
   } else if (command === "session") {
     const { runSession } = await import("./session/app");
-    await runSession(process.argv.slice(3));
+    await runSession(args);
   } else if (command === "render") {
     const { runRender } = await import("./render");
-    await runRender(process.argv.slice(3));
+    await runRender(args);
   } else if (command === "commands") {
     const { runCommands } = await import("./commands");
-    await runCommands(process.argv.slice(3));
+    await runCommands(args);
   } else if (command === "serve") {
     const [{ runServer }, { splitVllmServeArgs }] = await Promise.all([
       import("./serve"),
       import("./vllm"),
     ]);
-    const serve = splitVllmServeArgs(process.argv.slice(3));
+    const serve = splitVllmServeArgs(args);
     await runServer(serve.args, serve.vllm ? { vllm: serve.vllm } : {});
   } else if (command === "vault") {
     const { runVault } = await import("./vault");
-    await runVault(process.argv.slice(3));
+    await runVault(args);
   } else if (command === "mcp") {
     const { runMcp } = await import("./mcp");
-    await runMcp(process.argv.slice(3));
+    await runMcp(args);
   } else if (command === "memory") {
     const { runMemory } = await import("./memory");
-    await runMemory(process.argv.slice(3));
+    await runMemory(args);
   } else if (command === "skills") {
     const { runSkills } = await import("./skills");
-    await runSkills(process.argv.slice(3));
+    await runSkills(args);
   } else if (command === "team") {
     const { runTeam } = await import("./team");
-    await runTeam(process.argv.slice(3));
+    await runTeam(args);
   } else if (command === "evolution") {
     const { runEvolution } = await import("./evolution");
-    await runEvolution(process.argv.slice(3));
+    await runEvolution(args);
   } else if (command === "datasets") {
     const { runDatasets } = await import("./datasets");
-    await runDatasets(process.argv.slice(3));
+    await runDatasets(args);
   } else if (command === "bench") {
     const { runBench } = await import("./bench");
-    await runBench(process.argv.slice(3));
+    await runBench(args);
   } else if (command === "specialists") {
-    const { runSpecialistsEvaluate, SPECIALISTS_EVAL_USAGE } = await import(
-      "./specialists-eval"
-    );
-    if (process.argv[3] === "evaluate") {
-      await runSpecialistsEvaluate(process.argv.slice(4));
-    } else {
-      console.error(SPECIALISTS_EVAL_USAGE);
-      process.exitCode = 2;
-    }
-  } else {
-    console.error(
-      "Usage: bun apps/cli/src/main.ts <doctor|smoke|models|serve|parallel|session|render|commands|vault|mcp|memory|skills|team|evolution|datasets|specialists|bench>",
-    );
-    process.exitCode = 2;
+    if (args[0] !== "evaluate")
+      throw new CliUsageError("Expected 'mars specialists evaluate'.");
+    const { runSpecialistsEvaluate } = await import("./specialists-eval");
+    await runSpecialistsEvaluate(args.slice(1));
   }
 } catch (error) {
-  console.error(cliErrorMessage(error, REDACTED_FAILURES.get(command)));
-  process.exitCode = 1;
+  const message = cliErrorMessage(error, REDACTED_FAILURES.get(command));
+  process.exitCode = error instanceof CliUsageError ? error.exitCode : 1;
+  console.error(message);
+  if (process.exitCode === 2 && !message.startsWith("Usage: mars")) {
+    const topic = isCommand(command) ? ` ${command}` : "";
+    console.error(`Run 'mars${topic} --help' for usage.`);
+  }
 }

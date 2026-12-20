@@ -192,7 +192,7 @@ test("mars memory proposals rejects malformed invocations before opening the sto
     [["skills"], 'Unknown memory command "skills"'],
   ] as const) {
     const result = await run([...args]);
-    expect(result.exit).toBe(1);
+    expect(result.exit).toBe(2);
     expect(result.stderr).toContain(message);
   }
   const help = await run([]);

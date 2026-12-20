@@ -1,23 +1,12 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { parseArgs } from "node:util";
-import {
-  createScriptedEditModel,
-  LEARNING_FIXTURE_SUITE,
-  loadLearningSuite,
-  renderLearningReport,
-  runLearningBenchmark,
-  SCRIPTED_PROFILES,
-  scriptedModelRegistry,
-} from "@mars/evaluation";
+import type { loadLearningSuite } from "@mars/evaluation";
 import { loadModelRegistry } from "@mars/providers";
+import { parseArgs } from "./cli-args";
 import { CliUsageError } from "./cli-errors";
 
-export const LEARNING_BENCH_USAGE = [
-  "Usage: mars bench learning --offline --out DIR [--seed TEXT] [--repo CHECKOUT]",
-  "       mars bench learning --live --out DIR --repo CHECKOUT --suite FILE --plan FILE (--training-lineage FILE | --vendor-provenance FILE) [--resume]",
-  "       mars bench learning --print-suite-pin --repo CHECKOUT --suite FILE",
-].join("\n");
+import { LEARNING_BENCH_USAGE } from "./usage";
+export { LEARNING_BENCH_USAGE };
 
 export async function runLearningBench(
   args: string[],
@@ -44,28 +33,51 @@ export async function runLearningBench(
       seed: { type: "string" },
     },
   });
-  if (values.help || args.length === 0) {
+  if (values.help) {
     out(LEARNING_BENCH_USAGE);
     return;
   }
   if (
     [values.offline, values.live, values["print-suite-pin"]].filter(Boolean)
-      .length !== 1 ||
-    ((values.live || values["print-suite-pin"]) &&
-      (!values.repo || !values.suite || values.seed !== undefined)) ||
-    (values.live &&
-      (!values.plan ||
-        Boolean(values["training-lineage"]) ===
-          Boolean(values["vendor-provenance"]))) ||
-    (values.resume && !values.live) ||
-    (!values.live &&
-      (values.plan !== undefined ||
-        values["vendor-provenance"] !== undefined ||
-        values["training-lineage"] !== undefined)) ||
-    (!values["print-suite-pin"] && !values.out)
+      .length !== 1
   )
-    throw new CliUsageError(LEARNING_BENCH_USAGE);
+    throw new CliUsageError(
+      "mars bench learning requires exactly one of --offline, --live or --print-suite-pin.",
+    );
+  if (!values.offline && (!values.repo || !values.suite))
+    throw new CliUsageError(
+      "--live and --print-suite-pin require --repo CHECKOUT and --suite FILE.",
+    );
+  if (!values.offline && values.seed !== undefined)
+    throw new CliUsageError("--seed requires --offline.");
+  if (
+    values.live &&
+    (!values.plan ||
+      Boolean(values["training-lineage"]) ===
+        Boolean(values["vendor-provenance"]))
+  )
+    throw new CliUsageError(
+      "--live requires --plan and exactly one of --training-lineage or --vendor-provenance.",
+    );
+  if (
+    !values.live &&
+    (values.resume ||
+      values.plan !== undefined ||
+      values["vendor-provenance"] !== undefined ||
+      values["training-lineage"] !== undefined)
+  )
+    throw new CliUsageError(
+      "--resume, --plan, --training-lineage and --vendor-provenance require --live.",
+    );
+  if (!values["print-suite-pin"] && !values.out)
+    throw new CliUsageError("--out DIR is required.");
 
+  const {
+    LEARNING_FIXTURE_SUITE,
+    loadLearningSuite,
+    renderLearningReport,
+    runLearningBenchmark,
+  } = await import("@mars/evaluation");
   let suite: Awaited<ReturnType<typeof loadLearningSuite>>;
   try {
     suite = await loadLearningSuite(
@@ -75,6 +87,7 @@ export async function runLearningBench(
   } catch (error) {
     throw new CliUsageError(
       `Could not validate the learning suite: ${error instanceof Error ? error.message : "invalid suite"}`,
+      1,
     );
   }
   if (values["print-suite-pin"]) {
@@ -127,6 +140,12 @@ async function runOffline(
   },
   seed: string,
 ) {
+  const {
+    createScriptedEditModel,
+    SCRIPTED_PROFILES,
+    scriptedModelRegistry,
+    runLearningBenchmark,
+  } = await import("@mars/evaluation");
   const tasks = common.suite.tasks.map(({ task }) => task);
   const baseline = await scriptedModelRegistry(
     join(common.outDir, "fixture-baseline"),

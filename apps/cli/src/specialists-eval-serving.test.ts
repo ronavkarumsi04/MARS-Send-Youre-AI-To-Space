@@ -335,7 +335,21 @@ test("default serving evaluation refuses invalid trust, expectations and budgets
     ).rejects.toMatchObject({ code: "trust_invalid" });
     await expect(
       runSpecialistsEvaluate([...f.args, "--max-tokens", "0"], { env: f.env }),
-    ).rejects.toMatchObject({ code: "usage" });
+    ).rejects.toMatchObject({ code: "usage", exitCode: 2 });
+    await expect(
+      runSpecialistsEvaluate([...f.args, "--prompt-optimized="], {
+        env: f.env,
+      }),
+    ).rejects.toMatchObject({ code: "usage", exitCode: 2 });
+    await expect(
+      runSpecialistsEvaluate(
+        [...f.args, "--prompt-optimized", join(f.root, "missing.txt")],
+        { env: f.env },
+      ),
+    ).rejects.toMatchObject({
+      exitCode: 1,
+      message: expect.stringContaining("--prompt-optimized"),
+    });
     await writeFile(
       join(f.root, "expectations.json"),
       JSON.stringify({

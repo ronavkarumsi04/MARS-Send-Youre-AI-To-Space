@@ -8,7 +8,6 @@ import {
 } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { parseArgs } from "node:util";
 import type { RequestContext } from "@mars/contracts";
 import {
   buildDataset,
@@ -18,17 +17,11 @@ import {
 } from "@mars/datasets";
 import { createTaskStore } from "@mars/tasks";
 import { z } from "zod";
-import { CliUsageError } from "./cli-errors";
+import { parseArgs } from "./cli-args";
+import { CliUsageError, unknownCommand } from "./cli-errors";
+import { DATASETS_USAGE } from "./usage";
 import { resolveWorkbenchLocation } from "./workbench-location";
-
-export const DATASETS_USAGE = [
-  "Usage: mars datasets build --id DATASET_ID --out DIR [--held-out FILE ...] [--validation-fraction F] [--seed S] [--state PRIVATE_DIR] [--source DIR] [--project ID] [--owner ID] [--json]",
-  "  Builds an SFT dataset from tasks whose newest host verdict passed on the exact exported patch.",
-  "  --held-out FILE   tasks never trained on: a gate trials file, an optimization holdout record",
-  "                    ({final_holdout}), or {source?, task_ids, requests?}; repeatable",
-  "  Writes DIR/train.jsonl, DIR/validation.jsonl and DIR/manifest.json; an existing non-empty --out is refused and nothing partial is left.",
-  "  Defaults match mars serve: --project project-<sha256(source)>, --state ~/.mars/workbench/<project>, --owner local.",
-].join("\n");
+export { DATASETS_USAGE };
 
 export class DatasetsUsageError extends CliUsageError {}
 
@@ -67,11 +60,14 @@ async function readHeldOut(path: string): Promise<HeldOutSet> {
   try {
     parsed = JSON.parse(await readFile(path, "utf8"));
   } catch {
-    throw new DatasetsUsageError(`Cannot read held-out file ${path}.`);
+    throw new DatasetsUsageError(
+      `Cannot read held-out file ${path} as JSON.`,
+      1,
+    );
   }
   const set = HeldOutFileSchema.safeParse(parsed);
   if (!set.success)
-    throw new DatasetsUsageError(`Unrecognized held-out file ${path}.`);
+    throw new DatasetsUsageError(`Unrecognized held-out file ${path}.`, 1);
   return { ...set.data, source: `${set.data.source}:${path}` };
 }
 
@@ -82,31 +78,24 @@ export async function runDatasets(args: string[]): Promise<void> {
     return;
   }
   if (command !== "build")
-    throw new DatasetsUsageError(
-      `Unknown datasets command "${command}".\n${DATASETS_USAGE}`,
-    );
-  let values: ReturnType<typeof parse>["values"];
-  try {
-    const parsed = parse(rest);
-    if (parsed.positionals.length > 0) throw new Error("Unexpected arguments.");
-    values = parsed.values;
-  } catch (error) {
-    throw new DatasetsUsageError(
-      `${error instanceof Error ? error.message : "Invalid options."}\n${DATASETS_USAGE}`,
-    );
-  }
+    throw new DatasetsUsageError(unknownCommand(command, "datasets"));
+  const { values } = parse(rest);
   if (values.help) {
     console.log(DATASETS_USAGE);
     return;
   }
   if (!values.id?.trim() || !values.out?.trim())
     throw new DatasetsUsageError(
-      `mars datasets build requires --id and --out.\n${DATASETS_USAGE}`,
+      "mars datasets build requires --id and --out.",
     );
   const fraction =
     values["validation-fraction"] === undefined
       ? undefined
       : Number(values["validation-fraction"]);
+  if (fraction !== undefined && !(fraction > 0 && fraction < 1))
+    throw new DatasetsUsageError(
+      "--validation-fraction must be greater than 0 and less than 1.",
+    );
   const { source, project, state } = await resolveWorkbenchLocation({
     source: values.source,
     project: values.project,
@@ -176,11 +165,12 @@ export async function runDatasets(args: string[]): Promise<void> {
     );
   } catch (error) {
     if (error instanceof DatasetError)
-      throw new DatasetsUsageError(`${error.code}: ${error.message}`);
+      throw new DatasetsUsageError(`${error.code}: ${error.message}`, 1);
     const code = (error as NodeJS.ErrnoException).code;
     if (code === "EEXIST" || code === "ENOTEMPTY" || code === "ENOTDIR")
       throw new DatasetsUsageError(
         "--out already exists and is not an empty directory; choose another --out.",
+        1,
       );
     throw error;
   } finally {
@@ -191,7 +181,7 @@ export async function runDatasets(args: string[]): Promise<void> {
 function parse(args: string[]) {
   return parseArgs({
     args,
-    allowPositionals: true,
+    allowPositionals: false,
     strict: true,
     options: {
       id: { type: "string" },

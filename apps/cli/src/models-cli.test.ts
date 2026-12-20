@@ -14,7 +14,7 @@ async function runCli(args: string[], marsHome: string, cwd?: string) {
       ...process.env,
       MARS_HOME: marsHome,
       MARS_TRUST_PROJECT_CONFIG: "0",
-      CLI_TEST_SECRET: "never-output-this",
+      "CLI.TEST_SECRET": "never-output-this",
     },
     ...(cwd ? { cwd } : {}),
   });
@@ -39,7 +39,7 @@ test("CLI adds a provider and model, then lists them without printing key values
         "--base-url",
         "https://models.example/v1",
         "--api-key-env",
-        "CLI_TEST_SECRET",
+        "CLI.TEST_SECRET",
       ],
       marsHome,
       projectDirectory,
@@ -129,11 +129,11 @@ test("CLI adds a provider and model, then lists them without printing key values
       projectDirectory,
     );
     expect(providers.exit).toBe(0);
-    expect(providers.output).toContain('"apiKeyEnv": "CLI_TEST_SECRET"');
+    expect(providers.output).toContain('"apiKeyEnv": "CLI.TEST_SECRET"');
     expect(providers.output).not.toContain("never-output-this");
 
     const stored = await readFile(join(marsHome, "models.json"), "utf8");
-    expect(stored).toContain('"apiKeyEnv": "CLI_TEST_SECRET"');
+    expect(stored).toContain('"apiKeyEnv": "CLI.TEST_SECRET"');
     expect(stored).not.toContain("never-output-this");
   } finally {
     await rm(marsHome, { recursive: true, force: true });

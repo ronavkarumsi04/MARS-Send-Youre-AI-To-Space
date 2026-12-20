@@ -1,4 +1,3 @@
-import { parseArgs } from "node:util";
 import type { Scope } from "@mars/contracts";
 import {
   type CredentialBinding,
@@ -16,7 +15,8 @@ import {
   normalizeOrigin,
   reapprovalMessage,
 } from "@mars/mcp-client";
-import { CliUsageError } from "./cli-errors";
+import { parseArgs } from "./cli-args";
+import { CliUsageError, unknownCommand } from "./cli-errors";
 import {
   type Ask,
   confirmMigrationRefresh,
@@ -25,18 +25,7 @@ import {
   migrationLayout,
 } from "./mcp-launch";
 
-const MCP_USAGE = [
-  "Usage: mars mcp <list|review|reapprove|approve|revoke|test> [options]",
-  "  mars mcp reapprove <server-id>   Restore an existing local server; guides you through its files.",
-  "  For local review: --arg-kind <text|data|file|folder:path> for each --arg; optional --command-root <folder> and --pin-cwd.",
-  "  mars mcp list [--state-dir <dir>] [--owner <id>] [--project <id>] [--json]",
-  "  mars mcp review <server-id> (--command <cmd> --allow-stdio-probe [--arg <arg>]... | --url <url>) [--permission <cap>:<res>]... [--credential <ref>@<origin>]... [--json]",
-  "  mars mcp approve <review-id> [--ttl-ms <ms>] [--approved-by <name>] [--json]",
-  "  mars mcp revoke <grant-id> [--approved-by <name>] [--json]",
-  "  mars mcp test <server-id> [--tool <name>] [--input <json>] [--permission <cap>:<res>]... [--credential-ref <ref>] [--target-origin <origin>] [--json]",
-  "  Explicit review permissions replace the defaults; for HTTP tools, include --permission network.connect:<origin>.",
-  "  If using a credential with explicit permissions, include --permission credential.use:<ref>.",
-].join("\n");
+import { MCP_USAGE } from "./usage";
 
 export interface RunMcpOptions {
   ask?: Ask;
@@ -67,7 +56,7 @@ function parsePermissionFlag(raw: string): Permission {
   const sep = raw.indexOf(":");
   if (sep <= 0 || sep === raw.length - 1) {
     throw new CliUsageError(
-      `Invalid --permission "${raw}". Expected <capability>:<resource> (e.g. tool.invoke:echo).`,
+      "Invalid --permission. Expected <capability>:<resource> (e.g. tool.invoke:echo).",
     );
   }
   const capability = raw.slice(0, sep);
@@ -75,7 +64,7 @@ function parsePermissionFlag(raw: string): Permission {
   const parsed = PermissionSchema.safeParse({ capability, resource });
   if (!parsed.success) {
     throw new CliUsageError(
-      `Invalid --permission "${raw}": unsupported capability or malformed resource.`,
+      "Invalid --permission: unsupported capability or malformed resource.",
     );
   }
   return parsed.data;
@@ -319,10 +308,10 @@ async function handleReview(
   });
 
   const serverId = positionals[0];
+  if (positionals.length > 1)
+    throw new CliUsageError("mars mcp review takes exactly one <server-id>.");
   if (!serverId) {
-    throw new CliUsageError(
-      `Missing <server-id> for "mars mcp review".\n${MCP_USAGE}`,
-    );
+    throw new CliUsageError('Missing <server-id> for "mars mcp review".');
   }
   if (Boolean(values.command) === Boolean(values.url)) {
     throw new CliUsageError(
@@ -484,7 +473,10 @@ async function handleReapprove(
   );
   const config = await cp.registry.get(id);
   if (config?.transport.type !== "stdio")
-    throw new CliUsageError("No local server with that name in this project.");
+    throw new CliUsageError(
+      "No local server with that name in this project.",
+      1,
+    );
   const { grants, reviews } = await cp.admin.inspect(ctx, {
     kind: "mcp",
     integration_id: id,
@@ -522,6 +514,7 @@ async function handleReapprove(
     if (!authorization)
       throw new CliUsageError(
         "No active old approval. Use mars mcp review to register this server again.",
+        1,
       );
     config.transport.launch = await migrationLayout(
       config.transport,
@@ -568,10 +561,10 @@ async function handleApprove(
   });
 
   const reviewId = positionals[0];
+  if (positionals.length > 1)
+    throw new CliUsageError("mars mcp approve takes exactly one <review-id>.");
   if (!reviewId) {
-    throw new CliUsageError(
-      `Missing <review-id> for "mars mcp approve".\n${MCP_USAGE}`,
-    );
+    throw new CliUsageError('Missing <review-id> for "mars mcp approve".');
   }
   const ttlMs = parsePositiveInt(values["ttl-ms"], "--ttl-ms");
 
@@ -585,7 +578,7 @@ async function handleApprove(
   const { state } = await cp.readState();
   const review = state.reviews.find((r) => r.review_id === reviewId);
   if (!review) {
-    throw new CliUsageError(`Review not found: ${reviewId}`);
+    throw new CliUsageError(`Review not found: ${reviewId}`, 1);
   }
 
   const proof = cp.signHostProof({
@@ -633,10 +626,10 @@ async function handleRevoke(
   });
 
   const grantId = positionals[0];
+  if (positionals.length > 1)
+    throw new CliUsageError("mars mcp revoke takes exactly one <grant-id>.");
   if (!grantId) {
-    throw new CliUsageError(
-      `Missing <grant-id> for "mars mcp revoke".\n${MCP_USAGE}`,
-    );
+    throw new CliUsageError('Missing <grant-id> for "mars mcp revoke".');
   }
 
   const ctx = defaultRequestContext(values.owner, values.project);
@@ -649,7 +642,7 @@ async function handleRevoke(
   const { state } = await cp.readState();
   const grant = state.grants.find((g) => g.grant_id === grantId);
   if (!grant) {
-    throw new CliUsageError(`Grant not found: ${grantId}`);
+    throw new CliUsageError(`Grant not found: ${grantId}`, 1);
   }
 
   const proof = cp.signHostProof({
@@ -697,10 +690,10 @@ async function handleTest(
   });
 
   const serverId = positionals[0];
+  if (positionals.length > 1)
+    throw new CliUsageError("mars mcp test takes exactly one <server-id>.");
   if (!serverId) {
-    throw new CliUsageError(
-      `Missing <server-id> for "mars mcp test".\n${MCP_USAGE}`,
-    );
+    throw new CliUsageError('Missing <server-id> for "mars mcp test".');
   }
 
   let parsedInput: Record<string, unknown> = {};
@@ -783,7 +776,11 @@ export async function runMcp(
 ): Promise<void> {
   const out = options.stdout ?? ((line: string) => console.log(line));
   const subcommand = args[0];
-  if (!subcommand || subcommand === "--help" || subcommand === "-h") {
+  if (subcommand === "help" || subcommand === "--help" || subcommand === "-h") {
+    out(MCP_USAGE);
+    return;
+  }
+  if (!subcommand) {
     throw new CliUsageError(MCP_USAGE);
   }
   const rest = args.slice(1);
@@ -811,7 +808,5 @@ export async function runMcp(
     await handleTest(rest, out, options.workspaceRoots);
     return;
   }
-  throw new CliUsageError(
-    `Unknown mcp subcommand: ${subcommand}\n${MCP_USAGE}`,
-  );
+  throw new CliUsageError(unknownCommand(subcommand, "mcp"));
 }

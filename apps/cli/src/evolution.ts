@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
-import { parseArgs } from "node:util";
 import {
   type CandidateEvaluator,
   createEvolutionDockerSandbox,
@@ -26,16 +25,11 @@ import {
   NoModelAvailableError,
 } from "@mars/providers";
 import { getQuickJS } from "quickjs-emscripten";
-import { CliUsageError } from "./cli-errors";
+import { parseArgs } from "./cli-args";
+import { CliUsageError, unknownCommand } from "./cli-errors";
 
-export const EVOLUTION_USAGE = [
-  "Usage: mars evolution <command> --state DIR [options]",
-  "  demo                                  offline FAKE end-to-end run (no model requests)",
-  "  live-smoke [--run ID] [--model ID] [--image REF] live OpenRouter :free proposer + Docker (--network=none) build + held-out gate",
-  "  status|lineage|metrics|verify --run ID",
-  "  champion|history --scope KEY",
-  "  rollback --scope KEY --to SEQ --expect-version N",
-].join("\n");
+import { EVOLUTION_USAGE } from "./usage";
+export { EVOLUTION_USAGE };
 
 export class EvolutionUsageError extends CliUsageError {}
 
@@ -323,6 +317,7 @@ async function runLiveSmoke(options: {
   if (!apiKey) {
     throw new EvolutionUsageError(
       "OPENROUTER_API_KEY (or OPENAI_API_KEY holding an OpenRouter key) is required for live-smoke",
+      1,
     );
   }
 
@@ -525,7 +520,9 @@ export async function runEvolution(
     },
     strict: true,
   });
-  if (!command || !values.state) throw new EvolutionUsageError(EVOLUTION_USAGE);
+  if (!command) throw new EvolutionUsageError(EVOLUTION_USAGE);
+  if (!values.state?.trim())
+    throw new EvolutionUsageError("--state DIR is required.");
   const state = isAbsolute(values.state) ? values.state : resolve(values.state);
   if (command === "demo") {
     const { service, summary } = await runOfflineDemo(state);
@@ -534,8 +531,8 @@ export async function runEvolution(
     return;
   }
   if (command === "live-smoke") {
-    const generations = values.generations ? Number(values.generations) : 1;
-    const children = values.children ? Number(values.children) : 1;
+    const generations = Number(values.generations ?? 1);
+    const children = Number(values.children ?? 1);
     if (
       !Number.isSafeInteger(generations) ||
       generations < 1 ||
@@ -581,10 +578,7 @@ export async function runEvolution(
     return;
   }
   const need = (value: string | undefined, flag: string) => {
-    if (!value)
-      throw new EvolutionUsageError(
-        `--${flag} is required\n${EVOLUTION_USAGE}`,
-      );
+    if (!value?.trim()) throw new EvolutionUsageError(`--${flag} is required.`);
     return value;
   };
   const integer = (value: string | undefined, flag: string) => {
@@ -593,30 +587,32 @@ export async function runEvolution(
       throw new EvolutionUsageError(`--${flag} must be a non-negative integer`);
     return parsed;
   };
+  let execute: (service: Awaited<ReturnType<typeof openStore>>) => unknown;
+  if (
+    command === "status" ||
+    command === "lineage" ||
+    command === "metrics" ||
+    command === "verify"
+  ) {
+    const run = need(values.run, "run");
+    execute = (service) => service[command](run);
+  } else if (command === "champion" || command === "history") {
+    const scope = need(values.scope, "scope");
+    execute = (service) => service[command](scope);
+  } else if (command === "rollback") {
+    const rollback = {
+      scope_key: need(values.scope, "scope"),
+      to_entry_seq: integer(values.to, "to"),
+      expected_pointer_version: integer(
+        values["expect-version"],
+        "expect-version",
+      ),
+    };
+    execute = (service) => service.rollback(rollback);
+  } else throw new EvolutionUsageError(unknownCommand(command, "evolution"));
   const service = await openStore(state);
   try {
-    let output: unknown;
-    if (command === "status") output = service.status(need(values.run, "run"));
-    else if (command === "lineage")
-      output = service.lineage(need(values.run, "run"));
-    else if (command === "metrics")
-      output = service.metrics(need(values.run, "run"));
-    else if (command === "verify")
-      output = await service.verify(need(values.run, "run"));
-    else if (command === "champion")
-      output = service.champion(need(values.scope, "scope"));
-    else if (command === "history")
-      output = service.history(need(values.scope, "scope"));
-    else if (command === "rollback")
-      output = service.rollback({
-        scope_key: need(values.scope, "scope"),
-        to_entry_seq: integer(values.to, "to"),
-        expected_pointer_version: integer(
-          values["expect-version"],
-          "expect-version",
-        ),
-      });
-    else throw new EvolutionUsageError(EVOLUTION_USAGE);
+    const output = await execute(service);
     console.log(JSON.stringify(output, null, 2));
     if (command === "verify" && !(output as { ok: boolean }).ok)
       process.exitCode = 1;

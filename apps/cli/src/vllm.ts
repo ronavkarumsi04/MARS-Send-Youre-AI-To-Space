@@ -34,11 +34,7 @@ export interface VllmServeFlags {
 const VALUE_FLAGS = ["vllm", "vllm-api-key-env", "vllm-profile"] as const;
 const BOOLEAN_FLAGS = ["vllm-allow-remote", "vllm-dev-runtime-lora"] as const;
 
-export const VLLM_SERVE_USAGE = [
-  "                  [--vllm http://127.0.0.1:8000] [--vllm-profile PROFILE.json] [--vllm-allow-remote] [--vllm-api-key-env NAME] [--vllm-dev-runtime-lora]",
-];
-export const VLLM_SERVE_HELP =
-  "--vllm attaches to an operator-started vLLM v0.32.0 (MARS never starts it) as the `vllm` provider target. Loopback by default; a remote URL needs --vllm-allow-remote and https. Startup fails closed unless GET /version is the pinned release and GET /v1/models lists the base. --vllm-profile pins base, tokenizer and chat template so sha256-named LoRA adapters attest; without it only the base is registered. Adapters are static --lora-modules by default; --vllm-dev-runtime-lora is a development-only opt-in and MARS never sets VLLM_ALLOW_RUNTIME_LORA_UPDATING. The server's --api-key is read from MARS_VLLM_API_KEY (or --vllm-api-key-env) by name. Live vLLM use is unverified.";
+export { VLLM_SERVE_HELP, VLLM_SERVE_USAGE } from "./usage";
 
 /**
  * Removes the vLLM flags from a `mars serve` argument list so the serve
@@ -132,9 +128,11 @@ function usageFromVllm(error: unknown): never {
   if (error instanceof VllmError)
     throw new ServeUsageError(
       `--vllm: ${error.message} MARS refuses to start with an unattested vLLM target.`,
+      1,
     );
   throw new ServeUsageError(
     `--vllm: ${error instanceof Error ? error.message : "vLLM attach failed."} MARS refuses to start with an unattested vLLM target.`,
+    1,
   );
 }
 
@@ -180,6 +178,7 @@ export async function attachVllm(
     } catch {
       throw new ServeUsageError(
         "--vllm-profile must name a readable vLLM serving profile JSON (schema_version 1).",
+        1,
       );
     }
   }

@@ -1,5 +1,4 @@
 import { join } from "node:path";
-import { parseArgs } from "node:util";
 import {
   detectColourDepth,
   glyphPresetFromEnv,
@@ -14,6 +13,9 @@ import {
   ProcessTerminal,
   TUI,
 } from "@oh-my-pi/pi-tui";
+import { parseArgs } from "../cli-args";
+import { CliUsageError } from "../cli-errors";
+import { SESSION_USAGE as USAGE } from "../usage";
 import { resolveWorkbenchLocation } from "../workbench-location";
 import { renderTranscript } from "./cards";
 import { httpTransport, SessionClient, type SessionTransport } from "./client";
@@ -26,12 +28,6 @@ import {
   renderScreen,
   type SessionState,
 } from "./screen";
-
-const USAGE = [
-  "Usage: mars session [task] [--connection FILE] [--project ID] [--source DIR] [--theme mars-dark|mars-light] [--fixture demo|large] [--journal available|unavailable]",
-  "Read-only terminal client for a running `mars serve` workbench: transcript, status line, /tasks, /resume (view only), /export, /graph, /proposals, /model, /context.",
-  "It sends only read methods; start, steer, cancel and approvals are not in this client yet. --fixture runs over built-in fixture data (fixture evidence, no workbench).",
-].join("\n");
 
 const is = (data: string, id: string) =>
   keysFor(id).some((key) => matchesKey(data, key as never));
@@ -235,18 +231,32 @@ export async function runSession(args: string[]): Promise<void> {
     return;
   }
   if (positionals.length > 1)
-    throw new Error(`Pass at most one task id.\n${USAGE}`);
+    throw new CliUsageError("Pass at most one task id.");
+  const theme = (values.theme ?? "mars-dark") as MarsThemeName;
+  if (theme !== "mars-dark" && theme !== "mars-light")
+    throw new CliUsageError("--theme must be mars-dark or mars-light.");
+  if (
+    values.fixture !== undefined &&
+    values.fixture !== "demo" &&
+    values.fixture !== "large"
+  )
+    throw new CliUsageError("--fixture must be demo or large.");
+  if (
+    values.journal !== undefined &&
+    values.journal !== "available" &&
+    values.journal !== "unavailable"
+  )
+    throw new CliUsageError("--journal must be available or unavailable.");
+  if (values.journal !== undefined && values.fixture === undefined)
+    throw new CliUsageError("--journal requires --fixture.");
+  if (values.fixture !== undefined && values.connection !== undefined)
+    throw new CliUsageError("Use either --fixture or --connection, not both.");
   if (!process.stdout.isTTY)
     throw new Error(
       "mars session needs an interactive terminal; use mars render for piped output.",
     );
-  const theme = (values.theme ?? "mars-dark") as MarsThemeName;
-  if (theme !== "mars-dark" && theme !== "mars-light")
-    throw new Error("--theme must be mars-dark or mars-light.");
   let transport: SessionTransport;
   if (values.fixture !== undefined) {
-    if (values.fixture !== "demo" && values.fixture !== "large")
-      throw new Error("--fixture must be demo or large.");
     transport = fixtureWorkbench({
       large: values.fixture === "large",
       journal: values.journal === "unavailable" ? "unavailable" : "available",

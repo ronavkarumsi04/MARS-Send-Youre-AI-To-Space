@@ -1,22 +1,15 @@
 import { join } from "node:path";
-import { parseArgs } from "node:util";
 import type {
   MemoryProposal,
   MemoryProposalStatus,
   RequestContext,
 } from "@mars/contracts";
 import { createMemoryStore, MemoryStoreError } from "@mars/memory";
-import { CliUsageError } from "./cli-errors";
+import { parseArgs } from "./cli-args";
+import { CliUsageError, unknownCommand } from "./cli-errors";
+import { MEMORY_USAGE } from "./usage";
 import { resolveWorkbenchLocation } from "./workbench-location";
-
-export const MEMORY_USAGE = [
-  "Usage: mars memory proposals <list|accept|reject|revert> [PROPOSAL_ID] [--state PRIVATE_DIR] [--source DIR] [--owner ID] [--project ID] [--workspace ID] [--actor ID] [--json]",
-  "  list    [--status pending|accepted|rejected|reverted] [--task TASK_ID]  show proposals and the current memory revision",
-  "  accept  PROPOSAL_ID                                apply a pending proposal through the memory writer",
-  "  reject  PROPOSAL_ID --reason TEXT                  close a pending proposal without writing memory",
-  "  revert  PROPOSAL_ID --expected-revision N [--reason TEXT]  restore what an accepted proposal changed; fails if memory moved past N or a touched entry changed since",
-  "  Decisions are recorded with --actor (default: the --owner). Defaults match mars serve: --owner local, --project project-<sha256(source)>, --state ~/.mars/workbench/<project>.",
-].join("\n");
+export { MEMORY_USAGE };
 
 export class MemoryUsageError extends CliUsageError {}
 
@@ -61,7 +54,7 @@ function proposalId(positionals: string[], subcommand: string): string {
   const [id, ...extra] = positionals;
   if (!id || extra.length)
     throw new MemoryUsageError(
-      `mars memory proposals ${subcommand} takes exactly one PROPOSAL_ID.\n${MEMORY_USAGE}`,
+      `mars memory proposals ${subcommand} takes exactly one PROPOSAL_ID.`,
     );
   return id;
 }
@@ -73,26 +66,14 @@ export async function runMemory(args: string[]): Promise<void> {
     return;
   }
   if (group !== "proposals")
-    throw new MemoryUsageError(
-      `Unknown memory command "${group}".\n${MEMORY_USAGE}`,
-    );
+    throw new MemoryUsageError(unknownCommand(group, "memory"));
   if (!subcommand || subcommand === "help" || subcommand === "--help") {
     console.log(MEMORY_USAGE);
     return;
   }
   if (!["list", "accept", "reject", "revert"].includes(subcommand))
-    throw new MemoryUsageError(
-      `Unknown memory proposals command "${subcommand}".\n${MEMORY_USAGE}`,
-    );
-  let parsed: ReturnType<typeof parse>;
-  try {
-    parsed = parse(rest);
-  } catch (error) {
-    throw new MemoryUsageError(
-      `${error instanceof Error ? error.message : "Invalid options."}\n${MEMORY_USAGE}`,
-    );
-  }
-  const { values, positionals } = parsed;
+    throw new MemoryUsageError(unknownCommand(subcommand, "memory proposals"));
+  const { values, positionals } = parse(rest);
   if (values.help) {
     console.log(MEMORY_USAGE);
     return;
@@ -104,20 +85,22 @@ export async function runMemory(args: string[]): Promise<void> {
     );
   if (subcommand === "list" && positionals.length)
     throw new MemoryUsageError(
-      `mars memory proposals list takes no PROPOSAL_ID.\n${MEMORY_USAGE}`,
+      "mars memory proposals list takes no PROPOSAL_ID.",
     );
   const id = subcommand === "list" ? "" : proposalId(positionals, subcommand);
   if (subcommand === "reject" && !values.reason)
     throw new MemoryUsageError(
-      `mars memory proposals reject requires --reason.\n${MEMORY_USAGE}`,
+      "mars memory proposals reject requires --reason.",
     );
   const expected = values["expected-revision"];
   if (
     subcommand === "revert" &&
-    (expected === undefined || !/^\d+$/.test(expected))
+    (expected === undefined ||
+      !/^\d+$/.test(expected) ||
+      !Number.isSafeInteger(Number(expected)))
   )
     throw new MemoryUsageError(
-      `mars memory proposals revert requires --expected-revision N (the current memory revision shown by list).\n${MEMORY_USAGE}`,
+      "mars memory proposals revert requires --expected-revision N (the current memory revision shown by list).",
     );
   const { source, project, state } = await resolveWorkbenchLocation({
     source: values.source,
@@ -180,6 +163,7 @@ export async function runMemory(args: string[]): Promise<void> {
     if (error instanceof MemoryStoreError)
       throw new MemoryUsageError(
         `Memory proposal ${subcommand} failed: ${error.code}${error.code === "conflict" && error.details ? ` ${JSON.stringify(error.details)}` : ""}.`,
+        1,
       );
     throw error;
   } finally {

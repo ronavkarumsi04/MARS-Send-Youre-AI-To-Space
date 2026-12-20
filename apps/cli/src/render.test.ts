@@ -117,9 +117,9 @@ test("render --follow-up out of range fails with exit 1 and nothing on stdout", 
   expect(errors).toContain("Follow-up 3 does not exist");
 }, 30_000);
 
-test("render rejects unknown flags and missing files with exit 1", async () => {
+test("render distinguishes invalid flags from missing files", async () => {
   const unknown = await run(["--bogus"], SAMPLE);
-  expect(unknown.exit).toBe(1);
+  expect(unknown.exit).toBe(2);
   expect(unknown.output).toBe("");
   expect(unknown.errors).toContain("--bogus");
   const missing = await run([join(tmpdir(), "mars-cli-render-missing.md")]);

@@ -3,6 +3,9 @@
   "version": "0.0.1",
   "private": true,
   "type": "module",
+  "scripts": {
+    "build": "bun build src/main.ts --target=bun --packages=external --splitting --outdir dist"
+  },
   "dependencies": {
     "@mars/browser-worker": "workspace:*",
     "@mars/code-refs": "workspace:*",

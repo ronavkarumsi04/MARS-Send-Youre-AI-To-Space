@@ -1,6 +1,5 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { parseArgs } from "node:util";
 import type {
   SkillMutationOptions,
   SkillProposal,
@@ -21,28 +20,11 @@ import {
   SkillStore,
   skillEvidenceReport,
 } from "@mars/skills";
-import { CliUsageError } from "./cli-errors";
+import { parseArgs } from "./cli-args";
+import { CliUsageError, unknownCommand } from "./cli-errors";
+import { SKILLS_USAGE } from "./usage";
 import { resolveWorkbenchLocation } from "./workbench-location";
-
-export const SKILLS_USAGE = [
-  "Usage: mars skills <command> [ARGS] [--state PRIVATE_DIR] [--source DIR] [--project ID] [--actor ID] [--json]",
-  "  list [--all]                          live store skills, repository skills with lock provenance, and the store revision",
-  "  show NAME                             one skill with its content",
-  "  versions NAME                         saved versions of a skill",
-  "  restore-version NAME VERSION_ID       bring back a saved version (the current one is versioned first)",
-  "  pin NAME | unpin NAME                 exempt a skill from curation, or stop exempting it",
-  "  archive NAME | restore NAME           archive a skill (nothing is deleted) or bring it back",
-  "  proposals [--status pending|accepted|rejected]  proposals from background review",
-  "  gate PROPOSAL_ID --trials FILE --evidence ID[,ID...]  run the held-out A/B gate on a JSON trials file and save the verdict",
-  "  gates PROPOSAL_ID                     saved gate verdicts and overrides for a proposal",
-  "  trials NAME --trials FILE [--scope KEY]  save held-out pairs for any skill",
-  "  report [NAME] [--scope KEY] [--json]   verified solve-rate and cost evidence",
-  "  accept PROPOSAL_ID [--without-gate --reason TEXT]  apply a pending proposal; one that creates or updates a skill needs a passing gate verdict (or --without-gate with a reason, which is recorded); fails if a skill it targets changed since it was made (proposals saved before per-skill checks: if any skill changed)",
-  "  reject PROPOSAL_ID --reason TEXT      close a pending proposal without writing skills",
-  "  undo REVIEW_ID                        undo every skill change one background review made; fails if a touched skill changed since",
-  "  curate                                mark idle skills stale (14 days) and archive them (30 days); pinned skills are exempt",
-  "  Changes are recorded with --actor (default: local). Defaults match mars serve: --project project-<sha256(source)>, --state ~/.mars/workbench/<project>.",
-].join("\n");
+export { SKILLS_USAGE };
 
 export class SkillsUsageError extends CliUsageError {}
 
@@ -146,18 +128,8 @@ export async function runSkills(args: string[]): Promise<void> {
   }
   const arity = COMMANDS[command];
   if (arity === undefined || !Object.hasOwn(COMMANDS, command))
-    throw new SkillsUsageError(
-      `Unknown skills command "${command}".\n${SKILLS_USAGE}`,
-    );
-  let parsed: ReturnType<typeof parse>;
-  try {
-    parsed = parse(rest);
-  } catch (error) {
-    throw new SkillsUsageError(
-      `${error instanceof Error ? error.message : "Invalid options."}\n${SKILLS_USAGE}`,
-    );
-  }
-  const { values, positionals } = parsed;
+    throw new SkillsUsageError(unknownCommand(command, "skills"));
+  const { values, positionals } = parse(rest);
   if (values.help) {
     console.log(SKILLS_USAGE);
     return;
@@ -169,7 +141,7 @@ export async function runSkills(args: string[]): Promise<void> {
     positionals.some((p) => !p.trim())
   )
     throw new SkillsUsageError(
-      `mars skills ${command} takes ${arity} argument(s).\n${SKILLS_USAGE}`,
+      `mars skills ${command} takes ${command === "report" ? "at most one name" : arity === 0 ? "no arguments" : arity === 1 ? "one argument" : "two arguments"}.`,
     );
   const status = values.status as (typeof STATUSES)[number] | undefined;
   if (status !== undefined && !STATUSES.includes(status))
@@ -181,15 +153,13 @@ export async function runSkills(args: string[]): Promise<void> {
     !values.reason?.trim()
   )
     throw new SkillsUsageError(
-      `mars skills ${command}${values["without-gate"] ? " --without-gate" : ""} requires --reason.\n${SKILLS_USAGE}`,
+      `mars skills ${command}${values["without-gate"] ? " --without-gate" : ""} requires --reason.`,
     );
   if (values["without-gate"] && command !== "accept")
-    throw new SkillsUsageError(
-      `--without-gate only applies to accept.\n${SKILLS_USAGE}`,
-    );
+    throw new SkillsUsageError("--without-gate only applies to accept.");
   if (command === "gate" && (!values.trials || !values.evidence?.trim()))
     throw new SkillsUsageError(
-      `mars skills gate requires --trials and --evidence.\n${SKILLS_USAGE}`,
+      "mars skills gate requires --trials and --evidence.",
     );
   if (command === "trials" && !values.trials)
     throw new SkillsUsageError("mars skills trials requires --trials.");
@@ -241,6 +211,7 @@ export async function runSkills(args: string[]): Promise<void> {
         } catch (error) {
           throw new SkillsUsageError(
             `Invalid trials file ${values.trials}: ${error instanceof Error ? error.message : String(error)}`,
+            1,
           );
         }
         return;
@@ -301,7 +272,11 @@ export async function runSkills(args: string[]): Promise<void> {
       }
       case "show": {
         const skill = await store.get(first);
-        if (!skill) throw new SkillsUsageError(`No skill named "${first}".`);
+        if (!skill)
+          throw new SkillsUsageError(
+            `No skill named "${first}". Run 'mars skills list' to see available skills.`,
+            1,
+          );
         print(skill, `${renderSkill(skill)}\n\n${skill.content}`);
         return;
       }
@@ -339,7 +314,10 @@ export async function runSkills(args: string[]): Promise<void> {
           (p) => p.id === first,
         );
         if (!proposal || proposal.status !== "pending")
-          throw new SkillsUsageError(`No pending proposal "${first}".`);
+          throw new SkillsUsageError(
+            `No pending proposal "${first}". Run 'mars skills proposals' to see proposals.`,
+            1,
+          );
         let trials: ReturnType<typeof GateTrialsSchema.parse>;
         try {
           trials = GateTrialsSchema.parse(
@@ -348,6 +326,7 @@ export async function runSkills(args: string[]): Promise<void> {
         } catch (error) {
           throw new SkillsUsageError(
             `Invalid trials file ${values.trials}: ${error instanceof Error ? error.message : String(error)}`,
+            1,
           );
         }
         const result = evaluateSkillGate(
@@ -441,6 +420,7 @@ export async function runSkills(args: string[]): Promise<void> {
     if (error instanceof SkillError)
       throw new SkillsUsageError(
         `Skills ${command} failed: ${error.code}: ${error.message}.`,
+        1,
       );
     throw error;
   } finally {

@@ -1,40 +1,16 @@
 import { readdir, readFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
-import { parseArgs } from "node:util";
 import type { TrainingLineageView } from "@mars/datasets";
-import {
-  createScriptedEditModel,
-  EDIT_BENCHMARK_SUITE_V2_DIR,
-  type EditBenchmarkArm,
-  editBenchmarkArms,
-  editFormatEvidenceFromReport,
-  loadEditBenchmarkSuite,
-  parseEditBenchmarkArm,
-  runEditBenchmark,
-  SCRIPTED_PROFILES,
-  scriptedModelRegistry,
-  verifyEditBenchmarkReport,
-} from "@mars/evaluation";
+import type { EditBenchmarkArm } from "@mars/evaluation";
 import type { EditFormatEvidence } from "@mars/execution";
 import { loadModelRegistry } from "@mars/providers";
 import { z } from "zod";
+import { parseArgs } from "./cli-args";
 import { CliUsageError } from "./cli-errors";
-import { LEARNING_BENCH_USAGE, runLearningBench } from "./learning-bench";
+import { runLearningBench } from "./learning-bench";
 
-export const BENCH_USAGE = [
-  "Usage: mars bench edit-formats (--offline [--profile small-model|oracle|patch-fluent|patch-hostile] | --live --model ID --max-usd N)",
-  "         --out DIR [--arms mars:hashline,mars:replace,mars:apply_patch,omp-stock] [--repeats 3] [--suite DIR] [--repository NAME]",
-  "         [--max-tokens N] [--max-tokens-per-task 1000000] [--max-usd-per-task N] [--max-duration-ms-per-task 300000]",
-  "         [--training-lineage FILE]... [--signing-key-env NAME --signing-key-id ID] [--seed-salt TEXT]",
-  "  Runs every task of the held-out edit suite in each MARS edit-format arm and in stock Oh My Pi (omp-stock)",
-  "  with the same model, seed and per-task budget, then writes report.json (sha256, HMAC with a signing key),",
-  "  report.md, trials.jsonl and raw transcripts under --out.",
-  "  --offline uses deterministic scripted models (zero real model calls). --live calls the configured model",
-  "  (~/.mars/models.json or $MARS_HOME/models.json: Ollama, OpenRouter, any OpenAI-compatible endpoint) and is",
-  "  refused without --max-usd; the run is refused up front unless trials x per-task USD fits under it.",
-  "",
-  LEARNING_BENCH_USAGE,
-].join("\n");
+import { BENCH_USAGE } from "./usage";
+export { BENCH_USAGE };
 
 export class BenchUsageError extends CliUsageError {
   constructor(
@@ -48,7 +24,14 @@ export class BenchUsageError extends CliUsageError {
       | "lineage_invalid",
     message: string,
   ) {
-    super(`${code}: ${message}`);
+    super(
+      `${code}: ${message}`,
+      code === "model_unavailable" ||
+        code === "signing_key_missing" ||
+        code === "lineage_invalid"
+        ? 1
+        : 2,
+    );
   }
 }
 
@@ -123,12 +106,20 @@ export async function runBench(
       help: { type: "boolean" },
     },
   });
-  if (values.help || positionals[0] !== "edit-formats") {
+  if (values.help || args.length === 0) {
     out(BENCH_USAGE);
-    if (!values.help && positionals.length > 0)
-      throw new BenchUsageError("usage", `Unknown bench "${positionals[0]}".`);
     return;
   }
+  if (positionals[0] !== "edit-formats")
+    throw new BenchUsageError(
+      "usage",
+      "Expected 'mars bench edit-formats' or 'mars bench learning'.",
+    );
+  if (positionals.length !== 1)
+    throw new BenchUsageError(
+      "usage",
+      "mars bench edit-formats takes no positional arguments.",
+    );
   if (values.live === values.offline)
     throw new BenchUsageError(
       "mode_required",
@@ -165,6 +156,16 @@ export async function runBench(
       secret: new TextEncoder().encode(secret),
     };
   }
+  const {
+    createScriptedEditModel,
+    EDIT_BENCHMARK_SUITE_V2_DIR,
+    editBenchmarkArms,
+    loadEditBenchmarkSuite,
+    parseEditBenchmarkArm,
+    runEditBenchmark,
+    SCRIPTED_PROFILES,
+    scriptedModelRegistry,
+  } = await import("@mars/evaluation");
   const suite = await loadEditBenchmarkSuite(
     resolve(values.suite ?? EDIT_BENCHMARK_SUITE_V2_DIR),
   );
@@ -320,6 +321,8 @@ export async function loadEditFormatEvidence(
   dir: string,
   trust?: { key_id: string; secret: Uint8Array },
 ): Promise<EditFormatEvidence[]> {
+  const { verifyEditBenchmarkReport, editFormatEvidenceFromReport } =
+    await import("@mars/evaluation");
   const evidence: EditFormatEvidence[] = [];
   const names = (await readdir(dir))
     .filter((name) => name.endsWith(".json"))
