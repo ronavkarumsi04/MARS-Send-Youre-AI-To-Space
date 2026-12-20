@@ -73,6 +73,19 @@ function maskHeaders(text: string): string {
   );
 }
 
+function startsSetting(prefix: string, rest: string) {
+  // A blank line separates configuration blocks. Immediately after the
+  // label, require stronger evidence: a password can itself contain = or :.
+  if (/\n[ \t]*\r?\n[ \t]*$/.test(prefix))
+    return /^(?:export[ \t]+)?[a-z_][\w.-]*[ \t]*(?:=|:[ \t])/i.test(rest);
+  if (/=[ \t]*\r?\n$/.test(prefix))
+    return /^(?:export[ \t]+)?[A-Z_][A-Z0-9_]*[ \t]*=[ \t]*[^=\s]/.test(rest);
+  return (
+    /:[ \t]*\r?\n[ \t]*$/.test(prefix) &&
+    /^[a-z_][\w.-]*:[ \t]+(?:\d+|true|false|null)[ \t]*(?:\r?\n|$)/i.test(rest)
+  );
+}
+
 function maskAssignments(text: string) {
   let out = "";
   let cursor = 0;
@@ -97,19 +110,8 @@ function maskAssignments(text: string) {
     out += gap(match.index);
     cursor = match.index + raw.length;
     tailBoundary = undefined;
-    // Recognize a new environment assignment or typed mapping entry.
-    // Free text after a label may itself be a wrapped password.
     const next = match.index + prefix.length;
-    if (
-      (/=[ \t]*\r?\n$/.test(prefix) &&
-        /^(?:export[ \t]+)?[A-Z_][A-Z0-9_]*[ \t]*=[ \t]*[^=\s]/.test(
-          text.slice(next),
-        )) ||
-      (/:[ \t]*\r?\n[ \t]*$/.test(prefix) &&
-        /^[a-z_][\w.-]*:[ \t]+(?:\d+|true|false|null)[ \t]*(?:\r?\n|$)/i.test(
-          text.slice(next),
-        ))
-    ) {
+    if (prefix.includes("\n") && startsSetting(prefix, text.slice(next))) {
       out += prefix;
       fields.lastIndex = next;
       cursor = next;
@@ -124,7 +126,7 @@ function maskAssignments(text: string) {
     if (
       !quote &&
       value !== MASK &&
-      /(?:password|passwd)[*_]{0,2}\s*(?::|=[ \t]*[\r\n])/i.test(prefix)
+      /(?:password|passwd)[*_]{0,2}\s*[:=]/i.test(prefix)
     ) {
       // Punctuation alone cannot end a plain-text passphrase. A closing
       // delimiter is meaningful only within a mapping or quoted example.
@@ -134,10 +136,14 @@ function maskAssignments(text: string) {
       );
       const mapping = line.lastIndexOf("{") > line.lastIndexOf("}");
       const quoted = (line.match(/["\x60]/g)?.length ?? 0) % 2 === 1;
-      if (mapping)
+      if (/[?&]/.test(text.charAt(match.index - 1)))
+        tailBoundary = /[\s&#"'\\\x60]/;
+      else if (mapping)
         tailBoundary =
           /[\r\n"\\\x60]|\}(?=[ \t]*,[ \t]*\{)|[,;]?[ \t,;][\w.-]+[ \t]*[:=]/;
       else if (quoted) tailBoundary = /[\r\n"\\\x60]|[ \t][\w.-]+[ \t]*[:=]/;
+      else if (/(?:^|[\s(])'[^']*$/.test(line))
+        tailBoundary = /[\r\n']|[ \t][\w.-]+[ \t]*[:=]/;
       else tailBoundary = /[\r\n]|[ \t][\w.-]+[ \t]*[:=]/;
     }
   }
