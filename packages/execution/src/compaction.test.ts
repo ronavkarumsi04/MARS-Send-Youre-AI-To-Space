@@ -132,6 +132,35 @@ test("a rerun replaces just its own call and result in a parallel batch", () => 
   expect(compact?.messages.slice(-2)).toEqual(request.messages.slice(-2));
 });
 
+test("a refused rerun cannot clear the last verified failure", () => {
+  const request: ChatRequest = {
+    messages: [
+      ...prompt,
+      ...execute("bad", 1, "FAIL race condition"),
+      { role: "assistant", content: noise },
+      {
+        role: "assistant",
+        content: "",
+        tool_calls: [
+          {
+            id: "refused",
+            name: "mars_execute",
+            arguments: { argv: ["bun", "test"] },
+          },
+        ],
+      },
+      {
+        role: "tool",
+        tool_call_id: "refused",
+        content: "Command output exceeds tool limit.",
+      },
+    ],
+  };
+  const compact = compactRequest(request, 2000);
+  expect(compact?.messages.slice(2, 4)).toEqual(request.messages.slice(2, 4));
+  expect(compact?.messages.slice(-2)).toEqual(request.messages.slice(-2));
+});
+
 test("a passing rerun supersedes the same failing command during compaction", () => {
   const request: ChatRequest = {
     messages: [

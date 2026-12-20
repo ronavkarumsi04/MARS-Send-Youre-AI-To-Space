@@ -173,11 +173,12 @@ function prepareHistory(newestFirst: Exchange[]) {
       if (result.role !== "tool" || stale.has(result.tool_call_id)) continue;
       const key = commands.get(result.tool_call_id);
       const output = key ? commandOutput(text(result)) : undefined;
-      if (key && !seenCommands.has(key) && output && output.exit_code !== 0)
-        group.failed = true;
+      if (key && output) {
+        seenCommands.add(key);
+        if (output.exit_code !== 0) group.failed = true;
+      }
       group.preview.push(toolPreview(result, output));
     }
-    for (const key of commands.values()) seenCommands.add(key);
   }
 }
 
