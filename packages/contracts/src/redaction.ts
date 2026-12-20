@@ -60,7 +60,8 @@ function maskAssignments(text: string) {
     const boundary = between.search(tailBoundary);
     const tail = boundary < 0 ? between : between.slice(0, boundary);
     // Preserve trailing syntax, never a brace inside a passphrase.
-    const closing = /(?:[}\]]+|(?:<\/[\w:.-]+>)+)[ \t]*$/.exec(tail)?.[0] ?? "";
+    const closing =
+      /(?:[}\]]+,?|(?:<\/[\w:.-]+>)+)[ \t]*$/.exec(tail)?.[0] ?? "";
     if (boundary >= 0) return closing + between.slice(boundary);
     return closing || (end < text.length ? " " : "");
   }
