@@ -132,6 +132,23 @@ test("shell operators after a password preserve commands but not later credentia
     expect(redactSecrets(text)).not.toContain("second");
 });
 
+test("numeric passcodes are not public YAML settings", () => {
+  for (const label of [
+    "one_time_code",
+    "one-time-passcode",
+    "pass_code",
+    "otp_code",
+    "mfa_code",
+    "verification_code",
+    "backup_code",
+    "security_pin",
+  ]) {
+    const input = "password:\n  " + label + ": 123456";
+    expect(redactSecrets(input)).toBe(input.replace("123456", "[redacted]"));
+    expect(redactData({ [label]: 123456 })).toEqual({ [label]: "[redacted]" });
+  }
+});
+
 test("an empty credential does not consume the next setting", () => {
   for (const text of [
     "PASSWORD=\nMODE=debug",

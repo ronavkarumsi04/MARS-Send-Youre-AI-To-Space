@@ -10,7 +10,9 @@ const tokens = [
   /(?<![a-z0-9])(?:sk-|xai-|gsk_|AIza|nvapi-|hf_|glpat-|npm_|csk-)[a-z0-9_-]{16,}/gi,
   /\beyJ[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+/gi,
 ];
-const field = String.raw`(?:api[ _-]?key|(?:access|auth|refresh|id|session|private|api|security)?[ _-]?token|(?:client[ _-]?)?secret|password|passwd|authorization|cookie|aws_secret_access_key)`;
+const passcode =
+  "(?:pass[ _-]?code|otp|(?:one[ _-]?time|otp|mfa|2fa|auth|access|login|security|verification|recovery|backup)[ _-]?(?:code|pin|pass[ _-]?code|password))";
+const field = String.raw`(?:api[ _-]?key|(?:access|auth|refresh|id|session|private|api|security)?[ _-]?token|(?:client[ _-]?)?secret|password|passwd|${passcode}|authorization|cookie|aws_secret_access_key)`;
 const sensitiveField = new RegExp(`(?:^|[_-])${field}$`, "i");
 const pendingCredential = new RegExp(
   String.raw`(?:\b|_)(?:${field}[*_]{0,2}(?:\s*[:=]|\s*$)|(?:bearer|basic|api|access|auth|refresh|session|client|private|security|id)\s*$)|[?&](?:key|sig|signature)=|--\w`,
@@ -351,6 +353,7 @@ export function secretValues(
 /** Copy JSON-shaped diagnostic data without editing the live request or serialized syntax. */
 export function redactData<T>(value: T, known: readonly string[] = []): T {
   function copy(item: unknown, sensitive = false): unknown {
+    if (sensitive && typeof item === "number") return MASK;
     if (typeof item === "string")
       return sensitive ? MASK : redactSecrets(item, known);
     if (Array.isArray(item)) return item.map((child) => copy(child, sensitive));
