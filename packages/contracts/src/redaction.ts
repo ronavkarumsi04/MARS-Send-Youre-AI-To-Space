@@ -60,7 +60,7 @@ export function redactSecrets(
       return prefix + quote + MASK + quote;
     })
     .replace(
-      /\b(?:Bearer\s+[a-z0-9._~+/=-]+|Basic\s+[a-z0-9._~+/=-]{8,})/gi,
+      /\b(?:Bearer\s+(?!(?:authentication|auth|tokens?)(?![a-z0-9._~+/=-]))[a-z0-9._~+/=-]+|Basic\s+(?!authentication(?![a-z0-9._~+/=-]))[a-z0-9._~+/=-]{8,})/gi,
       MASK,
     );
   for (const pattern of tokens) out = out.replace(pattern, MASK);

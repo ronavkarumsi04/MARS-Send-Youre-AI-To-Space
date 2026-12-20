@@ -46,6 +46,8 @@ test("display redaction covers provider tokens, headers, assignments and opaque 
     "API keys",
     "max_tokens: 100",
     "basic checks",
+    "Implement Bearer authentication",
+    "Document Basic authentication",
     "OPENAI_API_KEY is unset",
   ]) {
     expect(redactSecrets(text)).toBe(text);
