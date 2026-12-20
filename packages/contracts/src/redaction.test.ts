@@ -84,6 +84,13 @@ test("display redaction covers provider tokens, headers, assignments and opaque 
   }
 });
 
+test("printing a quoted here-document marker does not open a body", () => {
+  for (const marker of ['"<<EOF"', "'<<EOF'", '"foo <<EOF bar"', "\\<\\<EOF"]) {
+    const input = `~~~bash\necho ${marker}\nPASSWORD=inert && echo done\n~~~`;
+    expect(redactSecrets(input)).toBe(input.replace("inert", "[redacted]"));
+  }
+});
+
 test("here-document bodies are literal data, not shell commands", () => {
   for (const marker of ["EOF", "'EOF'", '"EOF"', "\\EOF", "-EOF"]) {
     const example = [
