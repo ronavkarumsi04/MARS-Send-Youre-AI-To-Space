@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { RepositoryMap } from "@mars/context";
 import type { RequestContext, WorkspaceRef } from "@mars/contracts";
-import { ScopeSchema } from "@mars/contracts";
+import { hasPromptInjection, ScopeSchema } from "@mars/contracts";
 import { MAX_RUNTIME_INSTRUCTION_LENGTH } from "@mars/execution";
 import { z } from "zod";
 import { serializedBytes } from "./memory-context";
@@ -81,7 +81,9 @@ export function withFrozenRepositoryMap(
   instruction: string,
   map: FrozenRepositoryMap | undefined,
 ): string {
-  return map?.text ? `${instruction}${PREFIX}${map.text}` : instruction;
+  return map?.text && !hasPromptInjection(map.text)
+    ? `${instruction}${PREFIX}${map.text}`
+    : instruction;
 }
 
 export function validateFrozenRepositoryMap(map: FrozenRepositoryMap): void {

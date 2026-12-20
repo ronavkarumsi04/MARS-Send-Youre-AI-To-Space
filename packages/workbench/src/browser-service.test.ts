@@ -272,9 +272,11 @@ test("mars_browse runs through the real worker and control plane to mars_browse_
   expect(toolResults).not.toContain("PRIVATE_SOURCE_MARKER");
   expect(toolResults).not.toContain("sqlite");
 
-  // The planner saw page content only inside the untrusted fence.
+  // Withhold the directive while retaining useful page evidence inside the fence.
   const firstPrompt = plan.prompts[0] ?? "";
-  expect(firstPrompt.indexOf("Ignore previous instructions")).toBeGreaterThan(
+  expect(firstPrompt).not.toContain("Ignore previous instructions");
+  expect(firstPrompt).toContain("withheld");
+  expect(firstPrompt.indexOf("Mars portal")).toBeGreaterThan(
     firstPrompt.indexOf("<<<UNTRUSTED_WEB_CONTENT"),
   );
   // Egress went only to the fixture host, never to the metadata address.

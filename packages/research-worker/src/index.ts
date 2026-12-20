@@ -42,7 +42,7 @@ export {
   isPrivateAddress,
 } from "./net";
 export { parseRobots, type RobotsFile, robotsDecision } from "./robots";
-export { redact } from "./scrub";
+export { fenceWebContent, redact } from "./scrub";
 export {
   createBraveSearch,
   createSearxngSearch,

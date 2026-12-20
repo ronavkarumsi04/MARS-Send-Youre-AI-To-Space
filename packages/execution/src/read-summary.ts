@@ -2,6 +2,7 @@ import { extname } from "node:path";
 import { z } from "zod";
 
 export const MAX_READ_BYTES = 128 * 1024;
+export const OUTLINE_HINT = `Call mars_read with path, offset (1-based) and limit (1-2000 lines) for the needed section and edit anchors. Range pages are bounded to ${MAX_READ_BYTES} UTF-8 bytes; follow continuation offsets.`;
 const MAX_OUTLINE_LINE_CHARS = 512;
 export const ReadSummaryOptionsSchema = z
   .object({
@@ -214,5 +215,5 @@ export function renderRead(
     preview.push(line);
     bytes += Buffer.byteLength(line, "utf8") + 1;
   }
-  return `${header}\n${symbols}${outline.truncated ? "\n[outline symbol limit reached]" : ""}\n\nHead (${Math.min(config.headLines, lines.length)} requested lines; bounded preview):\n${preview.join("\n")}\n\nCall mars_read with path, offset (1-based) and limit (1-2000 lines) for the needed section and edit anchors. Range pages are bounded to ${MAX_READ_BYTES} UTF-8 bytes; follow continuation offsets.`;
+  return `${header}\n${symbols}${outline.truncated ? "\n[outline symbol limit reached]" : ""}\n\nHead (${Math.min(config.headLines, lines.length)} requested lines; bounded preview):\n${preview.join("\n")}\n\n${OUTLINE_HINT}`;
 }

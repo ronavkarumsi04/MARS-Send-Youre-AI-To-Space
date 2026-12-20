@@ -1875,7 +1875,10 @@ function readTool(
         content.byteLength >
           ReadSummaryOptionsSchema.parse(summary).thresholdBytes
       )
-        return toolResult(renderRead(path, content, {}, summary));
+        return {
+          ...toolResult(renderRead(path, content, {}, summary)),
+          details: { marsReadOutline: true },
+        };
       const text = new TextDecoder("utf-8", { fatal: true }).decode(content);
       if (
         format !== "hashline" &&
@@ -1930,7 +1933,7 @@ function readRows(
           : format === "apply_patch"
             ? "mars_apply_patch"
             : "mars_replace";
-        const truncated = `[line ${n} truncated; use ${editHint} or mars_execute to inspect; continue with offset=${n + 1}]`;
+        const truncated = `[line ${n} truncated; options: ${editHint} or mars_execute to inspect; continue with offset=${n + 1}]`;
         const encoded = Buffer.from(row, "utf8");
         let end = Math.max(
           0,
