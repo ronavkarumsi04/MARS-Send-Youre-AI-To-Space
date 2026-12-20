@@ -213,12 +213,13 @@ function shellWordEnd(text: string, lineStart: number, start: number) {
       (i === lineStart || /[\s;&|()]/.test(text.charAt(i - 1)))
     ) {
       // Quotes in shell comments are prose, not multiline strings.
-      const end = text.indexOf("\n", start);
-      return end < 0
-        ? text.length
-        : text.charAt(end - 1) === "\r"
-          ? end - 1
-          : end;
+      for (let end = start; end < text.length; end++) {
+        const current = text.charAt(end);
+        if (current === script || current === "\r" || current === "\n")
+          return end;
+        if (script && script !== "'" && current === "\\") end++;
+      }
+      return text.length;
     } else if (ch === "'" || ch === '"' || ch === "`") {
       if (i < start && !script && startsScript(text.slice(lineStart, i)))
         script = ch;

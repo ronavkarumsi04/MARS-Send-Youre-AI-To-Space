@@ -159,6 +159,15 @@ test("quoted scripts preserve commands and URLs preserve query parameters", () =
 });
 
 test("shell comment punctuation never consumes the following command", () => {
+  for (const input of [
+    "$ bash -c 'echo yes # PASSWORD=inert' && echo done",
+    '$ sh -ce "echo yes # PASSWORD=inert" && echo done',
+    '$ sh -c "echo yes # PASSWORD=inert\\"tail" && echo done',
+  ]) {
+    expect(redactSecrets(input)).toBe(
+      input.replace(/inert(?:\\"tail)?/, "[redacted]"),
+    );
+  }
   for (const comment of ["# don't share", 'echo done # avoid "printing']) {
     const script =
       "```sh\r\n" + comment + " PASSWORD=inert\r\necho next\r\n```";
