@@ -32,13 +32,49 @@ import {
 } from "@mars/contracts/canonical";
 import { z } from "zod";
 import {
+  createLocalEmbeddingProvider,
+  deserializeEmbedding,
+  type EmbeddingProvider,
+  serializeEmbedding,
+} from "./embeddings";
+import {
   type JournalInput,
   type JournalMessage,
   JournalMessageSchema,
   parseJournal,
 } from "./journal";
+import {
+  type RetrievalOptions,
+  type RetrievalResult,
+  rankRetrieval,
+  retrievalOptionsSchema,
+} from "./retrieval";
 import { scanThreat } from "./threats";
 
+export {
+  type RetrievalBenchmarkCategory,
+  type RetrievalBenchmarkMetrics,
+  type RetrievalBenchmarkOptions,
+  type RetrievalBenchmarkResult,
+  runRetrievalBenchmark,
+} from "./benchmark";
+export {
+  cosineSimilarity,
+  createHttpEmbeddingProvider,
+  createLocalEmbeddingProvider,
+  deserializeEmbedding,
+  type EmbeddingProvider,
+  type HttpEmbeddingOptions,
+  normalizeVector,
+  serializeEmbedding,
+} from "./embeddings";
+export type {
+  RetrievalHit,
+  RetrievalMode,
+  RetrievalOptions,
+  RetrievalResult,
+  RetrievalScores,
+} from "./retrieval";
 export {
   findInvisibleCodePoint,
   INVISIBLE_CODE_POINT_RANGES,
@@ -145,6 +181,7 @@ export interface MemoryStoreOptions {
   budgets?: { profile?: number; project?: number };
   hostPrivateRoots?: string[];
   now?: () => Date;
+  embedder?: EmbeddingProvider;
 }
 export interface MemorySnapshot {
   revision: number;
@@ -183,6 +220,12 @@ interface RevisionRow {
   row_hash: string;
   request_id: string;
   superseded_by: string | null;
+}
+interface EmbeddingRow {
+  model_id: string;
+  content_hash: string;
+  dimensions: number;
+  vector: Uint8Array;
 }
 interface JournalRow {
   scope_key: string;
@@ -300,7 +343,11 @@ export class DurableMemoryStore
   private queue: Promise<unknown> = Promise.resolve();
   private closed = false;
   private budgets: { profile: number; project: number };
+  private readonly embedder: EmbeddingProvider;
   constructor(private readonly options: MemoryStoreOptions) {
+    this.embedder = options.embedder ?? createLocalEmbeddingProvider();
+    validate(id, this.embedder.modelId);
+    validate(z.number().int().positive(), this.embedder.dimensions);
     this.budgets = validate(
       z.object({
         profile: z.number().int().nonnegative(),
@@ -342,6 +389,7 @@ export class DurableMemoryStore
         CREATE TABLE IF NOT EXISTS streams (stream_key TEXT PRIMARY KEY, owner TEXT, project TEXT, workspace TEXT, target TEXT, last_seq INTEGER);
         CREATE TABLE IF NOT EXISTS entries (entry_id TEXT PRIMARY KEY, owner TEXT, project TEXT, workspace TEXT, target TEXT, first_seq INTEGER);
         CREATE TABLE IF NOT EXISTS entry_revisions (entry_id TEXT, revision INTEGER, commit_seq INTEGER, record TEXT, row_hash TEXT, request_id TEXT, superseded_by TEXT, PRIMARY KEY(entry_id,revision));
+        CREATE TABLE IF NOT EXISTS memory_embeddings (entry_id TEXT NOT NULL PRIMARY KEY, model_id TEXT NOT NULL, content_hash TEXT NOT NULL, dimensions INTEGER NOT NULL, vector BLOB NOT NULL, updated_at TEXT NOT NULL);
         CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(entry_id UNINDEXED, fact, tokenize="unicode61 tokenchars '_'");
         INSERT INTO memory_fts(memory_fts,rank) VALUES('secure-delete',1);
         CREATE TABLE IF NOT EXISTS sessions (session_id TEXT PRIMARY KEY, scope_key TEXT, owner TEXT, project TEXT, workspace TEXT);
@@ -500,6 +548,13 @@ export class DurableMemoryStore
       this.db
         .query("INSERT INTO memory_fts(entry_id,fact) VALUES(?,?)")
         .run(entry.entry_id, entry.fact);
+    if (entry.deleted) this.deleteEmbedding(entry.entry_id);
+    else
+      this.db
+        .query(
+          "DELETE FROM memory_embeddings WHERE entry_id=? AND content_hash<>?",
+        )
+        .run(entry.entry_id, sha256(entry.fact));
     this.db
       .query(
         "INSERT INTO streams VALUES(?,?,?,?,?,?) ON CONFLICT(stream_key) DO UPDATE SET last_seq=excluded.last_seq",
@@ -735,6 +790,171 @@ export class DurableMemoryStore
           .all(match, ...args(ctx)) as { entry_id: string }[]
       ).map((row) => this.find(ctx, row.entry_id, true)),
     );
+  }
+  private cachedEmbedding(
+    entryId: string,
+    hash: string,
+  ): Float32Array | undefined {
+    const row = this.db
+      .query(
+        "SELECT model_id,content_hash,dimensions,vector FROM memory_embeddings WHERE entry_id=?",
+      )
+      .get(entryId) as EmbeddingRow | null;
+    if (
+      row?.model_id === this.embedder.modelId &&
+      row.content_hash === hash &&
+      row.dimensions === this.embedder.dimensions
+    ) {
+      try {
+        return deserializeEmbedding(row.vector, row.dimensions);
+      } catch {
+        fail("corrupt_record");
+      }
+    }
+  }
+  private async embed(texts: readonly string[]): Promise<Float32Array[]> {
+    if (!texts.length) return [];
+    const vectors = await this.embedder.embed(texts);
+    if (
+      vectors.length !== texts.length ||
+      vectors.some(
+        (vector) =>
+          !(vector instanceof Float32Array) ||
+          vector.length !== this.embedder.dimensions ||
+          vector.some((value) => !Number.isFinite(value)),
+      )
+    ) {
+      throw new Error("Embedding provider returned an invalid batch");
+    }
+    return vectors;
+  }
+  async syncEmbeddings(ctx: RequestContext): Promise<number> {
+    this.context(ctx);
+    const pending = this.transaction(() =>
+      this.view(ctx, this.revision(ctx)).entries.flatMap((entry) => {
+        const hash = sha256(entry.fact);
+        return this.cachedEmbedding(entry.entry_id, hash)
+          ? []
+          : [{ entry, hash }];
+      }),
+    );
+    if (!pending.length) return 0;
+    const vectors = await this.embed(pending.map(({ entry }) => entry.fact));
+    return this.write(() => {
+      const put = this.db.query(
+        `INSERT INTO memory_embeddings(entry_id,model_id,content_hash,dimensions,vector,updated_at) VALUES(?,?,?,?,?,?)
+         ON CONFLICT(entry_id) DO UPDATE SET model_id=excluded.model_id,content_hash=excluded.content_hash,
+           dimensions=excluded.dimensions,vector=excluded.vector,updated_at=excluded.updated_at`,
+      );
+      let indexed = 0;
+      for (const [i, { entry, hash }] of pending.entries()) {
+        const row = this.latest(entry.entry_id);
+        if (!row) continue;
+        const current = this.decode(row);
+        if (
+          current.deleted ||
+          sha256(current.fact) !== hash ||
+          this.cachedEmbedding(entry.entry_id, hash)
+        )
+          continue;
+        const vector = vectors[i];
+        if (!vector) throw new Error("Missing embedding vector");
+        put.run(
+          entry.entry_id,
+          this.embedder.modelId,
+          hash,
+          this.embedder.dimensions,
+          serializeEmbedding(vector),
+          this.now(),
+        );
+        indexed++;
+      }
+      return indexed;
+    });
+  }
+  private lexicalScores(
+    ctx: RequestContext,
+    terms: string[],
+    includeProfile: boolean,
+  ): Map<string, number> {
+    const scores = new Map<string, number>();
+    if (!terms.length) return scores;
+    const query = this.db.query(
+      `SELECT e.entry_id, -bm25(memory_fts) AS relevance FROM memory_fts
+       JOIN entries e ON e.entry_id=memory_fts.entry_id
+       WHERE memory_fts MATCH ? AND ${visibility} AND (? OR e.target <> 'profile')
+       ORDER BY relevance DESC,e.entry_id`,
+    );
+    const match = (operator: string) =>
+      query.all(terms.join(operator), ...args(ctx), Number(includeProfile)) as {
+        entry_id: string;
+        relevance: number;
+      }[];
+    const add = (rows: ReturnType<typeof match>, scale: number) => {
+      const best = rows[0]?.relevance || 1;
+      for (const { entry_id, relevance } of rows)
+        scores.set(
+          entry_id,
+          Math.max(scores.get(entry_id) ?? 0, (relevance / best) * scale),
+        );
+    };
+    const strict = match(" AND ");
+    if (strict.length < 3 && terms.length > 1)
+      add(match(" OR "), strict.length ? 0.7 : 1);
+    add(strict, 1);
+    return scores;
+  }
+  async retrieve(
+    ctx: RequestContext,
+    query: string,
+    options?: RetrievalOptions,
+  ): Promise<RetrievalResult> {
+    this.context(ctx);
+    validate(z.string(), query);
+    const settings = validate(retrievalOptionsSchema, options ?? {});
+    const now = settings.now ?? this.options.now?.() ?? new Date();
+    if (!settings.limit || !/[\p{L}\p{N}_]/u.test(query))
+      return rankRetrieval([], undefined, settings, now);
+    const useVectors = settings.mode !== "bm25";
+    const candidates = this.transaction(() => {
+      const scores =
+        settings.mode === "semantic"
+          ? new Map<string, number>()
+          : this.lexicalScores(
+              ctx,
+              [...new Set(searchTerms(query))].map((term) => `"${term}"`),
+              settings.includeProfile,
+            );
+      return this.view(ctx, this.revision(ctx)).entries.flatMap((entry) => {
+        const bm25 = scores.get(entry.entry_id) ?? 0;
+        if (
+          (!settings.includeProfile && entry.target === "profile") ||
+          (!useVectors && !bm25)
+        )
+          return [];
+        return [
+          {
+            entry,
+            bm25,
+            vector: useVectors
+              ? this.cachedEmbedding(entry.entry_id, sha256(entry.fact))
+              : undefined,
+          },
+        ];
+      });
+    });
+    let queryVector: Float32Array | undefined;
+    if (useVectors && candidates.length) {
+      const missing = candidates.filter(({ vector }) => !vector);
+      const [embeddedQuery, ...vectors] = await this.embed([
+        query,
+        ...missing.map(({ entry }) => entry.fact),
+      ]);
+      queryVector = embeddedQuery;
+      for (const [i, candidate] of missing.entries())
+        candidate.vector = vectors[i];
+    }
+    return rankRetrieval(candidates, queryVector, settings, now);
   }
   async provenance(
     ctx: RequestContext,
@@ -1058,7 +1278,13 @@ export class DurableMemoryStore
       );
     this.db.query("DELETE FROM exports WHERE owner=?").run(owner);
   }
+  private deleteEmbedding(entryId: string): void {
+    this.db
+      .query("DELETE FROM memory_embeddings WHERE entry_id=?")
+      .run(entryId);
+  }
   private eraseEntry(entryId: string): void {
+    this.deleteEmbedding(entryId);
     this.db.query("DELETE FROM memory_fts WHERE entry_id=?").run(entryId);
     this.db.query("DELETE FROM entry_revisions WHERE entry_id=?").run(entryId);
     this.db.query("DELETE FROM entries WHERE entry_id=?").run(entryId);
