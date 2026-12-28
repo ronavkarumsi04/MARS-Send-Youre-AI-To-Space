@@ -46,6 +46,7 @@ function paramsSchema<M extends BridgeMethod>(method: M): ParamsByMethod[M] {
 
 export const ParamsSchema = {
   "workbench.describe": paramsSchema("workbench.describe"),
+  "execution.prewarm": paramsSchema("execution.prewarm"),
   "tasks.list": paramsSchema("tasks.list"),
   "tasks.inspect": paramsSchema("tasks.inspect"),
   "tasks.events": paramsSchema("tasks.events"),
@@ -75,6 +76,7 @@ export const ParamsSchema = {
 
 export const ResultSchema = {
   "workbench.describe": DescribeResultSchema,
+  "execution.prewarm": z.null(),
   "tasks.list": z.array(TaskSchema).max(10_000),
   "tasks.inspect": InspectResultSchema,
   "tasks.events": z.array(EventEnvelopeSchema).max(10_000),

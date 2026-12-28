@@ -241,6 +241,32 @@ function fixture(overrides: Partial<WorkbenchOperations> = {}) {
   return { server, api, calls, url, send };
 }
 
+test("execution prewarm dispatches only a scoped request with empty params", async () => {
+  let calls = 0;
+  const { send } = fixture({
+    async prewarmExecution() {
+      calls++;
+    },
+  });
+  const request = { method: "execution.prewarm", context, params: {} };
+  expect(
+    (await send({ ...request, params: { prompt: "ignored" } })).status,
+  ).toBe(400);
+  expect(
+    (
+      await send({
+        ...request,
+        context: { ...context, scope: { ...scope, project_id: "other" } },
+      })
+    ).status,
+  ).toBe(403);
+  expect(calls).toBe(0);
+  const response = await send(request);
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ result: null });
+  expect(calls).toBe(1);
+});
+
 test("bot session RPC strictly dispatches catalogs, folder changes, and launch selections", async () => {
   const now = "2026-11-01T12:00:00.000Z";
   const folder = {

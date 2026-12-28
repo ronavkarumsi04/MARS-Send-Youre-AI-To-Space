@@ -568,6 +568,7 @@ export const RpcRequestSchema = z.discriminatedUnion("method", [
     "tasks.journal",
     z.object({ task_id: id, entry_ids: JournalEntryIdsSchema }).strict(),
   ),
+  method("execution.prewarm", z.object({}).strict()),
   method("tasks.start", StartParamsSchema),
   method(
     "tasks.resume",

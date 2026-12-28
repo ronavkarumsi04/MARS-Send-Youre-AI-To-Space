@@ -64,6 +64,7 @@ import {
   MAX_RUNTIME_INSTRUCTION_LENGTH,
   MIN_INITIAL_OUTPUT_RESERVE,
   openRuntimeSession,
+  prewarmExecutionRuntime,
   selectEditFormat,
   selectExecutionModel,
 } from "@mars/execution/preflight";
@@ -3347,11 +3348,13 @@ export async function createWorkbenchHost(
         | "reorderFolders"
         | "deleteFolder"
         | "assignTaskFolder"
+        | "prewarmExecution"
       >
     > = {
     scope: options.scope,
     changes: checked(combiner.changes),
     combine: checked(combiner.combine),
+    prewarmExecution: checked(() => prewarmExecutionRuntime()),
     listModels: checked(async () => modelCatalog()),
     listFolders: checked((context, botId) =>
       options.store.listFolders(context, botId),
@@ -4603,6 +4606,7 @@ export async function createWorkbenchHost(
       return workspaceTaskId;
     },
     describe: track(api.describe),
+    prewarmExecution: track(api.prewarmExecution),
     create: track(api.create),
     list: track(api.list),
     listModels: track(api.listModels),

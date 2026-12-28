@@ -88,6 +88,14 @@ export const loadExecutionRuntime = createExecutionRuntimeLoader(
   () => import("./runtime"),
 );
 
+export async function prewarmExecutionRuntime(
+  load: () => Promise<unknown> = loadExecutionRuntime,
+): Promise<void> {
+  try {
+    await load();
+  } catch {}
+}
+
 export async function openRuntimeSession(options: RuntimeSessionOptions) {
   return (await loadExecutionRuntime()).openRuntimeSession(options);
 }

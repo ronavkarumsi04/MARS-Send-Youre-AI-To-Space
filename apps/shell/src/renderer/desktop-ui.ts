@@ -58,6 +58,7 @@ import {
   taskPrompt,
 } from "./desktop-store";
 import type { ShellDocument, ShellElement } from "./dom";
+import { createComposePrewarm } from "./execution-prewarm";
 import type { ExtensionItem, ExtensionsApi } from "./extensions-view";
 import { folderIcon } from "./folder-icons";
 import { createIdeController } from "./ide-controller";
@@ -275,6 +276,9 @@ export function createDesktopUI(host: DesktopHost) {
   let refreshing = false;
   let initialLoad = true;
   let workspaceGeneration = 0;
+  const prewarmOnCompose = createComposePrewarm(() =>
+    host.marsWorkbench?.["execution.prewarm"]?.({}),
+  );
   let connectedScope: string | undefined;
   let detailsNeedRefresh = false;
   let modelChoice: "default" | "paid" | "saved" = "default";
@@ -2247,6 +2251,7 @@ export function createDesktopUI(host: DesktopHost) {
     input.disabled = busy;
     input.addEventListener("input", () => {
       draft = input.value;
+      if (mode === "task") void prewarmOnCompose(draft, workspaceGeneration);
       const s = localSession();
       if (s) {
         s.draft = draft;
@@ -2273,6 +2278,7 @@ export function createDesktopUI(host: DesktopHost) {
     select.disabled = busy || Boolean(chat() || localSession()?.taskId);
     select.addEventListener("change", () => {
       mode = select.value as typeof mode;
+      if (mode === "task") void prewarmOnCompose(draft, workspaceGeneration);
       const s = localSession();
       if (s) {
         s.mode = mode;
@@ -3685,6 +3691,9 @@ export function createDesktopUI(host: DesktopHost) {
       "aria-label": "Session prompt",
       maxlength: "8000",
       rows: "4",
+    });
+    prompt.addEventListener("input", () => {
+      void prewarmOnCompose(prompt.value, generation);
     });
     const status = el(
       "p",

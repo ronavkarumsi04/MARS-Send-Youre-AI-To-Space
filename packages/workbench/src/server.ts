@@ -72,6 +72,7 @@ import {
 export interface WorkbenchOperations {
   readonly scope: Scope;
   describe(options?: DescribeOptions): Promise<DescribeResult>;
+  prewarmExecution?(context: RequestContext): Promise<void>;
   create(
     context: RequestContext,
     task: Task,
@@ -452,6 +453,9 @@ async function dispatch(
           request.params.entry_ids,
         ),
       );
+    case "execution.prewarm":
+      await api.prewarmExecution?.(context);
+      return null;
     case "tasks.start":
       return TaskSchema.parse(await api.start(context, request.params));
     case "tasks.resume":

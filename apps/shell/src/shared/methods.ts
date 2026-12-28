@@ -22,6 +22,7 @@ export const READ_METHODS = [
 ] as const;
 
 export const WRITE_METHODS = [
+  "execution.prewarm",
   "tasks.create",
   "tasks.combine",
   "tasks.start",
@@ -142,7 +143,8 @@ type ShellMethods = {
   ) => Promise<BridgeResult<ResultFor<"tasks.gitHandoff">>>;
 };
 
-type CatalogMethod =
+type OptionalShellMethod =
+  | "execution.prewarm"
   | "tasks.changes"
   | "tasks.combine"
   | "models.list"
@@ -153,5 +155,5 @@ type CatalogMethod =
   | "folders.reorder"
   | "folders.delete"
   | "folders.assign_session";
-export type ShellBridge = Omit<ShellMethods, CatalogMethod> &
-  Partial<Pick<ShellMethods, CatalogMethod>>;
+export type ShellBridge = Omit<ShellMethods, OptionalShellMethod> &
+  Partial<Pick<ShellMethods, OptionalShellMethod>>;
