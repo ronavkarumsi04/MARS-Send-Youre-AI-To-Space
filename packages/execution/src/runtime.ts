@@ -44,6 +44,7 @@ import {
   replaceRecovery,
 } from "./anchored-edit";
 import { type EditFormat, resolveEditFormat } from "./edit-format";
+import { createToolTracker, type ToolStats } from "./learning";
 import {
   type BudgetLedger,
   createModelBridge,
@@ -1433,7 +1434,16 @@ export async function openRuntimeSession(options: RuntimeSessionOptions) {
   let activeRun: RunTurns | undefined;
   let queuedUpdate: RuntimeObservation | undefined;
   type AgentSession = Awaited<ReturnType<typeof createSession>>;
+  const tracker = createToolTracker();
+  /** Optional so injected runtimes need not report tool calls. */
+  const toolTelemetry: { toolStats?: () => ToolStats } = {
+    toolStats: () => tracker.snapshot(),
+  };
   const observeSession: Parameters<AgentSession["subscribe"]>[0] = (event) => {
+    if (event.type === "tool_execution_start")
+      tracker.start(event.toolCallId, event.toolName, event.args);
+    else if (event.type === "tool_execution_end")
+      tracker.end(event.toolCallId, event.toolName, event.isError === true);
     if (
       activeRun &&
       event.type === "message_end" &&
@@ -1538,6 +1548,7 @@ export async function openRuntimeSession(options: RuntimeSessionOptions) {
     journalPath,
     modelId: binding.model_id,
     editFormat,
+    ...toolTelemetry,
     /** Exact tool allow-list of this session, sorted; nothing outside it exists for the model. */
     get toolNames() {
       return expectedTools();

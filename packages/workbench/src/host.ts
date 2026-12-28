@@ -30,6 +30,7 @@ import type {
   Scope,
   Task,
   VerificationCheckLogs,
+  VerificationEvidenceRecord,
   WorkbenchInspectFields,
   WorkspaceRef,
 } from "@mars/contracts";
@@ -46,6 +47,7 @@ import {
 import { hasPrivateStateAccess } from "@mars/contracts/private-state";
 import type {
   EditFormatEvidence,
+  ExecutionLedger,
   MarsEditFormat,
   RuntimeObservation,
   RuntimeOutcome,
@@ -56,6 +58,14 @@ import type {
   RuntimeWatch,
   SharedBudget,
 } from "@mars/execution";
+import {
+  defaultEditFormat,
+  estimateTaskProfile,
+  modelProfiles,
+  modelVersion,
+  routeModel,
+  selectEditStrategy,
+} from "@mars/execution/learning";
 import {
   EXECUTION_PACKAGE_VERSION,
   executionFallbacks,
@@ -290,7 +300,17 @@ export interface WorkbenchEditFormats {
   allowSimulated?: boolean;
 }
 
+/**
+ * Verified execution history that picks the model and edit format when the
+ * user has not. Paid models are routed only with `paidConsent`.
+ */
+export interface WorkbenchLearning {
+  ledger: ExecutionLedger;
+  paidConsent?: boolean;
+}
+
 export interface WorkbenchHostOptions {
+  learning?: WorkbenchLearning;
   verifiedExportsOnly?: boolean;
   gitHandoff?: ReturnType<typeof import("./git-handoff").createGitHandoff>;
   verificationReadiness?: {
@@ -1569,6 +1589,7 @@ export async function createWorkbenchHost(
         }
         const iterationsBefore =
           reviewable && options.review ? modelIterations(runtime) : 0;
+        const began = Date.now();
         let raw = await runtime.run(instruction);
         let seen: readonly string[] = [];
         for (;;) {
@@ -1700,6 +1721,13 @@ export async function createWorkbenchHost(
               }
             }
           }
+          await recordExecution(
+            task.task_id,
+            runtime,
+            outcome,
+            verdict,
+            Date.now() - began,
+          );
           stage = "update";
           await options.store.update(context, task.task_id, current.revision, {
             status,
@@ -2013,12 +2041,167 @@ export async function createWorkbenchHost(
         options.workspace.stop(internalContext(options.scope), workspace),
     };
   };
+  const learningScope = JSON.stringify([
+    options.scope.owner_id,
+    options.scope.project_id,
+    options.scope.workspace_id ?? null,
+  ]);
+  /** A format the user configured on the model is never overridden. */
+  const learnedEditFormat = async (
+    context: RequestContext,
+    taskId: string,
+    modelId: string,
+    fallback?: MarsEditFormat,
+  ): Promise<MarsEditFormat | undefined> => {
+    const model = options.registry.getModel(modelId);
+    if (!options.learning || !model || model.editFormat) return undefined;
+    try {
+      const { ledger } = options.learning;
+      const profile = ledger.profile(learningScope, taskId);
+      if (!profile) return undefined;
+      const decision = selectEditStrategy({
+        records: ledger.records(learningScope),
+        modelId,
+        modelVersion: modelVersion(options.registry, model),
+        profile,
+        fallback: fallback ?? defaultEditFormat(model),
+        patchAvailable: Boolean(options.conventions?.applyPatch),
+      });
+      if (decision.reason === "insufficient_evidence") return undefined;
+      await options.store.appendEvent(
+        context,
+        taskId,
+        workbenchEvent({
+          operation: "edit_format.learned",
+          model_id: modelId,
+          ...decision,
+        }),
+      );
+      return decision.format;
+    } catch {
+      // Learning is advisory; the configured default still applies.
+      return undefined;
+    }
+  };
+  /**
+   * Records the task's characteristics and, when `route` is set because
+   * nothing else chose a model, returns the one history favours.
+   */
+  const learnedModel = async (
+    context: RequestContext,
+    task: Task,
+    request: string,
+    checks: number,
+    needsTools: boolean,
+    route: boolean,
+  ): Promise<string | undefined> => {
+    if (!options.learning) return undefined;
+    try {
+      const profile = estimateTaskProfile({
+        instruction: request,
+        acceptanceCriteria: task.acceptance_criteria.length,
+        checks,
+      });
+      const { ledger } = options.learning;
+      ledger.start(learningScope, task.task_id, profile);
+      if (!route) return undefined;
+      const records = ledger.records(learningScope);
+      const decision = routeModel({
+        registry: options.registry,
+        records,
+        profile,
+        budget: task.budget,
+        needsTools,
+        paidConsent:
+          options.learning.paidConsent === true &&
+          task.created_by_kind !== "bot",
+      });
+      if (!decision) return undefined;
+      const model = options.registry.getModel(decision.model_id);
+      if (model && decision.reason !== "insufficient_evidence") {
+        const version = modelVersion(options.registry, model);
+        const measured = modelProfiles(records).find(
+          (item) =>
+            item.model_id === model.id && item.model_version === version,
+        );
+        await options.store.appendEvent(
+          context,
+          task.task_id,
+          workbenchEvent({
+            operation: "model_routing.learned",
+            ...decision,
+            ...profile,
+            performance: measured ?? null,
+          }),
+        );
+      }
+      return decision.model_id;
+    } catch {
+      return undefined;
+    }
+  };
+  const recordExecution = async (
+    taskId: string,
+    runtime: RuntimeSession,
+    outcome: RuntimeOutcome,
+    verdict: VerificationEvidenceRecord | undefined,
+    durationMs: number,
+  ) => {
+    if (!options.learning || outcome.status === "cancelled") return;
+    try {
+      const modelId = outcome.output_model_id ?? runtime.modelId;
+      const model = options.registry.getModel(modelId);
+      const tools = runtime.toolStats?.();
+      if (!model || !tools) return;
+      options.learning.ledger.record(learningScope, {
+        ...tools,
+        task_id: taskId,
+        model_id: modelId,
+        model_version: modelVersion(options.registry, model),
+        edit_format: runtime.editFormat.format,
+        succeeded:
+          outcome.status === "failed"
+            ? false
+            : outcome.status === "completed" &&
+                verdict &&
+                verdict.verdict !== "inconclusive"
+              ? verdict.verified
+              : null,
+        provider_failure:
+          outcome.failure_code === "provider_error" ||
+          outcome.failure_code === "provider_timeout",
+        cost_usd: outcome.usage.reserved_usd,
+        tokens: outcome.usage.input_tokens + outcome.usage.output_tokens,
+        duration_ms: durationMs,
+        recorded_at: Date.now(),
+      });
+    } catch {
+      // Learning is advisory; it never affects the task.
+    }
+  };
   /**
    * Picks the session's edit format from verified benchmark evidence for the
    * selected model on this repository (else the static default) and records
    * the decision with the report digest as task evidence, like routing.
    */
   const editFormatFor = async (
+    context: RequestContext,
+    taskId: string,
+    modelId: string,
+    pinned?: MarsEditFormat,
+  ): Promise<{ editFormat: MarsEditFormat } | Record<string, never>> => {
+    // A resumed journal keeps the edit tool it was launched with.
+    if (pinned) return { editFormat: pinned };
+    const benchmarked = await benchmarkEditFormatFor(context, taskId, modelId);
+    const learned = await learnedEditFormat(
+      context,
+      taskId,
+      modelId,
+      benchmarked.editFormat,
+    );
+    return learned ? { editFormat: learned } : benchmarked;
+  };
+  const benchmarkEditFormatFor = async (
     context: RequestContext,
     taskId: string,
     modelId: string,
@@ -3844,7 +4027,15 @@ export async function createWorkbenchHost(
         )
           throw new WorkbenchError("conflict");
       }
-      const model = selectModel(modelId, needsTools);
+      const learnedModelId = await learnedModel(
+        context,
+        task,
+        request,
+        requiredChecks.length,
+        needsTools,
+        modelId === undefined && !approved,
+      );
+      const model = selectModel(modelId ?? learnedModelId, needsTools);
       const fallbackModelIds =
         modelId === undefined
           ? executionFallbacks(options.registry, model)
@@ -4182,6 +4373,7 @@ export async function createWorkbenchHost(
           context,
           running.task_id,
           resumeModel.id,
+          options.learning ? launch.edit_format?.format : undefined,
         );
         runtime = await runtimeFactory({
           redactOutput: clean,

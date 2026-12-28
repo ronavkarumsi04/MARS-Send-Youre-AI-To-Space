@@ -274,6 +274,7 @@ export async function runServer(
       "edit-format-repository": { type: "string" },
       "edit-format-key-env": { type: "string" },
       "edit-format-key-id": { type: "string" },
+      "route-paid-models": { type: "boolean" },
       state: { type: "string" },
       "mcp-state-dir": { type: "string" },
       port: { type: "string" },
@@ -510,6 +511,7 @@ export async function runServer(
     ...(catalog ? { registry: catalog } : {}),
     ...(specialists ? { specialists } : {}),
     ...(editFormats ? { editFormats } : {}),
+    ...(values["route-paid-models"] ? { routePaidModels: true } : {}),
     ...(mcpStateDir
       ? {
           mcp: (cwd, scope) =>

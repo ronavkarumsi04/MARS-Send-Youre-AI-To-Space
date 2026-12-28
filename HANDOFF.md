@@ -1,5 +1,7 @@
 # HANDOFF
 
+Learned routing and tool selection (OVAL-1 #13/#14): the workbench records each foreground run's model version, edit format, tool failures and repeated calls, spend, duration and host verdict in `skill-outcomes/executions.sqlite` (`packages/execution/src/learning.ts`). After enough verified evidence, unpinned launches choose the default-route model with the lowest cost per verified completion, move off a model after two consecutive failures on comparable work, and replace a poorly performing edit format. Paid routing needs `--route-paid-models`, `allowPaid` and room in the task budget. Delegated children are not measured; no live-model cost or quality gain has been demonstrated.
+
 Failed protected host checks now record compact, scrubbed diagnostic feedback separately from verdicts and review log tails. Write-approved runs can repair and recheck the candidate under the original budget; repeated diagnostics or three repair turns stop the loop. Repository maps prioritize explicit paths and code identifiers, and stale replace/patch errors include bounded excerpts to guide a retry without changing the atomic match rules. `bun scripts/measure-agent-context.ts` exercises ranking, recovery, and the existing budget-aware compaction offline.
 
 A reviewed restart replays the frozen launch instruction only if the bound journal has no user turn. Tasks interrupted before binding remain cancel-only, and recovery still safeguards uncertain actions and queued steering after dispatch.

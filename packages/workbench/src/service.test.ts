@@ -19,6 +19,7 @@ import {
   openRuntimeSession,
   type RuntimeSessionOptions,
 } from "@mars/execution";
+import { ExecutionLedger, modelVersion } from "@mars/execution/learning";
 import { createMemoryStore } from "@mars/memory";
 import { loadModelRegistry } from "@mars/providers";
 import { SkillOutcomeLedger, SkillStore } from "@mars/skills";
@@ -2463,3 +2464,175 @@ test("workbench skill outcomes follow the active skill content and project acros
     reopened.close();
   }
 }, 30000);
+
+test("learned routing escalates off a failing free model, records real tool telemetry across restart and never reaches a paid model", async () => {
+  const f = await fixture();
+  const models = [
+    { name: "weak", free: true },
+    { name: "costly", free: false },
+    { name: "strong", free: true },
+  ].map(({ name, free }) => ({
+    id: `test/${name}`,
+    model: name,
+    providerId: "fixture",
+    capabilities: { tools: true, vision: false, contextWindow: 32_000 },
+    pricing: free
+      ? { free }
+      : { free, inputPerMTokUsd: 1, outputPerMTokUsd: 1 },
+  }));
+  const registry = f.registry.extend({
+    models,
+    routes: { default: models.map(({ id }) => id) },
+  });
+  const calls: string[] = [];
+  const turns = new Map<string, number>();
+  const toolCall = (name: string, args: object) =>
+    sse(
+      {
+        tool_calls: [
+          {
+            index: 0,
+            id: randomUUID(),
+            type: "function",
+            function: { name, arguments: JSON.stringify(args) },
+          },
+        ],
+      },
+      "tool_calls",
+    );
+  const fetch = async (_url: unknown, init?: RequestInit) => {
+    const { model } = JSON.parse(String(init?.body)) as { model: string };
+    calls.push(model);
+    const turn = (turns.get(model) ?? 0) + 1;
+    turns.set(model, turn);
+    if (model === "weak")
+      return turn % 3
+        ? toolCall("mars_read", { path: "missing.txt" })
+        : sse({ content: "Gave up." });
+    return turn % 2
+      ? toolCall("mars_write", { path: "repair.txt", content: "repaired" })
+      : sse({ content: "Done." });
+  };
+  const run = async (
+    client: MarsClient,
+    params: { model?: string } = {},
+  ): Promise<string> => {
+    const created = await client.create({
+      ...repairTask(),
+      ...(params.model ? { requested_model_id: params.model } : {}),
+    });
+    await client.start(created.task_id, {
+      expectedRevision: 0,
+      approvals: { read: true, write: true, execute: false },
+      requiredChecks: [REPAIR_CHECK],
+    });
+    await eventually(
+      () => client.inspect(created.task_id),
+      (value) => value.status !== "running",
+    );
+    return created.task_id;
+  };
+  const first = await f.start(fetch, undefined, registry);
+  await run(first.client);
+  await run(first.client);
+  expect(new Set(calls)).toEqual(new Set(["weak"]));
+  await first.service.close();
+
+  const second = await f.start(fetch, undefined, registry);
+  calls.length = 0;
+  const escalated = await run(second.client);
+  expect(new Set(calls)).toEqual(new Set(["strong"]));
+  expect((await second.client.verification(escalated)).state).toBe("verified");
+  const decisions: Record<string, unknown>[] = [];
+  for (const event of await second.client.events(escalated, undefined)) {
+    const artifact = await second.client.artifact(escalated, event.payload);
+    const payload = JSON.parse(new TextDecoder().decode(artifact.bytes));
+    if (payload.operation === "model_routing.learned") decisions.push(payload);
+  }
+  expect(decisions).toMatchObject([
+    {
+      model_id: "test/strong",
+      reason: "escalated_after_failures",
+      category: "build",
+      complexity: "light",
+    },
+  ]);
+
+  const ledger = new ExecutionLedger(
+    join(f.root, "skill-outcomes", "executions.sqlite"),
+  );
+  try {
+    const rows = ledger.records(
+      JSON.stringify(["test-owner", "test-project", null]),
+    );
+    expect(rows.map((row) => [row.model_id, row.succeeded])).toEqual([
+      ["test/strong", true],
+      ["test/weak", false],
+      ["test/weak", false],
+    ]);
+    expect(rows[1]).toMatchObject({
+      calls: 2,
+      failures: 2,
+      unnecessary: 1,
+      cost_usd: 0,
+    });
+    expect(rows[0]).toMatchObject({ calls: 1, failures: 0, unnecessary: 0 });
+  } finally {
+    ledger.close();
+  }
+
+  calls.length = 0;
+  turns.clear();
+  await run(second.client, { model: "test/weak" });
+  expect(new Set(calls)).toEqual(new Set(["weak"]));
+}, 60_000);
+
+test("a launch drops an edit strategy that history shows failing for this model", async () => {
+  const f = await fixture();
+  const model = f.registry.getModel("fixture/free");
+  if (!model) throw new Error("Missing model");
+  const scopeKey = JSON.stringify(["test-owner", "test-project", null]);
+  const { client, service } = await f.start(async () =>
+    sse({ content: "Fixture complete" }),
+  );
+  const ledger = new ExecutionLedger(
+    join(f.root, "skill-outcomes", "executions.sqlite"),
+  );
+  for (const id of ["one", "two", "three"]) {
+    ledger.start(scopeKey, id, { complexity: "light", category: "build" });
+    ledger.record(scopeKey, {
+      task_id: id,
+      model_id: model.id,
+      model_version: modelVersion(f.registry, model),
+      edit_format: "hashline",
+      succeeded: false,
+      provider_failure: false,
+      cost_usd: 0,
+      tokens: 100,
+      duration_ms: 10,
+      calls: 2,
+      failures: 2,
+      unnecessary: 0,
+      edit_calls: 2,
+      edit_failures: 2,
+      recorded_at: Date.now(),
+    });
+  }
+  ledger.close();
+  const created = await client.create(repairTask());
+  await client.start(created.task_id, {
+    expectedRevision: 0,
+    approvals: { read: true, write: true, execute: false },
+  });
+  await eventually(
+    () => client.inspect(created.task_id),
+    (value) => value.status !== "running",
+  );
+  const launch = f.launches[0];
+  if (!launch) throw new Error("Missing launch");
+  const metadata = JSON.parse(
+    await readFile(join(launch.stateDir, "launch.json"), "utf8"),
+  );
+  expect(metadata.edit_format.format).toBe("replace");
+  await service.close();
+});

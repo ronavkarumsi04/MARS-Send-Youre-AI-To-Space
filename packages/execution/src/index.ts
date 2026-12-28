@@ -5,6 +5,7 @@ import { postmortem } from "@oh-my-pi/pi-utils";
 import { EXECUTION_PACKAGE_VERSION } from "./preflight";
 
 export * from "./edit-format";
+export * from "./learning";
 export {
   type BudgetLedger,
   createModelBridge,
