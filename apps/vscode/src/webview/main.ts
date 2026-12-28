@@ -739,7 +739,7 @@ function renderSelected(s: ViewState, sel: SelectedView): HTMLElement {
       h(
         "p",
         { class: "muted small" },
-        "No session was saved before the interruption. Review the changes and cancel this task.",
+        "No outpost was saved before the interruption. Review the changes and cancel this task.",
       ),
     );
   else if (task.status === "paused")

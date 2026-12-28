@@ -4033,7 +4033,7 @@ export async function createWorkbenchHost(
         }));
       let instruction = replayInitial
         ? initial
-        : "Continue the task from the saved session.";
+        : "Continue the task from the saved outpost.";
       if (reviewedInterruption && !replayInitial)
         instruction +=
           " The last run was interrupted. Check saved progress first. Do not repeat completed actions or retry any action whose outcome is uncertain; ask for guidance instead.";

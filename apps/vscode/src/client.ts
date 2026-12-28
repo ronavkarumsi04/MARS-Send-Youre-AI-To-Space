@@ -164,7 +164,7 @@ export class MarsClient {
       ),
       task.task_id,
     );
-    if (created.session_id !== task.session_id) throw invalid("task session");
+    if (created.session_id !== task.session_id) throw invalid("task outpost");
     return created;
   }
 

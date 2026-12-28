@@ -353,7 +353,7 @@ function taskHeader(
         doc,
         "p",
         {},
-        "Select a session or compose a new task below to get started.",
+        "Select an outpost or compose a new task below to get started.",
       ),
     );
   const candidateRevision =
@@ -1444,8 +1444,8 @@ export function renderShell(
     ),
     state.assistant ? destination("chat", "Chat") : null,
     destination("ide", "Editor"),
-    destination("tasks", "Sessions"),
-    destination("knowledge", "Knowledge"),
+    destination("tasks", "Outposts"),
+    destination("knowledge", "OVAL Knowledge"),
     state.assistant ? destination("extensions", "Extensions") : null,
     state.assistant ? destination("settings", "Settings") : null,
     h(
@@ -1483,7 +1483,7 @@ export function renderShell(
           ]
         : (!state.page || state.page === "tasks") && !state.teamChat?.open
           ? [
-              h(doc, "h2", { class: "sidebar-label" }, "Agent sessions"),
+              h(doc, "h2", { class: "sidebar-label" }, "Agent outposts"),
               ...taskList(doc, state.tasks, task?.task_id, state.onSelect),
             ]
           : []),
@@ -1532,7 +1532,7 @@ export function renderShell(
                   doc,
                   "p",
                   { class: "muted" },
-                  "The project editor is not connected in this build. Your sessions and chat are still available from the sidebar.",
+                  "The project editor is not connected in this build. Your outposts and chat are still available from the sidebar.",
                 ),
               ))
             : state.page === "settings" && state.assistant
@@ -1695,8 +1695,8 @@ export function renderShell(
                 {
                   chat: "Conversation",
                   ide: "Editor",
-                  tasks: "Sessions",
-                  knowledge: "Knowledge",
+                  tasks: "Outposts",
+                  knowledge: "OVAL Knowledge",
                   extensions: "Extensions",
                   settings: "Settings",
                   sample: "Sample run",

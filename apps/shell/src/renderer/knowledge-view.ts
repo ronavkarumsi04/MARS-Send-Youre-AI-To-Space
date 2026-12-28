@@ -111,12 +111,12 @@ function selectTask(doc: ShellDocument, state: KnowledgeState): ShellElement {
     doc,
     "select",
     {
-      "aria-label": "Knowledge session",
+      "aria-label": "OVAL Knowledge outpost",
       "data-focus-key": "knowledge-session",
       disabled: state.tasks.length === 0,
     },
     ...(state.tasks.length === 0
-      ? [h(doc, "option", { value: "" }, "No sessions yet")]
+      ? [h(doc, "option", { value: "" }, "No outposts yet")]
       : []),
     ...state.tasks.map((task) =>
       h(
@@ -184,7 +184,7 @@ export function renderKnowledge(
   const filter = h(
     doc,
     "select",
-    { "aria-label": "Knowledge type", "data-focus-key": "knowledge-type" },
+    { "aria-label": "OVAL Knowledge type", "data-focus-key": "knowledge-type" },
     ...["all", "memory", "file", "symbol", "source", "other"].map((kind) =>
       h(doc, "option", { value: kind }, kind === "all" ? "All types" : kind),
     ),
@@ -194,13 +194,13 @@ export function renderKnowledge(
   const canvas = h(doc, "div", { class: "graph-canvas" });
   const inspector = h(doc, "aside", {
     class: "graph-inspector",
-    "aria-label": "Knowledge details",
+    "aria-label": "OVAL Knowledge details",
     "aria-live": "polite",
   });
   const list = h(doc, "div", {
     class: "graph-node-list",
     role: "group",
-    "aria-label": "Knowledge nodes",
+    "aria-label": "OVAL Knowledge nodes",
   });
   const summary = h(doc, "p", { class: "muted", role: "status" });
   const controls = h(doc, "div", {
@@ -325,7 +325,7 @@ export function renderKnowledge(
         class: "knowledge-network",
         role: "group",
         "aria-label":
-          "Knowledge relationship map. Use the node list to inspect every visible node.",
+          "OVAL Knowledge relationship map. Use the node list to inspect every visible node.",
       },
       ...edges.map((edge) => {
         const a = positions.get(edge.source);
@@ -407,7 +407,7 @@ export function renderKnowledge(
         edge.source === selected || (!impact && edge.target === selected),
     );
     inspector.replaceChildren(
-      h(doc, "p", { class: "eyebrow" }, chosen?.kind ?? "Knowledge"),
+      h(doc, "p", { class: "eyebrow" }, chosen?.kind ?? "OVAL Knowledge"),
       h(doc, "h2", {}, chosen ? "Source details" : "No matching nodes"),
       ...(chosen
         ? [
@@ -538,18 +538,23 @@ export function renderKnowledge(
       doc,
       "header",
       { class: "knowledge-heading" },
-      h(doc, "p", { class: "knowledge-breadcrumb" }, "Workspace / Knowledge"),
+      h(
+        doc,
+        "p",
+        { class: "knowledge-breadcrumb" },
+        "Workspace / OVAL Knowledge",
+      ),
       h(
         doc,
         "h1",
         { "data-focus-key": "heading", tabindex: "-1" },
-        "Knowledge graph",
+        "OVAL Knowledge graph",
       ),
       h(
         doc,
         "p",
         { class: "muted" },
-        "Explore saved memories, code, and the evidence connecting them.",
+        "Explore OVAL learning through saved memories, code, and the evidence connecting them.",
       ),
     ),
     h(
@@ -566,7 +571,7 @@ export function renderKnowledge(
       "p",
       { class: "source-note" },
       view.pendingTaskId
-        ? "Waiting for the selected session’s knowledge."
+        ? "Loading OVAL Knowledge for the selected outpost."
         : files !== undefined
           ? `Local ${languages.join(", ") || "code"} · ${files} ${files === 1 ? "file" : "files"}${graph?.truncated ? " · partial index" : ""} · Memory: ${memoryStatus}. Select a function to see callers${graph?.rename ? " or preview a rename" : ""}. Static references only. Re-index after workspace edits.`
           : `Code graph: ${map?.graph.state.replaceAll("_", " ") ?? "unavailable"} · Memory: ${memoryStatus}${map?.graph.truncated ? " · graph is bounded; search applies to loaded nodes" : ""}. This is a read-only view; a graph is not a memory writer.`,
@@ -575,7 +580,7 @@ export function renderKnowledge(
       ? h(doc, "p", { role: "alert" }, state.eventsError)
       : null,
     view.pendingTaskId
-      ? h(doc, "p", { role: "status" }, "Loading selected session…")
+      ? h(doc, "p", { role: "status" }, "Loading selected outpost…")
       : data.nodes.length
         ? h(
             doc,
@@ -601,15 +606,15 @@ export function renderKnowledge(
               {},
               files !== undefined
                 ? "No indexed functions"
-                : "Knowledge starts with real work.",
+                : "OVAL Knowledge starts with real work.",
             ),
             h(
               doc,
               "p",
               { class: "muted" },
               files !== undefined
-                ? `Re-index after adding a named ${graph?.rename ? "TypeScript, JavaScript, Python or Go" : "TypeScript"} function to this session’s workspace.`
-                : "Select a session launched with read access and saved memory, or ask MARS to build its code graph. Unbuilt and stale graphs are never replaced with sample nodes.",
+                ? `Re-index after adding a named ${graph?.rename ? "TypeScript, JavaScript, Python or Go" : "TypeScript"} function to this outpost’s workspace.`
+                : "Select an outpost launched with read access and saved memory, or ask MARS to build its code graph. Unbuilt and stale graphs are never replaced with sample nodes.",
             ),
           ),
   );

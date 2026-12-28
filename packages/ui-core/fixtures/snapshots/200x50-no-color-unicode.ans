@@ -1,4 +1,4 @@
-MARS  ·  mars-fixture  ·  task-fixture  ·  completed  ·  read-only session                                                                                                                              
+MARS  ·  mars-fixture  ·  task-fixture  ·  completed  ·  read-only outpost                                                                                                                              
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   ⎿ graph built: 412 nodes, 1,280 edges                                                                                                                                                                 
                                                                                                                                                                                                         
@@ -46,5 +46,5 @@ MARS  ·  mars-fixture  ·  task-fixture  ·  completed  ·  read-only session
   Verification is reported separately by the workbench.                                                                                                                                                 
      [untrusted] final artifact (tasks.artifact)                                                                                                                                                        
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-❯ read-only session · type / for commands · start, steer and cancel are not in this client yet                                                                                                          
-read-only session  model free  tokens 41.2k in  ·  6.1k out  cost $0.00 / $0.50  children 1  verify ✔1 ✘1  ·  Verification failed  mars-fixture                                                         
+❯ read-only outpost · type / for commands · start, steer and cancel are not in this client yet                                                                                                          
+read-only outpost  model free  tokens 41.2k in  ·  6.1k out  cost $0.00 / $0.50  drones 1  verify ✔1 ✘1  ·  Verification failed  mars-fixture                                                           

@@ -2474,7 +2474,7 @@ export interface RuntimeBotSessions {
 const BOT_SESSION_TOOLS = {
   mars_list_models_and_skills: {
     name: "mars_list_models_and_skills",
-    label: "List session models and skills",
+    label: "List outpost models and skills",
     description:
       "List model IDs and available skill IDs. Paid models require human consent and cannot be selected by this tool.",
     loadMode: "essential" as const,
@@ -2482,9 +2482,9 @@ const BOT_SESSION_TOOLS = {
   },
   mars_create_bot_session: {
     name: "mars_create_bot_session",
-    label: "Create a bot session",
+    label: "Create a Drone",
     description:
-      "Create a session for the current session's bot. Personal sessions cannot create bot sessions. Set inherit_parent_skills to carry over the parent's selected skills or automatic skill ranking. With explicit skill_ids and automatic parent skills, available workspace skills fill the remaining selection up to 32. It is pending unless start is true. Automatic starts have a limited budget and cannot write, execute, or use paid models.",
+      "Create a Drone for the current outpost's Rover. Personal outposts cannot create Drones. Set inherit_parent_skills to carry over the parent's selected skills or automatic skill ranking. With explicit skill_ids and automatic parent skills, available workspace skills fill the remaining selection up to 32. It is pending unless start is true. Automatic starts have a limited budget and cannot write, execute, or use paid models.",
     loadMode: "essential" as const,
     parameters: defineSchema({
       bot_id: "string?",
@@ -2500,9 +2500,9 @@ const BOT_SESSION_TOOLS = {
   },
   mars_manage_session_folder: {
     name: "mars_manage_session_folder",
-    label: "Manage this bot’s folders",
+    label: "Manage this Rover’s folders",
     description:
-      "Actions: list, create, rename, set_icon, reorder, move_session. Only your bot's folders and sessions are accessible. Omit folder_id to unfile a session. Deleting a folder needs the user's approval and is only done by the user.",
+      "Actions: list, create, rename, set_icon, reorder, move_session. Only your Rover's folders and outposts are accessible. Omit folder_id to unfile an outpost. Deleting a folder needs the user's approval and is only done by the user.",
     loadMode: "essential" as const,
     parameters: defineSchema({
       action: "string",
@@ -2520,7 +2520,7 @@ function botSessionTools(
   { checkTool }: ToolDeps,
   sessions: RuntimeBotSessions,
 ): CustomTool[] {
-  const text = boundedText("Bot sessions");
+  const text = boundedText("Rover outposts");
   return [
     {
       ...BOT_SESSION_TOOLS.mars_list_models_and_skills,

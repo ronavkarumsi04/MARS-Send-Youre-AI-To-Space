@@ -15,7 +15,7 @@ import {
 } from "@oh-my-pi/pi-tui";
 import { parseArgs } from "../cli-args";
 import { CliUsageError } from "../cli-errors";
-import { SESSION_USAGE as USAGE } from "../usage";
+import { OUTPOST_USAGE, SESSION_USAGE } from "../usage";
 import { resolveWorkbenchLocation } from "../workbench-location";
 import { renderTranscript } from "./cards";
 import { httpTransport, SessionClient, type SessionTransport } from "./client";
@@ -211,7 +211,10 @@ async function defaultConnectionPath(
   return join(state, "connection.json");
 }
 
-export async function runSession(args: string[]): Promise<void> {
+export async function runSession(
+  args: string[],
+  command: "outpost" | "session" = "session",
+): Promise<void> {
   const { values, positionals } = parseArgs({
     args,
     strict: true,
@@ -227,7 +230,7 @@ export async function runSession(args: string[]): Promise<void> {
     },
   });
   if (values.help) {
-    console.log(USAGE);
+    console.log(command === "outpost" ? OUTPOST_USAGE : SESSION_USAGE);
     return;
   }
   if (positionals.length > 1)
@@ -253,7 +256,7 @@ export async function runSession(args: string[]): Promise<void> {
     throw new CliUsageError("Use either --fixture or --connection, not both.");
   if (!process.stdout.isTTY)
     throw new Error(
-      "mars session needs an interactive terminal; use mars render for piped output.",
+      "mars outpost needs an interactive terminal; use mars render for piped output.",
     );
   let transport: SessionTransport;
   if (values.fixture !== undefined) {

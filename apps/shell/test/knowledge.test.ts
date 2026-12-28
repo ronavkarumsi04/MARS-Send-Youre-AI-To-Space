@@ -74,10 +74,12 @@ test("no source data, stale graphs, and older hosts never create sample nodes", 
   const doc = new MiniDocument();
   const empty: ShellState = { tasks: [], events: [], artifacts: [] };
   const view = renderKnowledge(doc, empty) as MiniElement;
-  expect(view.textContent).toContain("Knowledge starts with real work");
+  expect(view.textContent).toContain("OVAL Knowledge starts with real work");
   expect(findAll(view, (node) => node.tagName === "SVG")).toHaveLength(0);
   expect(
-    find(view, "aria-label", "Knowledge session").attributes.has("disabled"),
+    find(view, "aria-label", "OVAL Knowledge outpost").attributes.has(
+      "disabled",
+    ),
   ).toBe(true);
   const state = await populated();
   if (!state.selectedTask?.context_map) throw new Error("Missing map");
@@ -127,9 +129,9 @@ test("search, type filtering, selection, relationships and zoom work without los
   doc.root.append(view);
   find(view, "data-knowledge-list-node", "code:b").click();
   expect(state.knowledge?.selectedId).toBe("code:b");
-  expect(find(view, "aria-label", "Knowledge details").textContent).toContain(
-    "src/b.ts",
-  );
+  expect(
+    find(view, "aria-label", "OVAL Knowledge details").textContent,
+  ).toContain("src/b.ts");
   const initialBox = findAll(
     view,
     (node) => node.tagName === "SVG",
@@ -151,7 +153,7 @@ test("search, type filtering, selection, relationships and zoom work without los
   );
   search.value = "";
   search.dispatch("input");
-  const type = find(view, "aria-label", "Knowledge type");
+  const type = find(view, "aria-label", "OVAL Knowledge type");
   type.value = "symbol";
   type.dispatch("change");
   expect(
@@ -225,9 +227,9 @@ test("edit impact follows incoming calls across filters, caps depth, and navigat
   find(impact, "data-caller", "code:load").click();
   expect(search.value).toBe("");
   expect(state.knowledge?.selectedId).toBe("code:load");
-  expect(find(view, "aria-label", "Knowledge details").textContent).toContain(
-    "src/load.ts:3",
-  );
+  expect(
+    find(view, "aria-label", "OVAL Knowledge details").textContent,
+  ).toContain("src/load.ts:3");
   expect(find(view, "aria-label", "Edit impact").textContent).toContain(
     "src/app.ts:13",
   );
@@ -247,7 +249,7 @@ test("rerenders preserve the selected function among same-file namesakes", async
   find(view, "data-knowledge-list-node", "code:shadow").click();
   const rerendered = renderKnowledge(doc, state) as MiniElement;
   expect(
-    find(rerendered, "aria-label", "Knowledge details").textContent,
+    find(rerendered, "aria-label", "OVAL Knowledge details").textContent,
   ).toContain("src/load.ts:42");
   expect(state.knowledge?.selectedId).toBe("code:shadow");
 });
@@ -580,22 +582,22 @@ test("knowledge navigation and session selection stay in the knowledge section",
   const controller = createController(fakeBridge(data), doc, doc.root);
   await controller.load();
   find(doc.root, "data-page", "knowledge").click();
-  const select = find(doc.root, "aria-label", "Knowledge session");
+  const select = find(doc.root, "aria-label", "OVAL Knowledge outpost");
   const next = data.tasks.find((task) => task.task_id !== select.value);
   if (!next) throw new Error("Expected another fixture session");
   select.value = next.task_id;
   select.dispatch("change");
-  expect(doc.root.textContent).toContain("Loading selected session…");
-  expect(find(doc.root, "aria-label", "Knowledge session").value).toBe(
+  expect(doc.root.textContent).toContain("Loading selected outpost…");
+  expect(find(doc.root, "aria-label", "OVAL Knowledge outpost").value).toBe(
     next.task_id,
   );
   expect(findAll(doc.root, (node) => node.tagName === "SVG")).toHaveLength(0);
   await controller.settled();
-  expect(doc.root.textContent).not.toContain("Loading selected session…");
+  expect(doc.root.textContent).not.toContain("Loading selected outpost…");
   expect(
     find(doc.root, "data-page", "knowledge").getAttribute("aria-pressed"),
   ).toBe("true");
-  expect(find(doc.root, "aria-label", "Knowledge session").value).toBe(
+  expect(find(doc.root, "aria-label", "OVAL Knowledge outpost").value).toBe(
     next.task_id,
   );
   controller.dispose();
@@ -620,7 +622,7 @@ test("pending session selection immediately hides the previous graph and memory 
   const doc = new MiniDocument();
   const view = renderKnowledge(doc, state) as MiniElement;
   expect(view.getAttribute("aria-busy")).toBe("true");
-  expect(view.textContent).toContain("Loading selected session…");
+  expect(view.textContent).toContain("Loading selected outpost…");
   expect(view.textContent).not.toContain("Run the protected checks");
   expect(view.textContent).not.toContain("frozen at launch revision");
   expect(findAll(view, (node) => node.tagName === "SVG")).toHaveLength(0);
@@ -643,7 +645,7 @@ test("Knowledge keeps older workbenches usable without a context projection", as
   try {
     await controller.load();
     find(doc.root, "data-page", "knowledge").click();
-    const select = find(doc.root, "aria-label", "Knowledge session");
+    const select = find(doc.root, "aria-label", "OVAL Knowledge outpost");
     select.value = "fixture-pending";
     select.dispatch("change");
     await controller.settled();

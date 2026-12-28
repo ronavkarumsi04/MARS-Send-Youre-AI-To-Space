@@ -32,7 +32,7 @@ export function completionSummary(review: PatchReview | null | undefined) {
     return {
       label: "Finished · No file changes",
       message:
-        "If you expected edits, start a new session with Edit files enabled and a model that supports tools.",
+        "If you expected edits, start a new outpost with Edit files enabled and a model that supports tools.",
     };
   return {
     label: "Completed",
@@ -64,14 +64,14 @@ export async function reviewPatch(
   const { candidate, record, patch_sha256: current } = view;
   if (record && record.task_id !== task.task_id)
     return {
-      ...unavailable("The check record belongs to another session."),
+      ...unavailable("The check record belongs to another outpost."),
       view: undefined,
     };
   if (view.state === "unverified" && !record)
     return {
       ...review,
       state: "unverified",
-      message: "No host checks have been recorded for this session.",
+      message: "No host checks have been recorded for this outpost.",
     };
   if (!record) return unavailable("The host did not return a check record.");
   if (!record.candidate && view.state === "inconclusive")
@@ -148,7 +148,7 @@ export async function reviewPatch(
     };
   if (task.status === "running")
     return unavailable(
-      "The session is still running. Review the patch when it finishes.",
+      "The outpost is still running. Review the patch when it finishes.",
     );
   return {
     ...review,

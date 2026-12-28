@@ -1173,7 +1173,7 @@ test("host exposes scoped session tools by default and auto-starts a free sessio
       }),
     ).resolves.toMatchObject({
       status: "pending",
-      start_error: "Parent session concurrency unavailable",
+      start_error: "Parent outpost concurrency unavailable",
     });
     const child = await api.inspect(context(), result.task_id);
     expect(child).toMatchObject({

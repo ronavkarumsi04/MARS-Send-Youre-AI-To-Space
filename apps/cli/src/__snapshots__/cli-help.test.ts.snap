@@ -9,7 +9,8 @@ exports[`root help and version use stdout 1`] = `
   models       List, configure and test model providers
   serve        Start a local workbench
   parallel     Compare model answers in isolated worktrees
-  session      View a workbench session in the terminal
+  outpost      View a workbench outpost in the terminal
+  session      Alias for outpost
   render       Render model output from a file or stdin
   commands     List or expand repository slash commands
   vault        Export, import or inspect a memory vault
@@ -86,8 +87,17 @@ Prints unverified answers and diffs as JSON. --jobs defaults to 2 (1–4).
 "
 `;
 
+exports[`mars outpost help is side-effect free 1`] = `
+"Usage: mars outpost [task] [--connection FILE] [--project ID] [--source DIR] [--theme mars-dark|mars-light] [--fixture demo|large [--journal available|unavailable]]
+The \`outpost\` and \`session\` commands are equivalent.
+Read-only terminal client for a running \`mars serve\` workbench: transcript, status line, /tasks, /resume (view only), /export, /graph, /proposals, /model, /context.
+It sends only read methods; start, steer, cancel and approvals are not in this client yet. --fixture runs over built-in fixture data (fixture evidence, no workbench).
+"
+`;
+
 exports[`mars session help is side-effect free 1`] = `
 "Usage: mars session [task] [--connection FILE] [--project ID] [--source DIR] [--theme mars-dark|mars-light] [--fixture demo|large [--journal available|unavailable]]
+The \`outpost\` and \`session\` commands are equivalent.
 Read-only terminal client for a running \`mars serve\` workbench: transcript, status line, /tasks, /resume (view only), /export, /graph, /proposals, /model, /context.
 It sends only read methods; start, steer, cancel and approvals are not in this client yet. --fixture runs over built-in fixture data (fixture evidence, no workbench).
 "
@@ -231,20 +241,21 @@ exports[`mars bench help is side-effect free 1`] = `
 Usage: mars bench learning --offline --out DIR [--seed TEXT] [--repo CHECKOUT] [--suite FILE]
        mars bench learning --live --out DIR --repo CHECKOUT --suite FILE --plan FILE (--training-lineage FILE | --vendor-provenance FILE) [--resume]
        mars bench learning --print-suite-pin --repo CHECKOUT --suite FILE
+MARS Bench compares baseline and specialist performance and produces an OVAL-1 learning report.
 "
 `;
 
 exports[`usage failures are actionable on stderr only, with no private values 1`] = `
 "Missing command.
-Commands: doctor, smoke, models, serve, parallel, session, render, commands, vault, mcp, memory, skills, team, evolution, datasets, specialists, bench.
+Commands: doctor, smoke, models, serve, parallel, outpost, session, render, commands, vault, mcp, memory, skills, team, evolution, datasets, specialists, bench.
 Run 'mars --help' for usage.
 
 Unknown command "doctro".
-Commands: doctor, smoke, models, serve, parallel, session, render, commands, vault, mcp, memory, skills, team, evolution, datasets, specialists, bench.
+Commands: doctor, smoke, models, serve, parallel, outpost, session, render, commands, vault, mcp, memory, skills, team, evolution, datasets, specialists, bench.
 Run 'mars --help' for usage.
 
 Unknown command "unknown".
-Commands: doctor, smoke, models, serve, parallel, session, render, commands, vault, mcp, memory, skills, team, evolution, datasets, specialists, bench.
+Commands: doctor, smoke, models, serve, parallel, outpost, session, render, commands, vault, mcp, memory, skills, team, evolution, datasets, specialists, bench.
 Run 'mars --help' for usage.
 
 --vllm requires a value. Use --vllm=VALUE if it starts with a dash.
@@ -282,6 +293,9 @@ Run 'mars serve --help' for usage.
 
 --journal must be available or unavailable.
 Run 'mars session --help' for usage.
+
+--journal must be available or unavailable.
+Run 'mars outpost --help' for usage.
 
 --width must be a positive integer.
 Run 'mars render --help' for usage.

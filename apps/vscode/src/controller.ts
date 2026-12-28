@@ -911,7 +911,7 @@ export class WorkbenchController {
     if (task.recovery === "no_session") {
       this.setNotice(
         "error",
-        "No session was saved before the interruption. Review the changes and cancel this task.",
+        "No outpost was saved before the interruption. Review the changes and cancel this task.",
       );
       this.emit();
       return;

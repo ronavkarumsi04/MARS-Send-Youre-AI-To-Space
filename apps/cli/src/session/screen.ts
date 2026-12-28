@@ -116,7 +116,7 @@ export function statusSegments(state: SessionState): string[] {
   }
   const children = state.projection?.children ?? 0;
   if (children)
-    segments.push(p.fg("statusLineSubagents", `children ${children}`));
+    segments.push(p.fg("statusLineSubagents", `drones ${children}`));
   const verify = state.projection?.verify;
   if (verify && (verify.pass || verify.fail || state.verification))
     segments.push(

@@ -401,9 +401,9 @@ try {
   } else if (command === "parallel") {
     const { runParallel } = await import("./parallel");
     process.exitCode = await runParallel(args);
-  } else if (command === "session") {
+  } else if (command === "outpost" || command === "session") {
     const { runSession } = await import("./session/app");
-    await runSession(args);
+    await runSession(args, command);
   } else if (command === "render") {
     const { runRender } = await import("./render");
     await runRender(args);

@@ -82,7 +82,7 @@ export function renderPatchReview(
             doc,
             "p",
             {},
-            files ? "No file changes in this session." : "Diff unavailable.",
+            files ? "No file changes in this outpost." : "Diff unavailable.",
           ),
     );
     return panel;

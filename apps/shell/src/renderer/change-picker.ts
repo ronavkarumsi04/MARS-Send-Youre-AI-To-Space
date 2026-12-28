@@ -338,7 +338,7 @@ export function showChangePicker(
           : response.error.message;
     } catch {
       error.textContent =
-        "Could not confirm the combined task. Check your sessions before retrying.";
+        "Could not confirm the combined task. Check your outposts before retrying.";
     } finally {
       status.textContent = review.summary;
       sending = false;

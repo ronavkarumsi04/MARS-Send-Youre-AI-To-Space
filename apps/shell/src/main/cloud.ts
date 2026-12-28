@@ -149,7 +149,7 @@ class Problem extends Error {}
 export function serializeSnapshot(payload: z.infer<typeof snapshot>) {
   return JSON.stringify(payload, (_name, value: unknown) => {
     if (typeof value === "string" && detectApiKeyInText(value))
-      throw new Problem("Sync paused: session text looks like a provider key.");
+      throw new Problem("Sync paused: outpost text looks like a provider key.");
     // JSONB cannot store null characters or unpaired surrogates (e.g. a sliced title).
     return typeof value === "string" ? cloudText(value) : value;
   });
@@ -459,11 +459,11 @@ export async function openCloud(options: Options) {
         tasks: [...taskMap.values()].sort(byId),
       });
       if (!parsed.success)
-        throw new Problem("Sync paused. Check the session limits.");
+        throw new Problem("Sync paused. Check the outpost limits.");
       const raw = serializeSnapshot(parsed.data);
       const payload = snapshot.parse(JSON.parse(raw));
       if (Buffer.byteLength(raw) > 8000000)
-        throw new Problem("Sync paused: sessions exceed 8 MB.");
+        throw new Problem("Sync paused: outposts exceed 8 MB.");
       checkProject(project, context.signal);
       if (raw !== JSON.stringify(row?.payload)) {
         const saved = await api(
@@ -540,7 +540,7 @@ export async function openCloud(options: Options) {
             ? "Could not confirm removal. Check your connection and try again. Local history is unchanged."
             : e instanceof RangeError
               ? "Sync paused: combined history exceeds 50 chats."
-              : "Could not sync. Check your connection and retry. Local sessions are still available.";
+              : "Could not sync. Check your connection and retry. Local outposts are still available.";
     } finally {
       busy = false;
     }

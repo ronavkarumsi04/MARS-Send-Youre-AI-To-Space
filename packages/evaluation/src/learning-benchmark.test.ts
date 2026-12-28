@@ -409,6 +409,9 @@ test("repeated learning trials pair seeds, isolate journals and count one task v
       }
     }
     expect(journals.size).toBe(4);
+    expect(renderLearningReport(first)).toStartWith(
+      "# MARS Bench: OVAL-1 learning report",
+    );
     expect(renderLearningReport(first)).toContain(
       "Planned tasks: 1. Repeats per task: 2.",
     );

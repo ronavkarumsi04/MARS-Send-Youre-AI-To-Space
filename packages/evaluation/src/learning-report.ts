@@ -10,7 +10,9 @@ const ci = (range: { lower: number; upper: number } | null) =>
 export function renderLearningReport(report: LearningReport): string {
   const { paired, power } = report;
   return [
-    "# Baseline vs. specialist learning benchmark",
+    "# MARS Bench: OVAL-1 learning report",
+    "",
+    "Baseline vs. specialist learning benchmark.",
     ...(report.simulated
       ? [
           "",

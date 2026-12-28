@@ -36,11 +36,17 @@ export const PARALLEL_USAGE = [
   "Prints unverified answers and diffs as JSON. --jobs defaults to 2 (1–4).",
 ].join("\n");
 
-export const SESSION_USAGE = [
-  "Usage: mars session [task] [--connection FILE] [--project ID] [--source DIR] [--theme mars-dark|mars-light] [--fixture demo|large [--journal available|unavailable]]",
-  "Read-only terminal client for a running `mars serve` workbench: transcript, status line, /tasks, /resume (view only), /export, /graph, /proposals, /model, /context.",
-  "It sends only read methods; start, steer, cancel and approvals are not in this client yet. --fixture runs over built-in fixture data (fixture evidence, no workbench).",
-].join("\n");
+function outpostUsage(command: "outpost" | "session") {
+  return [
+    `Usage: mars ${command} [task] [--connection FILE] [--project ID] [--source DIR] [--theme mars-dark|mars-light] [--fixture demo|large [--journal available|unavailable]]`,
+    "The `outpost` and `session` commands are equivalent.",
+    "Read-only terminal client for a running `mars serve` workbench: transcript, status line, /tasks, /resume (view only), /export, /graph, /proposals, /model, /context.",
+    "It sends only read methods; start, steer, cancel and approvals are not in this client yet. --fixture runs over built-in fixture data (fixture evidence, no workbench).",
+  ].join("\n");
+}
+
+export const OUTPOST_USAGE = outpostUsage("outpost");
+export const SESSION_USAGE = outpostUsage("session");
 
 export const RENDER_USAGE =
   "Usage: mars render [file] [--connectors id1,id2] [--address a@b.com]... [--follow-up N] [--json] [--width N] [--color]\nReads MARS Output Format text from FILE or stdin and prints it for a terminal. Nothing is executed: follow-ups, app triggers and review links are listed as proposals. --follow-up N prints only the hidden prompt of follow-up N.";
@@ -170,6 +176,7 @@ export const LEARNING_BENCH_USAGE = [
   "Usage: mars bench learning --offline --out DIR [--seed TEXT] [--repo CHECKOUT] [--suite FILE]",
   "       mars bench learning --live --out DIR --repo CHECKOUT --suite FILE --plan FILE (--training-lineage FILE | --vendor-provenance FILE) [--resume]",
   "       mars bench learning --print-suite-pin --repo CHECKOUT --suite FILE",
+  "MARS Bench compares baseline and specialist performance and produces an OVAL-1 learning report.",
 ].join("\n");
 
 export const BENCH_USAGE = [

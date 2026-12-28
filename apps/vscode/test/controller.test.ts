@@ -334,6 +334,7 @@ describe("task lifecycle", () => {
     });
     expect(ctx.confirms).toHaveLength(0);
     expect(ctx.server.methods()).not.toContain("tasks.resume");
+    expect(ctx.last().notice?.text).toContain("No outpost was saved");
     ctx.controller.dispose();
   });
 

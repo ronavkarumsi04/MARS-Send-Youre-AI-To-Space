@@ -45,7 +45,7 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
     help: "Draft a review-link steer.",
     stage: 3,
   },
-  { name: "children", help: "Child sessions of this task.", stage: 2 },
+  { name: "children", help: "Drones of this outpost.", stage: 2 },
   { name: "research", help: "Research findings for this task.", stage: 2 },
   {
     name: "evidence",
@@ -104,9 +104,9 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
 ];
 
 export const STRINGS = {
-  readOnly: "read-only session",
+  readOnly: "read-only outpost",
   readOnlyComposer:
-    "read-only session · type / for commands · start, steer and cancel are not in this client yet",
+    "read-only outpost · type / for commands · start, steer and cancel are not in this client yet",
   notYet: (name: string) =>
     `/${name} is not available in this read-only client yet · it arrives in a later UI stage`,
   unknownCommand: (name: string) =>
@@ -141,7 +141,7 @@ export const ERROR_LINES: Readonly<
   unauthorized: {
     what: "token rejected",
     why: "the connection file token does not match the running workbench",
-    action: "restart mars session to re-read the connection file",
+    action: "restart mars outpost to re-read the connection file",
   },
   forbidden: {
     what: "request refused",
