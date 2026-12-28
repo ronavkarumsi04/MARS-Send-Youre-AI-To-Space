@@ -8,6 +8,7 @@
     "./journal": "./src/journal.ts"
   },
   "dependencies": {
+    "@huggingface/transformers": "3.8.1",
     "@mars/contracts": "workspace:*",
     "zod": "3.25.76"
   },

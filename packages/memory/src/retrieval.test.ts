@@ -9,9 +9,12 @@ import {
   createHttpEmbeddingProvider,
   createLocalEmbeddingProvider,
   createMemoryStore,
+  createNeuralEmbeddingProvider,
+  createResilientEmbeddingProvider,
   type DurableMemoryStore,
   deserializeEmbedding,
   type EmbeddingProvider,
+  type MemoryStoreOptions,
   normalizeVector,
   serializeEmbedding,
 } from "./index";
@@ -30,7 +33,7 @@ const main = context();
 const roots: string[] = [];
 const stores: DurableMemoryStore[] = [];
 const open = (
-  embedder?: EmbeddingProvider,
+  embedder?: MemoryStoreOptions["embedder"],
   rootDir = mkdtempSync(join(tmpdir(), "mars-retrieval-test-")),
 ) => {
   roots.push(rootDir);
@@ -77,7 +80,7 @@ afterEach(async () => {
     rmSync(root, { recursive: true, force: true });
 });
 
-test("offline embeddings are deterministic and bridge wording while retaining lexical features", async () => {
+test("offline subword embeddings are deterministic and match word inflections", async () => {
   const provider = createLocalEmbeddingProvider();
   const [pool, sockets, build, uneven, unevenPlural, blank] =
     await provider.embed([
@@ -95,7 +98,7 @@ test("offline embeddings are deterministic and bridge wording while retaining le
     (await provider.embed(["PgBouncer lowers the socket cap"]))[0],
   ).toEqual(pool);
   expect(cosineSimilarity(pool, pool)).toBeCloseTo(1);
-  expect(cosineSimilarity(pool, sockets)).toBeGreaterThan(0.5);
+  expect(cosineSimilarity(pool, sockets)).toBeLessThan(0.2);
   expect(cosineSimilarity(pool, build)).toBeLessThan(0.2);
   expect(cosineSimilarity(uneven, unevenPlural)).toBeGreaterThan(0.9);
   expect(cosineSimilarity(blank, pool)).toBe(0);
@@ -160,6 +163,67 @@ test("HTTP embedding adapters honor endpoint, authorization, batching and respon
   expect(prompts).toEqual(["first", "second"]);
 });
 
+test("neural provider is lazy and rejects a missing offline model", async () => {
+  const { rootDir } = open();
+  const neural = createNeuralEmbeddingProvider({
+    cacheDir: rootDir,
+    localFilesOnly: true,
+  });
+  expect(await neural.embed([])).toEqual([]);
+  await expect(neural.embed(["no remote fetch"])).rejects.toThrow();
+});
+
+test("fallback never compares vectors across models, even when they have the same dimensions", async () => {
+  let online = true;
+  const local = createLocalEmbeddingProvider();
+  const primary: EmbeddingProvider = {
+    modelId: "primary",
+    dimensions: local.dimensions,
+    async embed(texts) {
+      if (!online) throw new Error("offline");
+      return (await local.embed(texts)).map((vector) =>
+        vector.map((value) => -value),
+      );
+    },
+  };
+  const fallbackCalls: string[][] = [];
+  const { store, file } = open(
+    createResilientEmbeddingProvider(primary, {
+      ...local,
+      embed(texts) {
+        fallbackCalls.push([...texts]);
+        return local.embed(texts);
+      },
+    }),
+  );
+  await add(store, main, entry("widgets", "Process widgets"));
+  expect(await store.syncEmbeddings(main)).toBe(1);
+  online = false;
+  expect(
+    (await store.retrieve(main, "processing widget", { mode: "semantic" }))
+      .hits[0]?.entry.entry_id,
+  ).toBe("widgets");
+  expect(fallbackCalls).toEqual([["processing widget", "Process widgets"]]);
+  expect(await store.syncEmbeddings(main)).toBe(0);
+  await add(store, main, entry("layout", "Format source files"));
+  expect(await store.syncEmbeddings(main)).toBe(2);
+  expect(await store.syncEmbeddings(main)).toBe(0);
+  online = true;
+  expect(
+    (await store.retrieve(main, "processing widget", { mode: "semantic" }))
+      .hits[0]?.entry.entry_id,
+  ).toBe("widgets");
+  expect(await store.syncEmbeddings(main)).toBe(2);
+  const db = new Database(file);
+  try {
+    expect(db.query("SELECT model_id FROM memory_embeddings").get()).toEqual({
+      model_id: "primary",
+    });
+  } finally {
+    db.close();
+  }
+});
+
 test("HTTP provider rejects malformed results and endpoint failures", async () => {
   const options = {
     baseUrl: "http://localhost:11434",
@@ -216,7 +280,7 @@ test("sync indexes only changed content or models and retrieve never writes", as
   try {
     writer.exec("BEGIN IMMEDIATE");
     expect(
-      (await store.retrieve(main, "max clients")).hits[0]?.entry.entry_id,
+      (await store.retrieve(main, "PgBouncers")).hits[0]?.entry.entry_id,
     ).toBe("pool");
   } finally {
     writer.exec("ROLLBACK");
@@ -225,7 +289,7 @@ test("sync indexes only changed content or models and retrieve never writes", as
   expect(await store.syncEmbeddings(main)).toBe(2);
   expect(await store.syncEmbeddings(main)).toBe(0);
   expect(calls.splice(0)).toEqual([
-    ["max clients", "PgBouncer socket cap", "Biome whitespace"],
+    ["PgBouncers", "PgBouncer socket cap", "Biome whitespace"],
     ["PgBouncer socket cap", "Biome whitespace"],
   ]);
   rev = await store.batch(main, rev, [
@@ -296,19 +360,19 @@ test("hybrid recall expands queries and honors visibility in both ranking and em
     otherOwner,
     entry("hidden-owner", "Max clients unknown", otherOwner),
   );
-  expect(await store.search(own, "max clients")).toEqual([]);
+  expect(await store.search(own, "PgBouncers max clients")).toEqual([]);
   expect(
-    (await store.retrieve(own, "max clients", { mode: "bm25" })).hits,
+    (await store.retrieve(own, "PgBouncers", { mode: "bm25" })).hits,
   ).toEqual([]);
   const ids = (
-    await store.retrieve(own, "max clients", {
+    await store.retrieve(own, "PgBouncers", {
       includeProfile: false,
       dedupeThreshold: 1,
     })
   ).hits.map((hit) => hit.entry.entry_id);
   expect(ids.sort()).toEqual(["overlay", "pool"]);
   expect(inputs).toEqual([
-    "max clients",
+    "PgBouncers",
     "PgBouncer regulates database sockets",
     "PgBouncer limits our client ceiling",
   ]);

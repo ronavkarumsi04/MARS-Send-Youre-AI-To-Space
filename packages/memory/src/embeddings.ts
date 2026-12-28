@@ -1,7 +1,23 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
+import type { FeatureExtractionPipeline } from "@huggingface/transformers";
+
 export interface EmbeddingProvider {
   readonly modelId: string;
   readonly dimensions: number;
   embed(texts: readonly string[]): Promise<Float32Array[]>;
+}
+
+export interface ResilientEmbeddingProvider {
+  readonly primary: EmbeddingProvider;
+  readonly fallback: EmbeddingProvider;
+}
+
+export function createResilientEmbeddingProvider(
+  primary: EmbeddingProvider,
+  fallback: EmbeddingProvider,
+): ResilientEmbeddingProvider {
+  return { primary, fallback };
 }
 
 export function normalizeVector(vector: Float32Array): Float32Array {
@@ -49,164 +65,6 @@ export function deserializeEmbedding(
     return value;
   });
 }
-
-const concepts = [
-  ["database", "postgres", "postgresql", "sql", "relational store", "mysql"],
-  [
-    "connection pool",
-    "max clients",
-    "maximum connections",
-    "pgbouncer",
-    "database sockets",
-    "socket cap",
-    "client ceiling",
-  ],
-  [
-    "authentication",
-    "auth",
-    "jwt",
-    "token",
-    "session",
-    "login",
-    "sign in",
-    "credentials",
-    "bearer",
-    "identity check",
-  ],
-  [
-    "build",
-    "compile",
-    "bundle",
-    "tsc",
-    "transpile",
-    "artifact",
-    "emit javascript",
-    "webpack",
-  ],
-  [
-    "test",
-    "spec",
-    "assertion",
-    "vitest",
-    "bun test",
-    "jest",
-    "fixture",
-    "regression suite",
-    "check behavior",
-  ],
-  [
-    "formatting",
-    "format",
-    "lint",
-    "indent",
-    "biome",
-    "prettier",
-    "eslint",
-    "code style",
-    "whitespace",
-  ],
-  [
-    "deploy",
-    "release",
-    "ci",
-    "pipeline",
-    "rollout",
-    "ship to production",
-    "publish",
-  ],
-  [
-    "performance",
-    "latency",
-    "slow",
-    "throughput",
-    "response time",
-    "bottleneck",
-    "speed up",
-  ],
-  [
-    "cache",
-    "memoize",
-    "reuse result",
-    "redis",
-    "warm hit",
-    "avoid recomputing",
-  ],
-  ["memory usage", "heap", "oom", "runtime footprint", "ram", "allocation"],
-  ["error", "crash", "exception", "failure", "fault", "panic", "abort"],
-  [
-    "retry",
-    "backoff",
-    "transient",
-    "try again",
-    "temporary failures",
-    "repeat request",
-  ],
-  [
-    "concurrency",
-    "parallel",
-    "race condition",
-    "mutex",
-    "lock",
-    "simultaneous",
-    "serialize writers",
-  ],
-  [
-    "schema migration",
-    "migration",
-    "ddl",
-    "alter table",
-    "evolve schema",
-    "upgrade structure",
-  ],
-  [
-    "logging",
-    "log",
-    "tracing",
-    "telemetry",
-    "observability",
-    "diagnostic",
-    "correlation id",
-  ],
-  [
-    "environment variable",
-    "env var",
-    "dotenv",
-    "config",
-    "configuration",
-    "runtime settings",
-  ],
-  [
-    "dependency",
-    "package manager",
-    "lockfile",
-    "install",
-    "dependency pinning",
-    "vendor package",
-  ],
-  [
-    "pagination",
-    "cursor",
-    "page size",
-    "next page",
-    "chunked results",
-    "incremental browsing",
-  ],
-  [
-    "backup",
-    "restore",
-    "data recovery",
-    "snapshot retention",
-    "disaster recovery",
-  ],
-  [
-    "feature flag",
-    "toggle",
-    "gradual enablement",
-    "kill switch",
-    "gated feature",
-  ],
-] as const;
-
 const stopWords = new Set(
   "a an and are can did do does for from how i in is it of on or our should the to use was we what when where which with".split(
     " ",
@@ -226,10 +84,6 @@ const words = (text: string): string[] =>
     .normalize("NFKC")
     .toLowerCase()
     .match(/[\p{L}\p{N}]+/gu) ?? [];
-const aliases = concepts.map((group) =>
-  group.map((alias) => words(alias).map(stem).join(" ")),
-);
-
 function featureHash(feature: string): number {
   let hash = 2166136261;
   for (let i = 0; i < feature.length; i++)
@@ -239,14 +93,7 @@ function featureHash(feature: string): number {
 
 function localVector(text: string, dimensions: number): Float32Array {
   const tokens = words(text).map(stem);
-  const phrases = new Set<string>();
-  for (let i = 0; i < tokens.length; i++)
-    for (let n = 1; n <= 3 && i + n <= tokens.length; n++)
-      phrases.add(tokens.slice(i, i + n).join(" "));
-  const semantic = Float32Array.from(aliases, (group) =>
-    group.some((alias) => phrases.has(alias)) ? 1 : 0,
-  );
-  const lexical = new Float32Array(dimensions - concepts.length);
+  const lexical = new Float32Array(dimensions);
   const features = new Map<string, number>();
   for (const [i, token] of tokens.entries()) {
     if (stopWords.has(token)) continue;
@@ -263,13 +110,7 @@ function localVector(text: string, dimensions: number): Float32Array {
     const index = (hash >>> 1) % lexical.length;
     lexical[index] = (lexical[index] ?? 0) + (hash & 1 ? weight : -weight);
   }
-  const vector = new Float32Array(dimensions);
-  vector.set(normalizeVector(semantic).map((value) => value * Math.sqrt(0.65)));
-  vector.set(
-    normalizeVector(lexical).map((value) => value * Math.sqrt(0.35)),
-    concepts.length,
-  );
-  return normalizeVector(vector);
+  return normalizeVector(lexical);
 }
 
 export function createLocalEmbeddingProvider({
@@ -277,15 +118,108 @@ export function createLocalEmbeddingProvider({
 }: {
   dimensions?: number;
 } = {}): EmbeddingProvider {
-  if (!Number.isSafeInteger(dimensions) || dimensions < concepts.length + 32)
+  if (!Number.isSafeInteger(dimensions) || dimensions < 32)
     throw new Error("Invalid local embedding dimensions");
   return {
-    modelId: `mars-local-concepts-v1:${dimensions}`,
+    modelId: `mars-local-subwords-v2:${dimensions}`,
     dimensions,
     async embed(texts) {
       return texts.map((text) => localVector(text, dimensions));
     },
   };
+}
+
+const DEFAULT_NEURAL_MODEL = "Xenova/all-MiniLM-L6-v2";
+const DEFAULT_NEURAL_REVISION = "751bff37182d3f1213fa05d7196b954e230abad9";
+const neuralPipelines = new Map<string, Promise<FeatureExtractionPipeline>>();
+
+export interface NeuralEmbeddingOptions {
+  model?: string;
+  revision?: string;
+  dimensions?: number;
+  cacheDir?: string;
+  localFilesOnly?: boolean;
+}
+
+export function createNeuralEmbeddingProvider({
+  model = DEFAULT_NEURAL_MODEL,
+  revision = model === DEFAULT_NEURAL_MODEL
+    ? DEFAULT_NEURAL_REVISION
+    : undefined,
+  dimensions = 384,
+  cacheDir = join(homedir(), ".cache", "mars", "embeddings"),
+  localFilesOnly = false,
+}: NeuralEmbeddingOptions = {}): EmbeddingProvider {
+  if (!Number.isSafeInteger(dimensions) || dimensions <= 0)
+    throw new Error("Invalid neural embedding dimensions");
+  if (!revision)
+    throw new Error(
+      "A model revision is required for custom neural embeddings",
+    );
+  const key = JSON.stringify([model, revision, cacheDir, localFilesOnly]);
+  const pipeline = () => {
+    const previous = neuralPipelines.get(key);
+    if (previous) return previous;
+    const initialized = import("@huggingface/transformers").then(
+      ({ pipeline }) =>
+        pipeline("feature-extraction", model, {
+          revision,
+          dtype: "q8",
+          device: "cpu",
+          cache_dir: cacheDir,
+          local_files_only: localFilesOnly,
+          session_options: { intraOpNumThreads: 1, interOpNumThreads: 1 },
+        }),
+    );
+    neuralPipelines.set(key, initialized);
+    initialized.catch(() => {
+      neuralPipelines.delete(key);
+    });
+    return initialized;
+  };
+  return {
+    modelId: JSON.stringify([
+      "transformers-js-q8-mean-v1",
+      model,
+      revision,
+      dimensions,
+    ]),
+    dimensions,
+    async embed(texts) {
+      if (!texts.length) return [];
+      const extract = await pipeline();
+      const vectors: Float32Array[] = [];
+      for (let i = 0; i < texts.length; i += 16) {
+        const batch = texts.slice(i, i + 16);
+        const output = await extract(batch, {
+          pooling: "mean",
+          normalize: true,
+        });
+        const data = output.data;
+        if (
+          !(data instanceof Float32Array) ||
+          output.dims.length !== 2 ||
+          output.dims[0] !== batch.length ||
+          output.dims[1] !== dimensions ||
+          data.length !== batch.length * dimensions ||
+          data.some((value) => !Number.isFinite(value))
+        )
+          throw new Error(
+            "Neural embedding output shape or values do not match configuration",
+          );
+        for (let j = 0; j < batch.length; j++)
+          vectors.push(data.slice(j * dimensions, (j + 1) * dimensions));
+      }
+      return vectors;
+    },
+  };
+}
+
+export function createDefaultEmbeddingProvider(): ResilientEmbeddingProvider {
+  return createResilientEmbeddingProvider(
+    createNeuralEmbeddingProvider({ localFilesOnly: true }),
+    createLocalEmbeddingProvider(),
+  );
 }
 
 export interface HttpEmbeddingOptions {

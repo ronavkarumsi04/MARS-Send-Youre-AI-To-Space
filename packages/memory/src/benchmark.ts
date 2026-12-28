@@ -2,7 +2,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { MemoryEntry, RequestContext } from "@mars/contracts";
-import type { EmbeddingProvider } from "./embeddings";
+import {
+  createNeuralEmbeddingProvider,
+  type EmbeddingProvider,
+} from "./embeddings";
+import { heldOutRetrievalCases } from "./held-out-retrieval";
 import { createMemoryStore } from "./index";
 import type {
   RetrievalMode,
@@ -185,6 +189,53 @@ export type RetrievalBenchmarkResult = Record<
     byCategory: Record<RetrievalBenchmarkCategory, RetrievalBenchmarkMetrics>;
   }
 >;
+
+export async function runHeldOutRetrievalBenchmark({
+  embedder = createNeuralEmbeddingProvider(),
+}: RetrievalBenchmarkOptions = {}): Promise<
+  Record<"bm25" | "hybrid", RetrievalBenchmarkMetrics>
+> {
+  const rootDir = mkdtempSync(join(tmpdir(), "mars-held-out-retrieval-"));
+  try {
+    const store = createMemoryStore({
+      rootDir,
+      now: () => now,
+      embedder,
+      budgets: { project: 10_000 },
+    });
+    try {
+      await store.batch(
+        main,
+        0,
+        heldOutRetrievalCases.map(([id, fact]) => ({
+          operation: "add",
+          entry: memory(id, fact),
+        })),
+      );
+      await store.syncEmbeddings(main);
+      const evaluate = async (mode: RetrievalMode) => {
+        const rows: RetrievalBenchmarkMetrics[] = [];
+        for (const [id, , query] of heldOutRetrievalCases) {
+          const start = performance.now();
+          const result = await store.retrieve(main, query, { mode, limit: 5 });
+          rows.push(
+            score(
+              { category: "paraphrase", query, relevant: { [id]: 2 } },
+              result,
+              performance.now() - start,
+            ),
+          );
+        }
+        return average(rows);
+      };
+      return { bm25: await evaluate("bm25"), hybrid: await evaluate("hybrid") };
+    } finally {
+      await store.close();
+    }
+  } finally {
+    rmSync(rootDir, { recursive: true, force: true });
+  }
+}
 
 function score(
   testCase: BenchmarkCase,

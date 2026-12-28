@@ -32,9 +32,10 @@ import {
 } from "@mars/contracts/canonical";
 import { z } from "zod";
 import {
-  createLocalEmbeddingProvider,
+  createDefaultEmbeddingProvider,
   deserializeEmbedding,
   type EmbeddingProvider,
+  type ResilientEmbeddingProvider,
   serializeEmbedding,
 } from "./embeddings";
 import {
@@ -56,16 +57,22 @@ export {
   type RetrievalBenchmarkMetrics,
   type RetrievalBenchmarkOptions,
   type RetrievalBenchmarkResult,
+  runHeldOutRetrievalBenchmark,
   runRetrievalBenchmark,
 } from "./benchmark";
 export {
   cosineSimilarity,
+  createDefaultEmbeddingProvider,
   createHttpEmbeddingProvider,
   createLocalEmbeddingProvider,
+  createNeuralEmbeddingProvider,
+  createResilientEmbeddingProvider,
   deserializeEmbedding,
   type EmbeddingProvider,
   type HttpEmbeddingOptions,
+  type NeuralEmbeddingOptions,
   normalizeVector,
+  type ResilientEmbeddingProvider,
   serializeEmbedding,
 } from "./embeddings";
 export type {
@@ -181,7 +188,7 @@ export interface MemoryStoreOptions {
   budgets?: { profile?: number; project?: number };
   hostPrivateRoots?: string[];
   now?: () => Date;
-  embedder?: EmbeddingProvider;
+  embedder?: EmbeddingProvider | ResilientEmbeddingProvider;
 }
 export interface MemorySnapshot {
   revision: number;
@@ -221,6 +228,8 @@ interface RevisionRow {
   request_id: string;
   superseded_by: string | null;
 }
+class EmbeddingInferenceError extends Error {}
+
 interface EmbeddingRow {
   model_id: string;
   content_hash: string;
@@ -343,11 +352,15 @@ export class DurableMemoryStore
   private queue: Promise<unknown> = Promise.resolve();
   private closed = false;
   private budgets: { profile: number; project: number };
-  private readonly embedder: EmbeddingProvider;
+  private readonly embedder: ResilientEmbeddingProvider | EmbeddingProvider;
   constructor(private readonly options: MemoryStoreOptions) {
-    this.embedder = options.embedder ?? createLocalEmbeddingProvider();
-    validate(id, this.embedder.modelId);
-    validate(z.number().int().positive(), this.embedder.dimensions);
+    this.embedder = options.embedder ?? createDefaultEmbeddingProvider();
+    for (const provider of "primary" in this.embedder
+      ? [this.embedder.primary, this.embedder.fallback]
+      : [this.embedder]) {
+      validate(id, provider.modelId);
+      validate(z.number().int().positive(), provider.dimensions);
+    }
     this.budgets = validate(
       z.object({
         profile: z.number().int().nonnegative(),
@@ -794,6 +807,7 @@ export class DurableMemoryStore
   private cachedEmbedding(
     entryId: string,
     hash: string,
+    provider: EmbeddingProvider,
   ): Float32Array | undefined {
     const row = this.db
       .query(
@@ -801,9 +815,9 @@ export class DurableMemoryStore
       )
       .get(entryId) as EmbeddingRow | null;
     if (
-      row?.model_id === this.embedder.modelId &&
+      row?.model_id === provider.modelId &&
       row.content_hash === hash &&
-      row.dimensions === this.embedder.dimensions
+      row.dimensions === provider.dimensions
     ) {
       try {
         return deserializeEmbedding(row.vector, row.dimensions);
@@ -812,34 +826,67 @@ export class DurableMemoryStore
       }
     }
   }
-  private async embed(texts: readonly string[]): Promise<Float32Array[]> {
+  private async embed(
+    provider: EmbeddingProvider,
+    texts: readonly string[],
+  ): Promise<Float32Array[]> {
     if (!texts.length) return [];
-    const vectors = await this.embedder.embed(texts);
-    if (
-      vectors.length !== texts.length ||
-      Array.from(vectors).some(
-        (vector) =>
-          !(vector instanceof Float32Array) ||
-          vector.length !== this.embedder.dimensions ||
-          vector.some((value) => !Number.isFinite(value)),
-      )
-    ) {
-      throw new Error("Embedding provider returned an invalid batch");
+    try {
+      const vectors = await provider.embed(texts);
+      if (
+        vectors.length !== texts.length ||
+        Array.from(vectors).some(
+          (vector) =>
+            !(vector instanceof Float32Array) ||
+            vector.length !== provider.dimensions ||
+            vector.some((value) => !Number.isFinite(value)),
+        )
+      ) {
+        throw new Error("Embedding provider returned an invalid batch");
+      }
+      return vectors;
+    } catch (cause) {
+      if ("primary" in this.embedder && provider === this.embedder.primary)
+        throw new EmbeddingInferenceError("Primary embedding failed", {
+          cause,
+        });
+      throw cause;
     }
-    return vectors;
+  }
+  private async withEmbeddingFallback<T>(
+    work: (provider: EmbeddingProvider) => Promise<T>,
+  ): Promise<T> {
+    if (!("primary" in this.embedder)) return work(this.embedder);
+    try {
+      return await work(this.embedder.primary);
+    } catch (error) {
+      if (!(error instanceof EmbeddingInferenceError)) throw error;
+      return work(this.embedder.fallback);
+    }
   }
   async syncEmbeddings(ctx: RequestContext): Promise<number> {
+    return this.withEmbeddingFallback((provider) =>
+      this.syncWithProvider(ctx, provider),
+    );
+  }
+  private async syncWithProvider(
+    ctx: RequestContext,
+    provider: EmbeddingProvider,
+  ): Promise<number> {
     this.context(ctx);
     const pending = this.transaction(() =>
       this.view(ctx, this.revision(ctx)).entries.flatMap((entry) => {
         const hash = sha256(entry.fact);
-        return this.cachedEmbedding(entry.entry_id, hash)
+        return this.cachedEmbedding(entry.entry_id, hash, provider)
           ? []
           : [{ entry, hash }];
       }),
     );
     if (!pending.length) return 0;
-    const vectors = await this.embed(pending.map(({ entry }) => entry.fact));
+    const vectors = await this.embed(
+      provider,
+      pending.map(({ entry }) => entry.fact),
+    );
     return this.write(() => {
       const put = this.db.query(
         `INSERT INTO memory_embeddings(entry_id,model_id,content_hash,dimensions,vector,updated_at) VALUES(?,?,?,?,?,?)
@@ -854,16 +901,16 @@ export class DurableMemoryStore
         if (
           current.deleted ||
           sha256(current.fact) !== hash ||
-          this.cachedEmbedding(entry.entry_id, hash)
+          this.cachedEmbedding(entry.entry_id, hash, provider)
         )
           continue;
         const vector = vectors[i];
         if (!vector) throw new Error("Missing embedding vector");
         put.run(
           entry.entry_id,
-          this.embedder.modelId,
+          provider.modelId,
           hash,
-          this.embedder.dimensions,
+          provider.dimensions,
           serializeEmbedding(vector),
           this.now(),
         );
@@ -915,7 +962,20 @@ export class DurableMemoryStore
     const now = settings.now ?? this.options.now?.() ?? new Date();
     if (!settings.limit || !/[\p{L}\p{N}_]/u.test(query))
       return rankRetrieval([], undefined, settings, now);
-    const useVectors = settings.mode !== "bm25";
+    return settings.mode === "bm25"
+      ? this.retrieveWithProvider(ctx, query, settings, now)
+      : this.withEmbeddingFallback((provider) =>
+          this.retrieveWithProvider(ctx, query, settings, now, provider),
+        );
+  }
+  private async retrieveWithProvider(
+    ctx: RequestContext,
+    query: string,
+    settings: z.output<typeof retrievalOptionsSchema>,
+    now: Date,
+    provider?: EmbeddingProvider,
+  ): Promise<RetrievalResult> {
+    this.context(ctx);
     const { revision, candidates } = this.transaction(() => {
       const revision = this.revision(ctx);
       const scores =
@@ -930,24 +990,28 @@ export class DurableMemoryStore
         const bm25 = scores.get(entry.entry_id) ?? 0;
         if (
           (!settings.includeProfile && entry.target === "profile") ||
-          (!useVectors && !bm25)
+          (!provider && !bm25)
         )
           return [];
         return [
           {
             entry,
             bm25,
-            vector: useVectors
-              ? this.cachedEmbedding(entry.entry_id, sha256(entry.fact))
+            vector: provider
+              ? this.cachedEmbedding(
+                  entry.entry_id,
+                  sha256(entry.fact),
+                  provider,
+                )
               : undefined,
           },
         ];
       });
       return { revision, candidates };
     });
-    if (useVectors && candidates.length) {
+    if (provider && candidates.length) {
       const missing = candidates.filter(({ vector }) => !vector);
-      const [embeddedQuery, ...vectors] = await this.embed([
+      const [embeddedQuery, ...vectors] = await this.embed(provider, [
         query,
         ...missing.map(({ entry }) => entry.fact),
       ]);

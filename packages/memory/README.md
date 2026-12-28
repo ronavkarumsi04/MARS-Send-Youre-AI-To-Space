@@ -43,13 +43,18 @@ Search is deterministic FTS5 unicode61 keyword AND recall (underscore is a token
 
 `maxChars` counts Unicode code points and `maxTokens` uses a conservative UTF-8 byte estimate, both for hit facts joined with `\n§\n`. Over-budget facts are skipped whole. Include any prompt framing or hit metadata in the caller's separate budget.
 
-`syncEmbeddings(ctx)` persists only missing or stale vectors for visible live facts and returns the number updated. Reads reuse matching vectors or embed missing facts in memory without acquiring a writer lock. The default provider is a deterministic offline model using engineering concepts and subword features. To use a local model server, pass `embedder: createHttpEmbeddingProvider({ baseUrl, model, dimensions, format: "ollama" })` (or `"openai"`). This explicitly sends queries and unindexed facts to that endpoint; configure only a server trusted with that content.
+`syncEmbeddings(ctx)` persists only missing or stale vectors for visible live facts and returns the number updated. Reads reuse matching vectors or embed missing facts in memory without acquiring a writer lock. By default, the store uses a cached, pinned MiniLM model (384 dimensions, quantized ONNX inference on CPU). It never downloads model files implicitly. If the cached model cannot run, the entire operation retries with an offline subword embedder. Vectors from different models are never compared, and the fallback is lexical, not equivalent to neural paraphrase retrieval.
+
+To download and cache the model in `~/.cache/mars/embeddings`, run the held-out benchmark below or explicitly use `createNeuralEmbeddingProvider()`. The provider downloads model artifacts, but inference is local: queries and facts are not sent to Hugging Face. Hosts can use `createNeuralEmbeddingProvider({ cacheDir, localFilesOnly: true })` to select a different prepopulated cache and fail instead of falling back. To use a model server, pass `embedder: createHttpEmbeddingProvider({ baseUrl, model, dimensions, format: "ollama" })` (or `"openai"`). This sends queries and unindexed facts to that endpoint; configure only a server trusted with that content.
 
 Run the standalone quality benchmark from the repository root:
 
 ```sh
 bun -e 'import { runRetrievalBenchmark } from "./packages/memory/src/index"; console.log(JSON.stringify(await runRetrievalBenchmark(), null, 2));'
+bun -e 'import { runHeldOutRetrievalBenchmark } from "./packages/memory/src/index"; console.log(JSON.stringify(await runHeldOutRetrievalBenchmark(), null, 2));'
 ```
+
+The held-out benchmark uses 18 distinct query–memory pairs, frozen before scoring. Using the same ranking settings, BM25 and the PR #397 concept embedder each scored 4/18 Recall@3 and 0.1574 MRR; MiniLM hybrid scored 13/18 Recall@3 and 0.6528 MRR. These are results on this corpus, not an estimate for all workloads. After caching the model, set `MARS_TEST_NEURAL_EMBEDDINGS=1` when running tests to exercise real inference without network access.
 
 ## Proposals (background review)
 
