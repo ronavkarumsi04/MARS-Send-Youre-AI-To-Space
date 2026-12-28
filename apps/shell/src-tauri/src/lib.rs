@@ -98,7 +98,11 @@ pub fn run() {
                 .into());
             };
             let primary = window
-                .visible(!needs_login && welcome.is_none())
+                .visible(windows::primary_visible_at_start(
+                    needs_login,
+                    welcome.is_some(),
+                    std::env::consts::OS,
+                ))
                 .initialization_script(windows::ADAPTER)
                 .devtools(false)
                 .on_navigation(move |url| {
@@ -158,7 +162,7 @@ fn initialize_host(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         resources,
         project.clone(),
     ));
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         let handle = app.handle().clone();
         let startup =
@@ -174,7 +178,7 @@ fn initialize_host(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             }
         });
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         start_workbench(app.handle(), &project)
             .map_err(|_| io::Error::other("Could not start the MARS Workbench"))?;

@@ -286,14 +286,21 @@ pub(crate) fn begin_startup(app: &tauri::AppHandle) -> Option<u64> {
         .start(false)
 }
 
+pub(crate) fn primary_visible_at_start(needs_login: bool, intro_pending: bool, os: &str) -> bool {
+    // A hidden WebKitGTK view cannot tick the welcome renderer's animation frames.
+    !needs_login && (!intro_pending || os == "linux")
+}
+
 pub(crate) fn show_primary_when_ready(window: &WebviewWindow) {
     if window.is_visible().unwrap_or(false) {
         return;
     }
-    if let Some(ticket) = begin_startup(window.app_handle()) {
-        startup_watchdog(window, ticket);
-    } else {
+    let welcome = begin_startup(window.app_handle());
+    if primary_visible_at_start(false, welcome.is_some(), std::env::consts::OS) {
         let _ = window.show();
+    }
+    if let Some(ticket) = welcome {
+        startup_watchdog(window, ticket);
     }
 }
 
@@ -316,6 +323,7 @@ fn watchdog(window: &WebviewWindow, ticket: u64, show: bool) {
                 && show
                 && !host.closing.load(Ordering::Acquire)
                 && host.account.permits_primary()
+                && !main.is_visible().unwrap_or(false)
             {
                 let _ = main.show();
                 let _ = main.set_focus();
@@ -450,7 +458,10 @@ pub(crate) fn menu_act(
 
 #[cfg(test)]
 mod tests {
-    use super::{edit_event, has_native_menu, Welcome, NATIVE_CLIPBOARD, NATIVE_EDIT};
+    use super::{
+        edit_event, has_native_menu, primary_visible_at_start, Welcome, NATIVE_CLIPBOARD,
+        NATIVE_EDIT,
+    };
 
     #[test]
     fn native_menu_is_only_installed_on_macos() {
@@ -480,6 +491,16 @@ mod tests {
             NATIVE_CLIPBOARD.map(|(label, _)| label),
             ["Cut", "Copy", "Paste", "Select All"]
         );
+    }
+
+    #[test]
+    fn linux_shows_the_pending_intro_without_bypassing_login() {
+        for os in ["linux", "macos", "windows"] {
+            assert!(primary_visible_at_start(false, false, os));
+            assert!(!primary_visible_at_start(true, false, os));
+            assert!(!primary_visible_at_start(true, true, os));
+            assert_eq!(primary_visible_at_start(false, true, os), os == "linux");
+        }
     }
 
     #[test]
