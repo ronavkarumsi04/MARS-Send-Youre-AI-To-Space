@@ -14,15 +14,15 @@ import {
   type OpenAICompatibleChatRequest,
   ProviderError,
 } from "@mars/providers";
-import {
-  type AssistantMessage,
-  type Context,
-  createAssistantMessageEventStream,
-  type Model,
-  type SimpleStreamOptions,
-  type ToolCall,
-  toolWireSchema,
+import type {
+  AssistantMessage,
+  Context,
+  Model,
+  SimpleStreamOptions,
+  ToolCall,
 } from "@oh-my-pi/pi-ai";
+import { createAssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
+import { toolWireSchema } from "@oh-my-pi/pi-ai/utils/schema/wire";
 import { compactRequest, jsonBytes, minimumRequestBytes } from "./compaction";
 import { OUTLINE_HINT } from "./read-summary";
 

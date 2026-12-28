@@ -3,7 +3,10 @@
   "version": "0.0.1",
   "private": true,
   "type": "module",
-  "exports": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./scrub": "./src/scrub.ts"
+  },
   "dependencies": {
     "@mars/contracts": "workspace:*",
     "@mars/execution": "workspace:*",

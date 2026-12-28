@@ -1,7 +1,7 @@
 import { lstat, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { isInsideOrEqual } from "@mars/contracts/path-containment";
-import { grep } from "@oh-my-pi/pi-natives";
+import type { GrepResult } from "@oh-my-pi/pi-natives";
 import { z } from "zod";
 import { WorkspacePolicyError } from "./errors";
 import {
@@ -82,8 +82,9 @@ export async function searchWorkspaceTree(
   const glob = fileScope
     ? basename(target).replace(/[?*[\]{}]/g, "\\$&")
     : input.glob;
-  let found: Awaited<ReturnType<typeof grep>>;
+  let found: GrepResult;
   try {
+    const { grep } = await import("@oh-my-pi/pi-natives");
     found = await grep({
       pattern: input.literal
         ? input.pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")

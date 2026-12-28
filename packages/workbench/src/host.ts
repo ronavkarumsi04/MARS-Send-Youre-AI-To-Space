@@ -74,7 +74,7 @@ import {
   isLoopbackUrl,
   OMNIROUTE_PROVIDER_ID,
 } from "@mars/providers-omniroute";
-import { redact } from "@mars/research-worker";
+import { redact } from "@mars/research-worker/scrub";
 import type { Turn } from "@mars/review";
 import {
   type AppendEventInput,

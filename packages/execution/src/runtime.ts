@@ -26,7 +26,8 @@ import {
   type WorkspaceSearchRequest,
   type WorkspaceSearchResult,
 } from "@mars/workspaces";
-import { type AssistantMessage, type as defineSchema } from "@oh-my-pi/pi-ai";
+import { type as defineSchema } from "@oh-my-pi/omptype";
+import type { AssistantMessage } from "@oh-my-pi/pi-ai";
 import {
   registerCustomApi,
   unregisterCustomApis,

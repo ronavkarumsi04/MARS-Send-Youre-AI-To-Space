@@ -15,11 +15,10 @@ import {
   createBrowserService,
   type DurableBrowserService,
 } from "@mars/browser";
-import {
-  type BrowserEngine,
-  type BrowserWorkerConfigInput,
-  type BrowserWorkerLogEvent,
-  createBrowserWorker,
+import type {
+  BrowserEngine,
+  BrowserWorkerConfigInput,
+  BrowserWorkerLogEvent,
 } from "@mars/browser-worker";
 import { type Collaboration, createCollaboration } from "@mars/collaboration";
 import {
@@ -59,16 +58,13 @@ import {
   type ResearchConcurrencySlots,
   type ResearchServiceOptions,
 } from "@mars/research";
-import {
-  createRegistryModelGateway,
-  createResearchWorker,
-  type FetchLike,
-  type HostResolver,
-  type ModelGateway,
-  parseResearchWorkerConfig,
-  type ResearchWorkerConfigInput,
-  type SearchProvider,
-  type WorkerLogEvent,
+import type {
+  FetchLike,
+  HostResolver,
+  ModelGateway,
+  ResearchWorkerConfigInput,
+  SearchProvider,
+  WorkerLogEvent,
 } from "@mars/research-worker";
 import { createRegistryReviewGateway, ReviewRunner } from "@mars/review";
 import { SkillOutcomeLedger, SkillStore } from "@mars/skills";
@@ -80,12 +76,10 @@ import {
   DockerSandboxPrerequisiteError,
   type LocalWorkspaceProvider,
 } from "@mars/workspaces";
-import {
-  clientFor,
-  createRemoteWorkspaceProvider,
-  type IsolationReport,
-  type RemoteWorkspaceConfig,
-  type RemoteWorkspaceProvider,
+import type {
+  IsolationReport,
+  RemoteWorkspaceConfig,
+  RemoteWorkspaceProvider,
 } from "@mars/workspaces-remote";
 import type {
   WorkbenchCollaboration,
@@ -476,6 +470,11 @@ export async function createWorkbenchService(
   };
   try {
     if (options.research && researchRoot) {
+      const {
+        createRegistryModelGateway,
+        createResearchWorker,
+        parseResearchWorkerConfig,
+      } = await import("@mars/research-worker");
       const researchOptions = options.research;
       // The research store refuses roots that contain it, so its private
       // needles are the sibling state directories rather than the state root.
@@ -517,6 +516,7 @@ export async function createWorkbenchService(
       });
     }
     if (options.browser && browserRoot) {
+      const { createBrowserWorker } = await import("@mars/browser-worker");
       const browserOptions = options.browser;
       const privateRoots = [
         source,
@@ -528,6 +528,9 @@ export async function createWorkbenchService(
       let model = browserOptions.model;
       if (!model) {
         try {
+          const { createRegistryModelGateway } = await import(
+            "@mars/research-worker"
+          );
           model = createRegistryModelGateway({
             registry,
             paidConsent: false,
@@ -655,16 +658,20 @@ export async function createWorkbenchService(
         (await store.inspect(request.context, owner)).status === "running"
       );
     };
-    const remoteProvider = remote
-      ? await createRemoteWorkspaceProvider({
-          rootDir: join(root, "remote-workspaces"),
-          sourceRoot: source,
-          artifacts: store.artifacts,
-          client: clientFor(remote),
-          remoteRoot: remote.remoteRoot,
-          approveCommand,
-        })
-      : undefined;
+    let remoteProvider: RemoteWorkspaceProvider | undefined;
+    if (remote) {
+      const { clientFor, createRemoteWorkspaceProvider } = await import(
+        "@mars/workspaces-remote"
+      );
+      remoteProvider = await createRemoteWorkspaceProvider({
+        rootDir: join(root, "remote-workspaces"),
+        sourceRoot: source,
+        artifacts: store.artifacts,
+        client: clientFor(remote),
+        remoteRoot: remote.remoteRoot,
+        approveCommand,
+      });
+    }
     workspaceIsolation = remoteProvider?.isolation();
     workspace = remoteProvider
       ? remoteProvider

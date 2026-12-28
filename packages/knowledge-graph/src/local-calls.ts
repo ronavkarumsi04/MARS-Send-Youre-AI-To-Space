@@ -3,8 +3,6 @@ import {
   inventoryCallSources,
 } from "@mars/context";
 import { CallIndex, callSource } from "./call-index";
-import { indexGo } from "./go-calls";
-import { indexPython } from "./python-calls";
 import type { GraphBinding } from "./service";
 import { indexScripts } from "./typescript-calls";
 
@@ -45,8 +43,14 @@ export async function localCallGraph(
   const python = files.filter((file) => file.path.endsWith(".py"));
   const go = files.filter((file) => file.path.endsWith(".go"));
   if (scripts.length) await indexScripts(scripts, graph);
-  if (python.length) indexPython(python, graph);
-  if (go.length) indexGo(go, graph);
+  if (python.length) {
+    const { indexPython } = await import("./python-calls");
+    indexPython(python, graph);
+  }
+  if (go.length) {
+    const { indexGo } = await import("./go-calls");
+    indexGo(go, graph);
+  }
   check();
   return {
     status: "ready" as const,

@@ -1,7 +1,6 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { grep } from "@oh-my-pi/pi-natives";
 import { postmortem, VERSION } from "@oh-my-pi/pi-utils";
 
 export * from "./edit-format";
@@ -49,6 +48,7 @@ export interface ExecutionProbe {
 }
 
 export async function probeExecution(): Promise<ExecutionProbe> {
+  const { grep } = await import("@oh-my-pi/pi-natives");
   const {
     AuthStorage,
     createAgentSession,
