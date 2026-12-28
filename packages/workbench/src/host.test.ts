@@ -6084,7 +6084,11 @@ test.skipIf(process.platform !== "linux")(
     await repositoryFixture(f.root);
     const bindings: Array<Record<string, unknown>> = [];
     let lookupStatus: "ready" | "stale" | "not_built" = "ready";
-    const artifact = (workspaceId: string, revision: string) => ({
+    const artifact = (
+      workspaceId: string,
+      revision: string,
+      taskId?: string,
+    ) => ({
       schema_version: 1 as const,
       producer: {
         name: "graphify" as const,
@@ -6106,6 +6110,19 @@ test.skipIf(process.platform !== "linux")(
           community: 0,
           callable: true,
         },
+        ...(taskId === "task-3"
+          ? [
+              {
+                id: "bar",
+                label: "UnrelatedInventory",
+                kind: "symbol" as const,
+                source_file: "src/inventory.ts",
+                source_location: "L1",
+                community: null,
+                callable: true,
+              },
+            ]
+          : []),
       ],
       edges: [],
       communities: [
@@ -6131,7 +6148,7 @@ test.skipIf(process.platform !== "linux")(
         if (lookupStatus === "ready")
           return {
             status: "ready",
-            artifact: artifact(binding.workspace_id, "r1"),
+            artifact: artifact(binding.workspace_id, "r1", binding.task_id),
           };
         if (lookupStatus === "stale")
           return { status: "stale", built_for: "r0", current: "r1" };
@@ -6291,6 +6308,24 @@ test.skipIf(process.platform !== "linux")(
     });
     second.finish("completed");
     await second.disposed;
+    lookupStatus = "ready";
+    await api.create(context(), {
+      ...task("task-3"),
+      request: "Investigate OriginalMapVerifier in src/verifier.ts",
+    });
+    await api.start(context(), {
+      task_id: "task-3",
+      expected_revision: 0,
+      approvals: { read: true, write: false, execute: false },
+    });
+    const third = required(f.sessions[2]);
+    const thirdInstruction = required(third.instructions[0]);
+    expect(thirdInstruction).toContain(
+      "- OriginalMapVerifier [src/verifier.ts::OriginalMapVerifier]",
+    );
+    expect(thirdInstruction).not.toContain("UnrelatedInventory");
+    third.finish("completed");
+    await third.disposed;
     await api.close();
   },
 );

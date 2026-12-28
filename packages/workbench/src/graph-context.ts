@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { utf8ByteTokenCounter } from "@mars/context";
 import type { RequestContext, WorkspaceRef } from "@mars/contracts";
 import { ScopeSchema } from "@mars/contracts";
 import { MAX_RUNTIME_INSTRUCTION_LENGTH } from "@mars/execution/preflight";
@@ -9,6 +10,7 @@ import {
   KNOWLEDGE_GRAPH_PRODUCER,
   type KnowledgeGraphArtifact,
   type KnowledgeGraphService,
+  retrieveRelevantSubgraph,
   summarize,
 } from "@mars/knowledge-graph";
 import type { DurableTaskStore } from "@mars/tasks";
@@ -59,6 +61,7 @@ export function freezeGraphSummary(
   artifact: KnowledgeGraphArtifact,
   instruction: string,
   capacityBytes: number,
+  query = "",
 ): FrozenGraphSummary | undefined {
   if (
     artifact.workspace.workspace_id !== workspace.workspace_id ||
@@ -69,7 +72,12 @@ export function freezeGraphSummary(
     throw new Error("Invalid knowledge graph binding.");
   const budget = graphSummaryBudget(instruction, capacityBytes);
   if (budget < 64) return undefined;
-  const text = summarize(artifact, budget);
+  const { summary, truncated } = retrieveRelevantSubgraph(artifact, {
+    query,
+    max_tokens: budget,
+    token_counter: utf8ByteTokenCounter,
+  });
+  const text = summary || (truncated ? "" : summarize(artifact, budget));
   if (
     !text ||
     instruction.length + PREFIX.length + text.length >

@@ -28,6 +28,32 @@ export {
   resolveInside,
   VaultPathError,
 } from "./paths";
+export {
+  detectSyncConflicts,
+  exportKnowledgeBundle,
+  importKnowledgeBundle,
+  type KnowledgeBundle,
+  KnowledgeBundleSchema,
+  type KnowledgeExportInput,
+  type KnowledgeImportOptions,
+  type KnowledgeKind,
+  type KnowledgeLocalState,
+  type KnowledgeTarget,
+  type KnowledgeValidationIssue,
+  type ModelSwitchInput,
+  PORTABILITY_BUNDLE_VERSION,
+  type PortabilityModel,
+  type PortabilityScope,
+  type PortableKnowledge,
+  planModelSwitch,
+  resolveSyncConflicts,
+  type SkillPortability,
+  type SyncConflict,
+  type SyncConflictOverride,
+  type SyncConflictPolicy,
+  type SyncConflictReason,
+  validateKnowledgeBundle,
+} from "./portability";
 export { type ScannedNote, scanVault, type VaultScan } from "./scan";
 export * from "./schema";
 export { type VaultStatusOptions, vaultStatus } from "./status";

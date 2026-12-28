@@ -1,3 +1,21 @@
+export {
+  allocateContextBudget,
+  CONTEXT_LANES,
+  type ContextBudgetInput,
+  type ContextCandidate,
+  type ContextLane,
+  type ContextOutcomeRecord,
+  ContextOutcomeRecordSchema,
+  ContextOutcomeTracker,
+  type ContextSelectionInput,
+  type ContextWasteOptions,
+  compactContext,
+  createContextOutcomeTracker,
+  evaluateContextStrategies,
+  selectTaskContext,
+  type TaskCategory,
+  TaskCategorySchema,
+} from "./adaptive";
 export type {
   DerivedArtifactEntry,
   DerivedArtifactKey,

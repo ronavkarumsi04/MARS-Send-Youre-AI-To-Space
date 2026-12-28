@@ -3041,6 +3041,7 @@ export async function createWorkbenchHost(
     workspace: WorkspaceRef,
     cwd: string,
     prompt: LaunchPrompt,
+    query: string,
   ): Promise<LaunchStage<z.infer<typeof FrozenGraphSummarySchema>>> => {
     if (!options.knowledgeGraph || !approvals.read)
       return { frozen: undefined, prompt };
@@ -3055,6 +3056,7 @@ export async function createWorkbenchHost(
         found.artifact,
         prompt.instruction,
         prompt.remainingCapacity,
+        query,
       );
       if (!graphSummary) return { frozen: undefined, prompt };
       assertPublicBytes(
@@ -3925,6 +3927,7 @@ export async function createWorkbenchHost(
           workspace,
           cwd,
           repositoryMap.prompt,
+          task.request.slice(0, 4096),
         );
         const opened = await openLaunchRuntime({
           context,

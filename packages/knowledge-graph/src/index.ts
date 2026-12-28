@@ -18,6 +18,10 @@ export {
   summarize,
 } from "./graph";
 export { localCallGraph, typeScriptCallGraph } from "./local-calls";
+export {
+  retrieveRelevantSubgraph,
+  type SubgraphRetrievalOptions,
+} from "./retrieval";
 export type {
   GraphBuildRecord,
   GraphCommunity,
