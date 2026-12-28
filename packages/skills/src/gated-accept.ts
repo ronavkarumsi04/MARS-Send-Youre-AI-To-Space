@@ -32,7 +32,7 @@ export async function acceptWithGate(
   store: SkillStore,
   ledger: SkillOutcomeLedger,
   id: string,
-  options: MutationOptions,
+  options: MutationOptions & { expectedGateDigest?: string },
   override?: { reason: string },
 ): Promise<GatedAcceptResult> {
   const proposal = (await store.listProposals()).find((p) => p.id === id);
@@ -45,6 +45,14 @@ export async function acceptWithGate(
       overridden: false,
     };
   const gate = decidingGate(ledger, id);
+  if (
+    options.expectedGateDigest !== undefined &&
+    gate?.digest !== options.expectedGateDigest
+  )
+    throw new SkillError(
+      "gate-changed",
+      "The gate verdict changed before acceptance",
+    );
   if (!gate) {
     if (!override)
       throw new SkillError(

@@ -323,10 +323,20 @@ export class SkillOutcomeLedger {
   }
 
   /** Per-skill evidence with each skill's own baseline: recorded tasks that did not load it. */
-  stats(): Map<string, SkillOutcomeView> {
+  stats(
+    scopeKey?: string,
+    version?: { name: string; sha256: string; since: number },
+  ): Map<string, SkillOutcomeView> {
     const rows = this.db
-      .query("SELECT skills, verified FROM skill_outcomes")
-      .all() as { skills: string; verified: number }[];
+      .query(
+        "SELECT skills, verified FROM skill_outcomes WHERE (? IS NULL OR scope_key = ?) AND (? IS NULL OR recorded_at >= ?)",
+      )
+      .all(
+        scopeKey ?? null,
+        scopeKey ?? null,
+        version?.since ?? null,
+        version?.since ?? null,
+      ) as { skills: string; verified: number }[];
     let total = 0;
     let totalVerified = 0;
     const perSkill = new Map<
@@ -334,9 +344,19 @@ export class SkillOutcomeLedger {
       { loads: number; verified: number; versions: Set<string> }
     >();
     for (const row of rows) {
+      const loaded = JSON.parse(row.skills) as LoadedSkill[];
+      if (
+        version &&
+        loaded.some(
+          (skill) =>
+            skill.name === version.name && skill.sha256 !== version.sha256,
+        )
+      )
+        continue;
       total++;
       totalVerified += row.verified;
-      for (const skill of JSON.parse(row.skills) as LoadedSkill[]) {
+      for (const skill of loaded) {
+        if (version && skill.name !== version.name) continue;
         const entry = perSkill.get(skill.name) ?? {
           loads: 0,
           verified: 0,
