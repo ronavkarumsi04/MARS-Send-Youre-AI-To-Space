@@ -11,8 +11,10 @@ import {
   reviewIdFromSource,
   SkillError,
   type SkillGateResult,
+  type SkillOutcomeFilter,
   type SkillOutcomeLedger,
   type SkillStore,
+  skillVersionStats,
 } from "@mars/skills";
 import type {
   SkillProposalAcceptParams,
@@ -107,6 +109,7 @@ export function skillOperatorApi(
   ) => { actor: string; source: string },
   repository: readonly SkillRecord[] = [],
   listOperator: () => WorkbenchSkillOperator | undefined = operator,
+  outcomeFilter?: SkillOutcomeFilter,
 ) {
   const find = async (id: string) => {
     const { store, ledger } = operator();
@@ -119,7 +122,7 @@ export function skillOperatorApi(
       const source = listOperator();
       if (!source && !repository.length)
         throw new WorkbenchError("unavailable");
-      const stats = source?.ledger.stats();
+      const stats = source?.ledger.stats(outcomeFilter);
       const learned = (await source?.store.list()) ?? [];
       const names = new Set(learned.map((skill) => skill.name));
       return [
@@ -128,7 +131,8 @@ export function skillOperatorApi(
       ]
         .sort((a, b) => a.name.localeCompare(b.name))
         .map((skill) => {
-          const s = stats?.get(skill.name);
+          const version = skillVersionStats(stats, skill);
+          const s = version?.independent ?? version;
           return {
             name: skill.name,
             status: skill.status,
@@ -142,8 +146,8 @@ export function skillOperatorApi(
                   verified: s.verified,
                   baseline_rate: Math.min(1, Math.max(0, s.baseline_rate)),
                   baseline_loads: s.baseline_loads,
-                  helpfulness: helpfulness(s),
-                  quarantined: isQuarantined(s),
+                  helpfulness: helpfulness(version),
+                  quarantined: isQuarantined(version),
                 }
               : null,
           };

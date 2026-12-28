@@ -6,7 +6,11 @@ import {
   type Task,
 } from "@mars/contracts";
 import type { RuntimeBotSessions } from "@mars/execution";
-import { isQuarantined } from "@mars/skills";
+import {
+  isQuarantined,
+  type SkillOutcomeFilter,
+  skillVersionStats,
+} from "@mars/skills";
 import type { DurableTaskStore } from "@mars/tasks";
 import { internalContext } from "./host-shared";
 import type { Approvals, SelectableModels, StartParams } from "./protocol";
@@ -21,6 +25,7 @@ export function botSessionTools(options: {
   modelCatalog(): SelectableModels;
   skills: WorkbenchSkills | undefined;
   skillOutcomes: WorkbenchSkillOutcomes | undefined;
+  skillOutcomeFilter: SkillOutcomeFilter;
   start(
     context: ReturnType<typeof internalContext>,
     params: StartParams,
@@ -39,11 +44,14 @@ export function botSessionTools(options: {
   };
   const visibleSkills = async () => {
     if (!options.approvals.read || !options.skills) return [];
-    const stats = await options.skillOutcomes?.stats();
+    const stats = await options.skillOutcomes?.stats(
+      options.skillOutcomeFilter,
+    );
     return (await options.skills.list())
       .filter(
         (skill) =>
-          skill.status !== "archived" && !isQuarantined(stats?.get(skill.name)),
+          skill.status !== "archived" &&
+          !isQuarantined(skillVersionStats(stats, skill)),
       )
       .map((skill) => ({ skill_id: skill.name, status: skill.status }));
   };

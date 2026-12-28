@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { isQuarantined, type SkillOutcomeStats } from "./selection";
+import {
+  isQuarantined,
+  type SkillOutcomeStats,
+  skillVersionStats,
+} from "./selection";
 
 /** One held-out task run without and with the proposed skill. */
 export interface GateRun {
@@ -234,6 +238,8 @@ export function meetsGatePolicy(
 
 export interface ArchivalCandidate {
   name: string;
+  content?: string;
+  sha256?: string;
   status: "active" | "stale" | "archived";
   pinned?: boolean;
 }
@@ -253,14 +259,17 @@ export function harmfulSkillArchivals(
 }[] {
   return skills
     .filter((skill) => skill.status !== "archived" && !skill.pinned)
-    .filter((skill) => isQuarantined(stats.get(skill.name)))
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
-    .map((skill) => {
-      const s = stats.get(skill.name) as SkillOutcomeStats;
-      return {
-        source: "outcome_gate",
-        rationale: `Verified outcomes: ${s.verified}/${s.loads} tasks passed with ${skill.name} vs ${(s.baseline_rate * 100).toFixed(1)}% of ${s.baseline_loads} without it.`,
-        ops: [{ op: "archive" as const, name: skill.name }],
-      };
+    .flatMap((skill) => {
+      const version = skillVersionStats(stats, skill);
+      if (!version || !isQuarantined(version)) return [];
+      const s = version.independent ?? version;
+      return [
+        {
+          source: "outcome_gate",
+          rationale: `Verified outcomes: ${s.verified}/${s.loads} tasks passed with ${skill.name} vs ${(s.baseline_rate * 100).toFixed(1)}% of ${s.baseline_loads} without it.`,
+          ops: [{ op: "archive" as const, name: skill.name }],
+        },
+      ];
     });
 }

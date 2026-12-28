@@ -4,6 +4,7 @@ import { MAX_RUNTIME_INSTRUCTION_LENGTH } from "@mars/execution/preflight";
 import {
   rankSkills,
   type SkillOutcome,
+  type SkillOutcomeFilter,
   type SkillOutcomeStats,
 } from "@mars/skills";
 import { z } from "zod";
@@ -55,7 +56,9 @@ export const FrozenSkillsSchema = z
   .strict();
 
 export interface WorkbenchSkillOutcomes {
-  stats():
+  stats(
+    filter?: SkillOutcomeFilter,
+  ):
     | ReadonlyMap<string, SkillOutcomeStats>
     | Promise<ReadonlyMap<string, SkillOutcomeStats>>;
   record(outcome: SkillOutcome): void | Promise<void>;
@@ -111,6 +114,7 @@ export function freezeSkills(
         // Rank on the text the model will see, not content past the render cap.
         skills.map((skill) => ({
           ...skill,
+          sha256: createHash("sha256").update(skill.content).digest("hex"),
           content: skill.content.slice(0, MAX_SKILL_CONTENT_LENGTH),
         })),
         ranking.query,

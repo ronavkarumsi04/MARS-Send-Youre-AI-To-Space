@@ -57,6 +57,7 @@ export function skillEvidenceReport({
     scopes.set(scope, names);
   };
   for (const row of outcomes) {
+    if (row.evidence_source === "experimental") continue;
     const rows = rowsByScope.get(row.scope_key) ?? [];
     rows.push(row);
     rowsByScope.set(row.scope_key, rows);

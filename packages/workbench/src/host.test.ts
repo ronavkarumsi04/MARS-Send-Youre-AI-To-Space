@@ -45,7 +45,12 @@ import type { ModelProviderRegistry } from "@mars/providers";
 import { loadModelRegistry } from "@mars/providers";
 import { ResearchError } from "@mars/research";
 import { ReviewRunner, type Turn } from "@mars/review";
-import { CommandError, type SkillOutcome, SkillStore } from "@mars/skills";
+import {
+  CommandError,
+  type SkillOutcome,
+  type SkillOutcomeFilter,
+  SkillStore,
+} from "@mars/skills";
 import {
   type RoutingRequest,
   type ServingAttestor,
@@ -499,6 +504,7 @@ async function fixture(
       | "checks"
       | "memoryProposals"
       | "skillOutcomes"
+      | "repository"
       | "browser"
       | "editFormats"
       | "gitHandoff"
@@ -5535,6 +5541,16 @@ test("a completed foreground task is recorded for review exactly once, bracketed
 test("host verdicts credit the exact skill versions a task loaded, ranked by relevance to the task", async () => {
   const f = await fixture();
   const recorded: SkillOutcome[] = [];
+  const queries: (SkillOutcomeFilter | undefined)[] = [];
+  const dimensions = {
+    scope_key: JSON.stringify([
+      scope.owner_id,
+      scope.project_id,
+      scope.workspace_id,
+    ]),
+    repository: "fixture-repository",
+    workspace: scope.workspace_id,
+  };
   const skills: WorkbenchSkills = {
     getRevision: async () => "skills-1",
     list: async () => [
@@ -5557,8 +5573,12 @@ test("host verdicts credit the exact skill versions a task loaded, ranked by rel
     undefined,
     {
       skills,
+      repository: dimensions.repository,
       skillOutcomes: {
-        stats: () => new Map(),
+        stats: (filter) => {
+          queries.push(filter);
+          return new Map();
+        },
         record: (outcome) => {
           recorded.push(structuredClone(outcome));
         },
@@ -5614,6 +5634,9 @@ test("host verdicts credit the exact skill versions a task loaded, ranked by rel
     ["task-2", false],
   ]);
   expect(recorded.map((row) => row.cost_usd)).toEqual([0.75, null]);
+  expect(queries).toEqual([dimensions, dimensions]);
+  for (const row of recorded)
+    expect(row).toMatchObject({ ...dimensions, model: "fixture/free" });
   expect(recorded[0]?.skills.map((s) => s.name)).toEqual([
     "fixture-writing",
     "release-notes",

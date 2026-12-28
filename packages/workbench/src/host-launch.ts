@@ -40,6 +40,7 @@ export const launchSchema = z
     task_id: z.string().min(1),
     scope: ScopeSchema,
     model_id: z.string().min(1),
+    model_version: z.string().min(1).optional(),
     fallback_model_ids: z.array(z.string().min(1)).optional(),
     edit_format: z
       .object({

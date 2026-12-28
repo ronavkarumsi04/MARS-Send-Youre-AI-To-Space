@@ -744,6 +744,7 @@ export async function createWorkbenchService(
       privateValues: [token],
       ...(options.mcp ? { mcp: options.mcp } : {}),
       scope,
+      repository: source,
       workspaceLabel: basename(source),
       stateRoot: hostRoot,
       store,

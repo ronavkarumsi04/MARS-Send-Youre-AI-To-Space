@@ -312,6 +312,7 @@ export interface WorkbenchHostOptions {
     >
   >;
   scope: Scope;
+  repository?: string;
   workspaceLabel: string;
   stateRoot: string;
   store: DurableTaskStore;
@@ -670,6 +671,19 @@ export async function createWorkbenchHost(
     }
   };
   const launchLocation: LaunchLocation = { root, scope: options.scope };
+  const skillOutcomeContext = {
+    scope_key: JSON.stringify([
+      options.scope.owner_id,
+      options.scope.project_id,
+      options.scope.workspace_id,
+    ]),
+    repository: options.repository ?? options.scope.project_id,
+    // The provider's per-task checkout id is not the shared host workspace.
+    workspace:
+      options.scope.workspace_id ??
+      options.repository ??
+      options.workspaceLabel,
+  };
   const taskState = (task: Task) => taskStateDir(launchLocation, task.task_id);
   const classifyModel = (modelId: string) => {
     const model = options.registry.getModel(modelId);
@@ -1450,16 +1464,14 @@ export async function createWorkbenchHost(
       // Launches frozen before selection existed name skills without their
       // content hashes; crediting them as "no skills" would skew the baseline.
       const selection = launch?.skills?.selection;
-      if (!selection) return;
+      if (!launch || !selection) return;
       const usage = await options.store
         .eventUsage(internalContext(options.scope), task.task_id)
         .catch(() => null);
       await options.skillOutcomes.record({
-        scope_key: JSON.stringify([
-          options.scope.owner_id,
-          options.scope.project_id,
-          options.scope.workspace_id,
-        ]),
+        ...skillOutcomeContext,
+        model: launch.model_id,
+        model_version: launch.model_version ?? null,
         task_id: task.task_id,
         skills: selection.map(({ name, sha256 }) => ({
           name,
@@ -2794,6 +2806,7 @@ export async function createWorkbenchHost(
         rebound: {
           ...launch,
           model_id: model.id,
+          model_version: undefined,
           model_classification: classifyModel(model.id) ?? undefined,
           routing,
           model_rebinds: [...history, rebind],
@@ -2849,7 +2862,7 @@ export async function createWorkbenchHost(
     try {
       // Outcome evidence only reorders skills; without it ranking is relevance-only.
       const stats = await Promise.resolve()
-        .then(() => options.skillOutcomes?.stats())
+        .then(() => options.skillOutcomes?.stats(skillOutcomeContext))
         .catch(() => undefined);
       skills = await freezeCurrentSkills(
         source,
@@ -3089,6 +3102,7 @@ export async function createWorkbenchHost(
         options.conventions?.repositorySkills,
       ),
       skillOutcomes: options.skillOutcomes,
+      skillOutcomeFilter: skillOutcomeContext,
       start: (context, params) => startSession(context, params),
       completion: (taskId) => jobs.get(taskId)?.completion,
     });
@@ -3242,6 +3256,7 @@ export async function createWorkbenchHost(
     }),
     options.conventions?.repositorySkills,
     () => options.skillOperator,
+    skillOutcomeContext,
   );
   const checked =
     <A extends unknown[], R>(

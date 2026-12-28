@@ -155,7 +155,7 @@ test("the outcome ledger credits each task once, with each skill compared to tas
     ledger.close();
     const reopened = new SkillOutcomeLedger(path);
     const stats = reopened.stats();
-    expect(stats.get("a")).toEqual({
+    expect(stats.get("a")).toMatchObject({
       name: "a",
       loads: 2,
       verified: 2,
@@ -163,7 +163,7 @@ test("the outcome ledger credits each task once, with each skill compared to tas
       baseline_rate: 1,
       versions: 2,
     });
-    expect(stats.get("b")).toEqual({
+    expect(stats.get("b")).toMatchObject({
       name: "b",
       loads: 1,
       verified: 1,

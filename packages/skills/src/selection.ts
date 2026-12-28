@@ -1,8 +1,8 @@
+import { createHash } from "node:crypto";
 import { parseFrontmatter } from "./frontmatter";
 
 /** Verified-outcome evidence for one skill, as reported by `SkillOutcomeLedger.stats()`. */
-export interface SkillOutcomeStats {
-  name: string;
+export interface SkillLoadStats {
   /** Recorded tasks that loaded the skill and got a host verdict. */
   loads: number;
   /** Of those, how many passed host verification. */
@@ -13,9 +13,18 @@ export interface SkillOutcomeStats {
   baseline_loads: number;
 }
 
+export interface SkillOutcomeStats extends SkillLoadStats {
+  name: string;
+  /** Solo loads compared only with tasks that loaded no skills. */
+  independent?: SkillLoadStats;
+  /** When available, name-level aggregates are not evidence for any version. */
+  by_version?: ReadonlyMap<string, SkillOutcomeStats>;
+}
+
 export interface RankableSkill {
   name: string;
   content: string;
+  sha256?: string;
   status: "active" | "stale" | "archived";
 }
 
@@ -82,7 +91,8 @@ export function wilsonInterval(
  * evidence that survives sampling noise on both sides. Returns 0 without
  * enough evidence.
  */
-export function helpfulness(stats: SkillOutcomeStats | undefined): number {
+export function helpfulness(evidence: SkillOutcomeStats | undefined): number {
+  const stats = performanceStats(evidence);
   if (!stats || stats.loads < MIN_SKILL_EVIDENCE) return 0;
   const withSkill = wilsonInterval(stats.verified, stats.loads);
   const baseline = wilsonInterval(
@@ -97,13 +107,35 @@ export function helpfulness(stats: SkillOutcomeStats | undefined): number {
 }
 
 /** Enough evidence on both sides that loading the skill lowers the pass rate. */
-export function isQuarantined(stats: SkillOutcomeStats | undefined): boolean {
+export function isQuarantined(
+  evidence: SkillOutcomeStats | undefined,
+): boolean {
+  const stats = performanceStats(evidence);
   return (
     stats !== undefined &&
     stats.loads >= MIN_QUARANTINE_EVIDENCE &&
     stats.baseline_loads >= MIN_QUARANTINE_EVIDENCE &&
-    helpfulness(stats) < 0
+    helpfulness(evidence) < 0
   );
+}
+
+function performanceStats(evidence: SkillOutcomeStats | undefined) {
+  return evidence?.by_version ? undefined : (evidence?.independent ?? evidence);
+}
+
+/** Resolve exact evidence when available, or accept a legacy name-keyed map. */
+export function skillVersionStats(
+  stats: ReadonlyMap<string, SkillOutcomeStats> | undefined,
+  skill: { name: string; sha256?: string; content?: string },
+): SkillOutcomeStats | undefined {
+  const entry = stats?.get(skill.name);
+  if (!entry?.by_version) return entry;
+  const hash =
+    skill.sha256 ??
+    (skill.content === undefined
+      ? undefined
+      : createHash("sha256").update(skill.content).digest("hex"));
+  return hash === undefined ? undefined : entry.by_version.get(hash);
 }
 
 function fields(skill: RankableSkill): string[] {
@@ -143,10 +175,13 @@ export function rankSkills(
 ): SkillRanking {
   const diversity = options.diversity ?? 0.3;
   const quarantine: string[] = [];
+  const evidence = new Map<RankableSkill, SkillOutcomeStats | undefined>();
   const candidates = skills
     .filter((skill) => skill.status !== "archived")
     .filter((skill) => {
-      if (!isQuarantined(stats.get(skill.name))) return true;
+      const version = skillVersionStats(stats, skill);
+      evidence.set(skill, version);
+      if (!isQuarantined(version)) return true;
       quarantine.push(skill.name);
       return false;
     })
@@ -178,7 +213,7 @@ export function rankSkills(
   const top = Math.max(0, ...raw);
   const base = candidates.map((skill, index) => {
     const relevance = top > 0 ? (raw[index] ?? 0) / top : 0;
-    const lift = helpfulness(stats.get(skill.name));
+    const lift = helpfulness(evidence.get(skill));
     const stalePenalty = skill.status === "stale" ? 0.8 : 1;
     return {
       name: skill.name,
