@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import {
   chmod,
@@ -380,7 +380,6 @@ test.skipIf(!PACKAGED_ELECTRON || process.platform !== "linux")(
     const hiddenCheckout = `${REPO_ROOT}.hidden-${process.pid}`;
     const children: ReturnType<typeof spawn>[] = [];
     const config = join(home, "config");
-    let loadedAddon: string | undefined;
     let checkoutHidden = false;
     const launch = async () => {
       const port = await freePort();
@@ -447,15 +446,11 @@ test.skipIf(!PACKAGED_ELECTRON || process.platform !== "linux")(
         await waitForPageTarget(mainPort, 30_000, "node"),
       );
       try {
-        const native = await main.evaluate<{
-          path: string | null;
+        const desktop = await main.evaluate<{
           resourcesPath: string;
           rendererCommandLine: string;
         }>(`(() => {
           const fs = process.getBuiltinModule("fs");
-          const entry = fs.readFileSync("/proc/self/maps", "utf8")
-            .split("\\n")
-            .find((line) => line.includes("pi_natives.") && line.includes(".node"));
           const { BrowserWindow } = process.getBuiltinModule("module")
             .createRequire(process.resourcesPath + "/app/main.cjs")("electron");
           const renderer = BrowserWindow.getAllWindows()[0]?.webContents;
@@ -464,24 +459,41 @@ test.skipIf(!PACKAGED_ELECTRON || process.platform !== "linux")(
                 .split(String.fromCharCode(0)).join(" ")
             : "";
           return {
-            path: entry ? entry.slice(entry.indexOf("/")) : null,
             resourcesPath: process.resourcesPath,
             rendererCommandLine,
           };
         })()`);
-        const nativePath = native.path ?? "";
-        expect(nativePath).toContain(
-          `${native.resourcesPath}/workbench/node_modules/.bun/`,
+        expect(desktop.rendererCommandLine).toContain("--enable-sandbox");
+        expect(desktop.rendererCommandLine).not.toContain("--no-sandbox");
+        // Native grep loads in the workbench on first search, not in Electron.
+        const runtime = join(desktop.resourcesPath, "workbench");
+        const tree = await mkdtemp(join(home, "search-"));
+        await writeFile(join(tree, "fixture.txt"), "installed-search-marker");
+        const nativePath = execFileSync(
+          join(runtime, "bun"),
+          [
+            "--no-env-file",
+            "-e",
+            `import { searchWorkspaceTree } from "./packages/workspaces/src/search.ts";
+             const { matches } = await searchWorkspaceTree(process.env.SEARCH_TREE, { pattern: "installed-search-marker" });
+             if (matches[0]?.path !== "fixture.txt") throw new Error("Installed search failed");
+             const maps = await Bun.file("/proc/self/maps").text();
+             const entry = maps.split("\\n").find(line => line.includes("pi_natives.") && line.includes(".node"));
+             if (!entry) throw new Error("Native grep was not loaded");
+             console.log(entry.slice(entry.indexOf("/")));`,
+          ],
+          {
+            cwd: runtime,
+            env: { HOME: home, SEARCH_TREE: tree },
+            encoding: "utf8",
+          },
+        ).trim();
+        expect(nativePath.startsWith(join(runtime, "node_modules/.bun/"))).toBe(
+          true,
         );
         expect(nativePath).toMatch(
-          /pi_natives\.linux-(?:x64|arm64)(?:-(?:baseline|modern))?\.node/,
+          /pi_natives\.linux-(?:x64|arm64)(?:-(?:baseline|modern))?\.node$/,
         );
-        expect(native.rendererCommandLine).toContain("--enable-sandbox");
-        expect(native.rendererCommandLine).not.toContain("--no-sandbox");
-        if (loadedAddon !== nativePath) {
-          loadedAddon = nativePath;
-          console.log(`Installed MARS loaded ${loadedAddon}`);
-        }
         await main.evaluate(`const dialog = process.getBuiltinModule("module").createRequire(process.resourcesPath+"/app/main.cjs")("electron").dialog;
           const show = dialog.showMessageBox;
           dialog.showMessageBox = (...args) => args.at(-1)?.detail?.startsWith("Git status and diff")
