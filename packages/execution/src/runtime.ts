@@ -47,16 +47,20 @@ import {
   type BudgetLedger,
   createModelBridge,
   ExecutionLimitError,
-  executionFallbacks,
   INPUT_OVERHEAD,
   type ModelFailureCode,
   maxOutputTokens,
   modelLimits,
   type SharedBudget,
-  selectExecutionModel,
   toChatRequest,
   WITHHELD_RESULT_STOP,
 } from "./model-bridge";
+import {
+  executionFallbacks,
+  MAX_RUNTIME_INSTRUCTION_LENGTH,
+  MIN_INITIAL_OUTPUT_RESERVE,
+  selectExecutionModel,
+} from "./preflight";
 import {
   type ReadSummaryOptions,
   ReadSummaryOptionsSchema,
@@ -64,7 +68,11 @@ import {
 } from "./read-summary";
 import { patchPaths, type RunResume, runCheckpoints } from "./run-checkpoints";
 
-export const MAX_RUNTIME_INSTRUCTION_LENGTH = 128 * 1024;
+export {
+  MAX_RUNTIME_INSTRUCTION_LENGTH,
+  MIN_INITIAL_OUTPUT_RESERVE,
+} from "./preflight";
+
 /** Maximum characters a host-backed tool may return to the model. */
 const MAX_TOOL_OUTPUT_CHARS = 128 * 1024;
 /** Knowledge graph queries return a tighter slice than other tool outputs. */
@@ -208,9 +216,6 @@ const TOOLS = {
     parameters: defineSchema({ argv: "string[]" }),
   },
 };
-
-/** Output capacity kept free of optional evidence so the first request stays dispatchable. */
-export const MIN_INITIAL_OUTPUT_RESERVE = 1024;
 
 /**
  * Conservative UTF-8 byte capacity for optional evidence appended to the first

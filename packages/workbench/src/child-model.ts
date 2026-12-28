@@ -1,4 +1,4 @@
-import { selectExecutionModel } from "@mars/execution";
+import { selectExecutionModel } from "@mars/execution/preflight";
 import type { FrozenRouting } from "./specialist-routing";
 
 type Registry = Parameters<typeof selectExecutionModel>[0];

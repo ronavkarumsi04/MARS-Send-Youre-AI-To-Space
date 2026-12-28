@@ -10,7 +10,7 @@ import {
 } from "@mars/contracts";
 import { isInsideOrEqual } from "@mars/contracts/path-containment";
 import { hasPrivateStateAccess } from "@mars/contracts/private-state";
-import { MAX_RUNTIME_INSTRUCTION_LENGTH } from "@mars/execution";
+import { MAX_RUNTIME_INSTRUCTION_LENGTH } from "@mars/execution/preflight";
 import { z } from "zod";
 import { FrozenCollaborationSchema } from "./collaboration-context";
 import { FrozenInstructionsSchema } from "./conventions-context";

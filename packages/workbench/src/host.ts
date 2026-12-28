@@ -45,28 +45,28 @@ import {
   WorkbenchVaultSchema,
 } from "@mars/contracts";
 import { hasPrivateStateAccess } from "@mars/contracts/private-state";
+import type {
+  EditFormatEvidence,
+  MarsEditFormat,
+  RuntimeObservation,
+  RuntimeOutcome,
+  RuntimePatch,
+  RuntimeSession,
+  RuntimeSessionOptions,
+  RuntimeTools,
+  RuntimeWatch,
+  SharedBudget,
+} from "@mars/execution";
 import {
-  type EditFormatEvidence,
   EXECUTION_PACKAGE_VERSION,
   executionFallbacks,
-  initialRequestAllowance,
+  loadExecutionRuntime,
   MAX_RUNTIME_INSTRUCTION_LENGTH,
-  type MarsEditFormat,
   MIN_INITIAL_OUTPUT_RESERVE,
   openRuntimeSession,
-  optionalInstructionCapacity,
-  type RuntimeObservation,
-  type RuntimeOutcome,
-  type RuntimePatch,
-  type RuntimeSession,
-  type RuntimeSessionOptions,
-  type RuntimeTools,
-  type RuntimeWatch,
-  replayInstructionCapacity,
-  type SharedBudget,
   selectEditFormat,
   selectExecutionModel,
-} from "@mars/execution";
+} from "@mars/execution/preflight";
 import { localCallGraph } from "@mars/knowledge-graph";
 import type { StatusReport } from "@mars/memory-vault";
 import type { ModelProviderRegistry } from "@mars/providers";
@@ -2348,6 +2348,7 @@ export async function createWorkbenchHost(
           let routing: FrozenRouting | null = null;
           if (options.specialists) {
             try {
+              const { initialRequestAllowance } = await loadExecutionRuntime();
               routing = await routeLaunch(
                 internalContext(options.scope),
                 { task_id: request.child_task_id, budget: request.budget },
@@ -2509,6 +2510,7 @@ export async function createWorkbenchHost(
       requestedLaunchModel(task, params) !== undefined
     )
       return undefined;
+    const { initialRequestAllowance } = await loadExecutionRuntime();
     try {
       return await routeLaunch(
         context,
@@ -2565,6 +2567,7 @@ export async function createWorkbenchHost(
     let routed: RoutedTaskStep;
     let outcome: ResumeRoutingOutcome;
     let rebound: Launch | undefined;
+    const { initialRequestAllowance } = await loadExecutionRuntime();
     try {
       const usage = { tokens: 0, usd: 0 };
       let unpriced = false;
@@ -3822,6 +3825,7 @@ export async function createWorkbenchHost(
         !approved
       )
         throw new WorkbenchError("forbidden");
+      const { optionalInstructionCapacity } = await loadExecutionRuntime();
       const capacity = optionalInstructionCapacity({
         model,
         budget: coordinatorBudget,
@@ -4087,6 +4091,7 @@ export async function createWorkbenchHost(
           )
             model = fallback;
         }
+        const { replayInstructionCapacity } = await loadExecutionRuntime();
         const capacity = replayInstructionCapacity({
           model,
           committed: await options.store.budgetCommitted?.(

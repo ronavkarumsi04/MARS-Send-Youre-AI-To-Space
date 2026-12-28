@@ -10,14 +10,16 @@ import {
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import type { Task } from "@mars/contracts";
 import { isStrictlyInside } from "@mars/contracts/path-containment";
+import type {
+  RuntimeSession,
+  RuntimeSessionOptions,
+  RuntimeTools,
+  RuntimeWatch,
+} from "@mars/execution";
 import {
   openRuntimeSession,
-  type RuntimeSession,
-  type RuntimeSessionOptions,
-  type RuntimeTools,
-  type RuntimeWatch,
   selectExecutionModel,
-} from "@mars/execution";
+} from "@mars/execution/preflight";
 import type { ModelProviderRegistry } from "@mars/providers";
 import type { SessionManager } from "@oh-my-pi/pi-coding-agent";
 import { z } from "zod";

@@ -22,6 +22,7 @@ import {
   VerificationViewSchema,
   type WorkspaceRef,
 } from "@mars/contracts";
+import { ExecutionRuntimeLoadError } from "@mars/execution/preflight";
 import { z } from "zod";
 import {
   type ArtifactData,
@@ -326,6 +327,7 @@ function responseError(code: RpcErrorCode): Response {
 
 function errorCode(error: unknown): RpcErrorCode {
   if (error instanceof WorkbenchError) return error.code;
+  if (error instanceof ExecutionRuntimeLoadError) return "unavailable";
   if (error instanceof Error && "code" in error) {
     switch (error.code) {
       case "stale_revision":

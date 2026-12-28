@@ -26,6 +26,8 @@ import {
 import { compactRequest, jsonBytes, minimumRequestBytes } from "./compaction";
 import { OUTLINE_HINT } from "./read-summary";
 
+export { selectExecutionModel } from "./preflight";
+
 export interface BudgetLedger {
   deadline: number;
   reserved_tokens: number;
@@ -46,57 +48,6 @@ export class ExecutionLimitError extends Error {
     super("Task execution budget exhausted or unverifiable.");
     this.name = "ExecutionLimitError";
   }
-}
-
-export function selectExecutionModel(
-  registry: ModelProviderRegistry,
-  requested?: string,
-  needsTools = true,
-  fallbackModelIds?: readonly string[],
-): ModelConfig {
-  const ids = requested
-    ? [requested, ...(fallbackModelIds ?? [])]
-    : (registry.routes.default ?? []);
-  for (const id of ids) {
-    const model = registry.getModel(id);
-    if (
-      !model ||
-      (needsTools && !model.capabilities.tools) ||
-      registry.unavailableReason(model.providerId) !== undefined
-    )
-      continue;
-    // Automatic selection never opts into paid routing.
-    if (
-      !model.pricing.free &&
-      (!requested ||
-        fallbackModelIds !== undefined ||
-        !registry.policy.allowPaid)
-    )
-      continue;
-    if (
-      !model.pricing.free &&
-      (model.pricing.inputPerMTokUsd === undefined ||
-        model.pricing.outputPerMTokUsd === undefined)
-    )
-      continue;
-    return model;
-  }
-  throw new Error(
-    "No eligible configured model; configure a tool-capable free model or explicitly select a priced, user-authorized paid model.",
-  );
-}
-
-export function executionFallbacks(
-  registry: ModelProviderRegistry,
-  selected: ModelConfig,
-): string[] {
-  const route = [...new Set(registry.routes.default)];
-  const start = route.indexOf(selected.id);
-  if (!selected.pricing.free || start < 0) return [];
-  return route.slice(start + 1).filter((id) => {
-    const model = registry.getModel(id);
-    return model?.pricing.free && !registry.unavailableReason(model.providerId);
-  });
 }
 
 function textContent(content: Context["messages"][number]["content"]): string {

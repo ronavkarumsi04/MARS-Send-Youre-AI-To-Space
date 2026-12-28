@@ -1,5 +1,5 @@
 import type { ModelConfig } from "@mars/contracts";
-import { selectExecutionModel } from "@mars/execution";
+import { selectExecutionModel } from "@mars/execution/preflight";
 import { type ModelProviderRegistry, ModelRouter } from "@mars/providers";
 import { estimateTokens, type ModelUsage } from "./ledger";
 import type { FetchLike } from "./net";

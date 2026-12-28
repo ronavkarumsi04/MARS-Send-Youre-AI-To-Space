@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { MemoryService, RequestContext } from "@mars/contracts";
 import { ScopeSchema } from "@mars/contracts";
-import { MAX_RUNTIME_INSTRUCTION_LENGTH } from "@mars/execution";
+import { MAX_RUNTIME_INSTRUCTION_LENGTH } from "@mars/execution/preflight";
 import { type DurableMemoryStore, searchTerms } from "@mars/memory";
 import { z } from "zod";
 

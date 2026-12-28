@@ -2,7 +2,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { grep } from "@oh-my-pi/pi-natives";
-import { postmortem, VERSION } from "@oh-my-pi/pi-utils";
+import { postmortem } from "@oh-my-pi/pi-utils";
+import { EXECUTION_PACKAGE_VERSION } from "./preflight";
 
 export * from "./edit-format";
 export {
@@ -11,21 +12,22 @@ export {
   DEFAULT_MAX_OUTPUT_TOKENS,
   DEFAULT_MODEL_REQUEST_TIMEOUT_MS,
   ExecutionLimitError,
-  executionFallbacks,
   type ModelFailureCode,
   maxOutputTokens,
   type SharedBudget,
-  selectExecutionModel,
   WORKSPACE_PLACEHOLDER,
 } from "./model-bridge";
+export {
+  EXECUTION_PACKAGE_VERSION,
+  executionFallbacks,
+  selectExecutionModel,
+} from "./preflight";
 export {
   type ReadSummaryOptions,
   renderRead,
   structuralOutline,
 } from "./read-summary";
 export * from "./runtime";
-
-export const EXECUTION_PACKAGE_VERSION: string = VERSION;
 
 export function registerRuntimeCleanup(
   id: string,

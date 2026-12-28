@@ -4,7 +4,11 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { isTerminalTaskStatus, type Task } from "@mars/contracts";
 import { ensurePrivateStateDirectory } from "@mars/contracts/private-state";
-import { openRuntimeSession, selectExecutionModel } from "@mars/execution";
+import {
+  ExecutionRuntimeLoadError,
+  openRuntimeSession,
+  selectExecutionModel,
+} from "@mars/execution/preflight";
 import type { ModelProviderRegistry } from "@mars/providers";
 import { createTaskStore } from "@mars/tasks";
 import { createLocalWorkspaceProvider } from "@mars/workspaces";
@@ -229,7 +233,9 @@ export async function runParallelTasks(input: ParallelOptions) {
               reason:
                 error instanceof WorkbenchError
                   ? error.code
-                  : "candidate_failed",
+                  : error instanceof ExecutionRuntimeLoadError
+                    ? "unavailable"
+                    : "candidate_failed",
             };
       }
     }

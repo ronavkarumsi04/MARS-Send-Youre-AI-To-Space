@@ -5,7 +5,7 @@ import type {
   PatchTarget,
 } from "@mars/codex-tools";
 import type { SkillRecord } from "@mars/contracts";
-import { MAX_RUNTIME_INSTRUCTION_LENGTH } from "@mars/execution";
+import { MAX_RUNTIME_INSTRUCTION_LENGTH } from "@mars/execution/preflight";
 import type {
   ExpandedCommand,
   HookEvent,

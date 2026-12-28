@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { RequestContext, WorkspaceRef } from "@mars/contracts";
 import { ScopeSchema } from "@mars/contracts";
-import { MAX_RUNTIME_INSTRUCTION_LENGTH } from "@mars/execution";
+import { MAX_RUNTIME_INSTRUCTION_LENGTH } from "@mars/execution/preflight";
 import {
   GRAPHIFY_VERSION,
   type GraphBuildRecord,

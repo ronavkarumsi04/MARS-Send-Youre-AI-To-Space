@@ -1,4 +1,4 @@
-import { selectExecutionModel } from "@mars/execution";
+import { selectExecutionModel } from "@mars/execution/preflight";
 import {
   type ModelProviderRegistry,
   ModelRouter,

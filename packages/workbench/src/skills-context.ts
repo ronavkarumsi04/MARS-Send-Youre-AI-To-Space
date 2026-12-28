@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { SkillLifecycleService, SkillRecord } from "@mars/contracts";
-import { MAX_RUNTIME_INSTRUCTION_LENGTH } from "@mars/execution";
+import { MAX_RUNTIME_INSTRUCTION_LENGTH } from "@mars/execution/preflight";
 import {
   rankSkills,
   type SkillOutcome,

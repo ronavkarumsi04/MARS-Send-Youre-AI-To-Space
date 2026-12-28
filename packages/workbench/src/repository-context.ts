@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { RepositoryMap } from "@mars/context";
 import type { RequestContext, WorkspaceRef } from "@mars/contracts";
 import { hasPromptInjection, ScopeSchema } from "@mars/contracts";
-import { MAX_RUNTIME_INSTRUCTION_LENGTH } from "@mars/execution";
+import { MAX_RUNTIME_INSTRUCTION_LENGTH } from "@mars/execution/preflight";
 import { z } from "zod";
 import { serializedBytes } from "./memory-context";
 import { WorkspaceRefSchema } from "./protocol";
