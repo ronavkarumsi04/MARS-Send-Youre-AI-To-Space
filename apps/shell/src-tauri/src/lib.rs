@@ -10,6 +10,7 @@ mod extensions;
 pub mod history;
 mod ide;
 pub mod keychain;
+pub mod migration;
 pub mod profile;
 mod project;
 mod settings;
@@ -56,6 +57,8 @@ pub fn run() {
             settings::model_settings_set_active_chat_provider,
             settings::model_settings_add_custom_provider,
             settings::model_settings_remove_custom_provider,
+            migration::profile_electron_import_status,
+            migration::profile_import_electron,
         ])
         .setup(|app| {
             let config_dir = app.path().config_dir()?;

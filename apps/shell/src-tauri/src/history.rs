@@ -17,7 +17,7 @@ pub const MESSAGE_LIMIT: usize = 100;
 pub const CLOUD_LIMIT: usize = 50;
 pub const MESSAGE_TEXT_LIMIT: usize = 32_000;
 
-const SCHEMA: &str = "
+pub(crate) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS chats (seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS chat_forks (copy_id TEXT PRIMARY KEY, parent_id TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS chat_masks (digest TEXT PRIMARY KEY, masked TEXT NOT NULL);";
@@ -117,7 +117,7 @@ fn redact_value(value: &mut Value, known: &[String]) {
 }
 
 impl Chat {
-    fn validate(&self) -> Result<(), HistoryError> {
+    pub(crate) fn validate(&self) -> Result<(), HistoryError> {
         if !valid_uuid(&self.id)
             || self.title.encode_utf16().count() > 100
             || self.messages.len() > MESSAGE_LIMIT
@@ -131,7 +131,7 @@ impl Chat {
         Ok(())
     }
 
-    fn scrub(mut self, known: &[String]) -> Self {
+    pub(crate) fn scrub(mut self, known: &[String]) -> Self {
         fn bounded(value: &str, limit: usize, known: &[String]) -> String {
             let mut length = 0;
             redact(value, known)
@@ -212,6 +212,7 @@ impl<'a> History<'a> {
     }
 
     pub fn list(&self, known: &[String]) -> Result<Vec<Session>, HistoryError> {
+        let _access = crate::migration::profile_access();
         let Some(mut db) = self.open(false)? else {
             return Ok(Vec::new());
         };
@@ -231,6 +232,7 @@ impl<'a> History<'a> {
         if draft.messages.len() <= seen {
             return Err(HistoryError::Invalid);
         }
+        let _access = crate::migration::profile_access();
         let mut db = self.open(true)?.ok_or(HistoryError::Unavailable)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute_batch(SCHEMA)?;
@@ -276,6 +278,7 @@ impl<'a> History<'a> {
                 return Err(HistoryError::Invalid);
             }
         }
+        let _access = crate::migration::profile_access();
         let mut db = self.open(true)?.ok_or(HistoryError::Unavailable)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute_batch(SCHEMA)?;

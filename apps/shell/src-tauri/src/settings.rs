@@ -264,9 +264,46 @@ impl CustomProviderInput {
     }
 }
 
+pub(crate) fn import_provider(
+    id: String,
+    label: String,
+    kind: &str,
+    base_url: String,
+    default_model: String,
+) -> Option<Provider> {
+    let kind = match kind {
+        "openai-compatible" => ProviderKind::OpenaiCompatible,
+        "anthropic" => ProviderKind::Anthropic,
+        _ => return None,
+    };
+    if !valid_id(&id)
+        || builtin(&id).is_some()
+        || !(1..=60).contains(&label.encode_utf16().count())
+        || !(1..=160).contains(&default_model.encode_utf16().count())
+        || !valid_url(&base_url)
+        || [&id, &label, &base_url, &default_model]
+            .iter()
+            .any(|text| crate::history::redact(text, &[]) != **text)
+    {
+        return None;
+    }
+    let env_var = format!(
+        "MARS_PROVIDER_{}_API_KEY",
+        id.to_ascii_uppercase().replace('-', "_")
+    );
+    Some(Provider {
+        id,
+        label,
+        kind,
+        base_url,
+        default_model,
+        env_var,
+    })
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Preferences {
+pub(crate) struct Preferences {
     active_chat_provider: String,
     custom: Vec<Provider>,
     #[serde(default)]
@@ -285,7 +322,35 @@ impl Default for Preferences {
 
 pub(crate) struct Settings {
     path: PathBuf,
-    gate: Mutex<()>,
+    pub(crate) gate: Mutex<()>,
+}
+
+impl Preferences {
+    pub(crate) fn merge_electron(
+        &mut self,
+        active: Option<String>,
+        providers: Vec<Provider>,
+        fresh: bool,
+    ) -> bool {
+        let previous_len = self.custom.len();
+        for provider in providers {
+            if self.custom.len() < CUSTOM_LIMIT
+                && !self
+                    .custom
+                    .iter()
+                    .any(|p| p.id == provider.id || p.env_var == provider.env_var)
+            {
+                self.custom.push(provider);
+            }
+        }
+        if let Some(id) = active.filter(|id| {
+            fresh && (builtin(id).is_some() || self.custom.iter().any(|p| p.id == *id))
+        }) {
+            self.active_chat_provider = id;
+            return true;
+        }
+        self.custom.len() != previous_len
+    }
 }
 
 impl Settings {
@@ -297,6 +362,7 @@ impl Settings {
     }
 
     fn read(&self) -> Option<Preferences> {
+        let _access = crate::migration::profile_access();
         match fs::symlink_metadata(&self.path) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 Some(Preferences::default())

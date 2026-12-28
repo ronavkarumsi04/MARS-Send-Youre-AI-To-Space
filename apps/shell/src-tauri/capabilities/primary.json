@@ -17,6 +17,8 @@
     "allow-menu-act",
     "allow-extensions-call",
     "allow-account-call",
-    "allow-cloud-request"
+    "allow-cloud-request",
+    "allow-profile-electron-import-status",
+    "allow-profile-import-electron"
   ]
 }

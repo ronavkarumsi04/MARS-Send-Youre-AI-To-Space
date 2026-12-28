@@ -19,6 +19,9 @@ open = "5"
 rusqlite = { version = "0.32", features = ["bundled"] }
 uuid = { version = "1", features = ["v4"] }
 regex = "1"
+rusty-leveldb = { version = "4.0.2", default-features = false }
+sysinfo = { version = "0.33", default-features = false, features = ["system"] }
+tempfile = "3"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { version = "3.6", features = ["sync-secret-service", "crypto-rust"] }
@@ -30,6 +33,3 @@ objc2 = "0.6"
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3.6", features = ["windows-native"] }
 dunce = "1"
-
-[dev-dependencies]
-tempfile = "3"

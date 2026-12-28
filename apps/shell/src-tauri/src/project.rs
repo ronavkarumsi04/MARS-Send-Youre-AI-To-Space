@@ -17,7 +17,7 @@ use std::{
 use tauri::{AppHandle, Manager, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
-const DEMO: &str = "demo-project";
+pub(crate) const DEMO: &str = "demo-project";
 const EXAMPLE: &str = "verification-example";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,7 +64,7 @@ impl ProjectAction {
     }
 }
 
-fn workspace_id(source: &Path) -> String {
+pub(crate) fn workspace_id(source: &Path) -> String {
     format!(
         "{:x}",
         Sha256::digest(source.as_os_str().as_encoded_bytes())

@@ -26,6 +26,8 @@ fn main() {
             "model_settings_add_custom_provider",
             "model_settings_remove_custom_provider",
             "login_submit",
+            "profile_electron_import_status",
+            "profile_import_electron",
         ]),
     ))
     .expect("could not build DesktopHost permissions");

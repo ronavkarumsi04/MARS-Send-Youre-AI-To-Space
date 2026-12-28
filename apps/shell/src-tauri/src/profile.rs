@@ -4,7 +4,8 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-const ELECTRON_PROFILE_NAMES: &[&str] = &["MARS", "mars", "Electron", "electron", "@mars/shell"];
+pub(crate) const ELECTRON_PROFILE_NAMES: &[&str] =
+    &["MARS", "mars", "Electron", "electron", "@mars/shell"];
 
 pub struct TauriProfileConfig {
     root: PathBuf,
@@ -190,7 +191,7 @@ fn normalize(path: &Path) -> io::Result<PathBuf> {
     Ok(normalized)
 }
 
-fn contains(ancestor: &Path, descendant: &Path) -> bool {
+pub(crate) fn contains(ancestor: &Path, descendant: &Path) -> bool {
     #[cfg(not(any(windows, target_os = "macos")))]
     return descendant.starts_with(ancestor);
 
