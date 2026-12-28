@@ -260,6 +260,10 @@ async function runModels(args: string[]): Promise<void> {
 /** Commands whose non-usage errors may carry paths or configuration, so they print this instead. */
 const REDACTED_FAILURES = new Map<string | undefined, string>([
   [
+    "base",
+    "MARS Base could not start or stop safely. Check the hub URL, join token, and local roots. See mars base --help.",
+  ],
+  [
     "parallel",
     "MARS parallel could not start safely. Check the Git root, committed tree, free model IDs and provider availability. See mars parallel --help.",
   ],
@@ -410,6 +414,9 @@ try {
   } else if (command === "commands") {
     const { runCommands } = await import("./commands");
     await runCommands(args);
+  } else if (command === "base") {
+    const { runBase } = await import("./base");
+    await runBase(args);
   } else if (command === "serve") {
     const [{ runServer }, { splitVllmServeArgs }] = await Promise.all([
       import("./serve"),

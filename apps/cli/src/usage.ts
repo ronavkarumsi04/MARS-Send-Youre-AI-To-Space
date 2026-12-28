@@ -1,3 +1,11 @@
+export const BASE_USAGE = [
+  "Usage: mars base start <token> --hub <url> [--root <dir>]... [--label <name>]",
+  "       mars base hub [--port <port>] [--host <host>]",
+  "  start  Connect a worker with a scoped, one-time join token. --root defaults to the current directory.",
+  "  hub    Listen for workers. Defaults to loopback and an ephemeral port. Issue tokens through the Base Hub API.",
+  "  Remote workers require wss:// (for example, via a TLS reverse proxy). Exec requires Linux with bubblewrap.",
+].join("\n");
+
 // Keep help independent of providers, stores and command runtimes.
 export const DOCTOR_USAGE = [
   "Usage: mars doctor [--team-state DIR] [--agent-server URL] [--agent-server-key-env NAME]",

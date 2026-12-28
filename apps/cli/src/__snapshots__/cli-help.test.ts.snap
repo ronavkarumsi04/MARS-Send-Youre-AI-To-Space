@@ -8,6 +8,7 @@ exports[`root help and version use stdout 1`] = `
   smoke        Probe execution without a model request
   models       List, configure and test model providers
   serve        Start a local workbench
+  base         Connect or host remote machine workers
   parallel     Compare model answers in isolated worktrees
   session      View a workbench session in the terminal
   render       Render model output from a file or stdin
@@ -236,15 +237,15 @@ Usage: mars bench learning --offline --out DIR [--seed TEXT] [--repo CHECKOUT] [
 
 exports[`usage failures are actionable on stderr only, with no private values 1`] = `
 "Missing command.
-Commands: doctor, smoke, models, serve, parallel, session, render, commands, vault, mcp, memory, skills, team, evolution, datasets, specialists, bench.
+Commands: doctor, smoke, models, serve, base, parallel, session, render, commands, vault, mcp, memory, skills, team, evolution, datasets, specialists, bench.
 Run 'mars --help' for usage.
 
 Unknown command "doctro".
-Commands: doctor, smoke, models, serve, parallel, session, render, commands, vault, mcp, memory, skills, team, evolution, datasets, specialists, bench.
+Commands: doctor, smoke, models, serve, base, parallel, session, render, commands, vault, mcp, memory, skills, team, evolution, datasets, specialists, bench.
 Run 'mars --help' for usage.
 
 Unknown command "unknown".
-Commands: doctor, smoke, models, serve, parallel, session, render, commands, vault, mcp, memory, skills, team, evolution, datasets, specialists, bench.
+Commands: doctor, smoke, models, serve, base, parallel, session, render, commands, vault, mcp, memory, skills, team, evolution, datasets, specialists, bench.
 Run 'mars --help' for usage.
 
 --vllm requires a value. Use --vllm=VALUE if it starts with a dash.

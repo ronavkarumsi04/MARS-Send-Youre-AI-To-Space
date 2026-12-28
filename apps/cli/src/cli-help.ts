@@ -7,6 +7,7 @@ const commands = {
   smoke: ["Probe execution without a model request", usage.SMOKE_USAGE],
   models: ["List, configure and test model providers", usage.MODELS_USAGE],
   serve: ["Start a local workbench", usage.SERVE_USAGE],
+  base: ["Connect or host remote machine workers", usage.BASE_USAGE],
   parallel: [
     "Compare model answers in isolated worktrees",
     usage.PARALLEL_USAGE,
@@ -29,6 +30,7 @@ type Command = keyof typeof commands;
 const commandList = `Commands: ${Object.keys(commands).join(", ")}.`;
 
 const subcommands: Partial<Record<Command, string[]>> = {
+  base: ["start", "hub"],
   models: ["list", "providers", "add-provider", "add", "discover", "test"],
   commands: ["list", "expand"],
   vault: ["export", "import", "status"],
