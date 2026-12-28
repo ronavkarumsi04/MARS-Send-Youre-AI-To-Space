@@ -268,5 +268,6 @@ test("read method names are server RPC discriminators", () => {
     "models.list",
     "skills.list",
     "folders.list",
+    "chatUiMold.get",
   ]);
 });

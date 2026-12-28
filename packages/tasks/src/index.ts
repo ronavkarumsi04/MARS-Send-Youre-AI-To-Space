@@ -21,14 +21,26 @@ import path from "node:path";
 import {
   type ArtifactRef,
   ArtifactRefSchema,
+  applyChatUiMoldPatch,
+  type ChatUiMoldActor,
+  ChatUiMoldActorSchema,
+  type ChatUiMoldPatch,
+  ChatUiMoldPatchSchema,
+  type ChatUiMoldRecord,
+  ChatUiMoldRecordSchema,
+  ChatUiMoldScopeIdSchema,
+  type ChatUiMoldScopeKind,
+  ChatUiMoldScopeKindSchema,
   type CreateSessionFolder,
   CreateSessionFolderSchema,
   canTransition,
+  DEFAULT_CHAT_UI_MOLD,
   type EventEnvelope,
   EventEnvelopeSchema,
   exceedsUsd,
   isTerminalTaskStatus,
   type RequestContext,
+  resetChatUiMold,
   SCHEMA_VERSION,
   type Scope,
   ScopeSchema,
@@ -42,6 +54,7 @@ import {
   TaskStatusSchema,
   type UpdateSessionFolder,
   UpdateSessionFolderSchema,
+  undoChatUiMold,
   VersionRefSchema,
 } from "@mars/contracts";
 import {
@@ -210,6 +223,29 @@ export interface DurableTaskStore extends TaskService {
     taskId: string,
     folderId: string | null,
   ): Promise<Task>;
+  getChatUiMold(
+    context: RequestContext,
+    scopeKind: ChatUiMoldScopeKind,
+    scopeId: string,
+  ): Promise<ChatUiMoldRecord>;
+  updateChatUiMold(
+    context: RequestContext,
+    scopeKind: ChatUiMoldScopeKind,
+    scopeId: string,
+    patch: ChatUiMoldPatch,
+    actor: ChatUiMoldActor,
+  ): Promise<ChatUiMoldRecord>;
+  undoChatUiMold(
+    context: RequestContext,
+    scopeKind: ChatUiMoldScopeKind,
+    scopeId: string,
+  ): Promise<ChatUiMoldRecord>;
+  resetChatUiMold(
+    context: RequestContext,
+    scopeKind: ChatUiMoldScopeKind,
+    scopeId: string,
+    actor: ChatUiMoldActor,
+  ): Promise<ChatUiMoldRecord>;
   resume(
     context: RequestContext,
     taskId: string,
@@ -979,6 +1015,13 @@ export async function createTaskStore(
       );
       CREATE INDEX IF NOT EXISTS session_folders_order
         ON session_folders(scope_key, bot_id, sort_order);
+      CREATE TABLE IF NOT EXISTS chat_ui_molds (
+        scope_key TEXT NOT NULL,
+        scope_kind TEXT NOT NULL,
+        scope_id TEXT NOT NULL,
+        record_json TEXT NOT NULL,
+        PRIMARY KEY (scope_key, scope_kind, scope_id)
+      );
     `);
     db.transaction(() => {
       const columns = db.query("PRAGMA table_info(tasks)").all() as {
@@ -1161,6 +1204,79 @@ export async function createTaskStore(
     );
     return folder;
   };
+  const chatUiMoldAddress = (
+    context: RequestContext,
+    scopeKind: ChatUiMoldScopeKind,
+    scopeId: string,
+  ) => ({
+    key: contextFor(context).scopeKey,
+    kind: assertSchema(
+      ChatUiMoldScopeKindSchema,
+      scopeKind,
+      "Invalid chat UI scope kind",
+    ),
+    id: assertSchema(
+      ChatUiMoldScopeIdSchema,
+      scopeId,
+      "Invalid chat UI scope ID",
+    ),
+  });
+  const readChatUiMold = ({
+    key,
+    kind,
+    id,
+  }: ReturnType<typeof chatUiMoldAddress>): ChatUiMoldRecord => {
+    const row = db
+      .query<{ record_json: string }, [string, string, string]>(
+        "SELECT record_json FROM chat_ui_molds WHERE scope_key = ? AND scope_kind = ? AND scope_id = ?",
+      )
+      .get(key, kind, id);
+    if (!row) {
+      return ChatUiMoldRecordSchema.parse({
+        scope_kind: kind,
+        scope_id: id,
+        current: DEFAULT_CHAT_UI_MOLD,
+        history: [],
+        revision: 0,
+        updated_at: new Date(0).toISOString(),
+      });
+    }
+    let value: unknown;
+    try {
+      value = JSON.parse(row.record_json);
+    } catch {
+      fail("corrupt_record", "Corrupt chat UI mold record");
+    }
+    const parsed = ChatUiMoldRecordSchema.safeParse(value);
+    if (
+      !parsed.success ||
+      parsed.data.scope_kind !== kind ||
+      parsed.data.scope_id !== id
+    )
+      fail("corrupt_record", "Corrupt chat UI mold record");
+    return parsed.data;
+  };
+  const mutateChatUiMold = (
+    address: ReturnType<typeof chatUiMoldAddress>,
+    change: (record: ChatUiMoldRecord, now: string) => ChatUiMoldRecord,
+  ): ChatUiMoldRecord =>
+    db
+      .transaction(() => {
+        const record = readChatUiMold(address);
+        const next = change(record, new Date().toISOString());
+        if (next !== record) {
+          db.query(`INSERT INTO chat_ui_molds (scope_key, scope_kind, scope_id, record_json)
+          VALUES (?, ?, ?, ?) ON CONFLICT (scope_key, scope_kind, scope_id)
+          DO UPDATE SET record_json = excluded.record_json`).run(
+            address.key,
+            address.kind,
+            address.id,
+            JSON.stringify(next),
+          );
+        }
+        return next;
+      })
+      .immediate();
   const assertHold = (holdKey: string, amount: BudgetAmount): void => {
     if (
       typeof holdKey !== "string" ||
@@ -2318,6 +2434,42 @@ export async function createTaskStore(
           return task;
         })
         .immediate();
+    },
+    async getChatUiMold(context, scopeKind, scopeId) {
+      return readChatUiMold(chatUiMoldAddress(context, scopeKind, scopeId));
+    },
+    async updateChatUiMold(context, scopeKind, scopeId, patch, actor) {
+      const address = chatUiMoldAddress(context, scopeKind, scopeId);
+      const fields = assertSchema(
+        ChatUiMoldPatchSchema,
+        patch,
+        "Invalid chat UI mold patch",
+      );
+      const updatedBy = assertSchema(
+        ChatUiMoldActorSchema,
+        actor,
+        "Invalid chat UI mold actor",
+      );
+      return mutateChatUiMold(address, (record, now) =>
+        applyChatUiMoldPatch(record, fields, updatedBy, now),
+      );
+    },
+    async undoChatUiMold(context, scopeKind, scopeId) {
+      return mutateChatUiMold(
+        chatUiMoldAddress(context, scopeKind, scopeId),
+        undoChatUiMold,
+      );
+    },
+    async resetChatUiMold(context, scopeKind, scopeId, actor) {
+      const address = chatUiMoldAddress(context, scopeKind, scopeId);
+      const updatedBy = assertSchema(
+        ChatUiMoldActorSchema,
+        actor,
+        "Invalid chat UI mold actor",
+      );
+      return mutateChatUiMold(address, (record, now) =>
+        resetChatUiMold(record, updatedBy, now),
+      );
     },
     async resume(context, taskId, expectedRevision, patchInput) {
       const { context: parsedContext, scopeKey: key } = contextFor(context);

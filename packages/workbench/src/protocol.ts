@@ -1,5 +1,8 @@
 import {
   ArtifactRefSchema,
+  ChatUiMoldActorSchema,
+  ChatUiMoldPatchSchema,
+  ChatUiMoldScopeKindSchema,
   CreateSessionFolderSchema,
   EventEnvelopeSchema,
   HostCheckIdSchema,
@@ -28,6 +31,12 @@ const id = z.string().min(1).max(256);
 const revision = z.number().int().nonnegative();
 const empty = z.object({}).strict();
 const taskId = z.object({ task_id: id }).strict();
+const chatUiMoldAddress = z
+  .object({
+    scope_kind: ChatUiMoldScopeKindSchema,
+    scope_id: SessionMetadataIdSchema,
+  })
+  .strict();
 const sha256Hex = z.string().regex(/^[a-f0-9]{64}$/);
 /**
  * Caller-chosen stable launch key for `tasks.create`: `(scope, launch_key)`
@@ -558,6 +567,21 @@ export const RpcRequestSchema = z.discriminatedUnion("method", [
         folder_id: SessionMetadataIdSchema.nullable(),
       })
       .strict(),
+  ),
+  method("chatUiMold.get", chatUiMoldAddress),
+  method(
+    "chatUiMold.update",
+    chatUiMoldAddress.extend({
+      patch: ChatUiMoldPatchSchema,
+      actor: ChatUiMoldActorSchema.optional(),
+    }),
+  ),
+  method("chatUiMold.undo", chatUiMoldAddress),
+  method(
+    "chatUiMold.reset",
+    chatUiMoldAddress.extend({
+      actor: ChatUiMoldActorSchema.optional(),
+    }),
   ),
   method(
     "tasks.list",

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { ChatUiMoldRecordSchema } from "@mars/contracts";
 import { serveWorkbench } from "@mars/workbench";
 import {
   createFixtureOperations,
@@ -133,6 +134,70 @@ test("size errors distinguish task start from patch export", async () => {
       message: expect.stringContaining("patch is too large"),
     },
   });
+});
+
+test("shell RPC forwards chat molds and rejects records addressed to another scope", async () => {
+  const data = await loadFixtureData();
+  const server = serveWorkbench({
+    api: createFixtureOperations(data),
+    token: TOKEN,
+    port: 0,
+  });
+  try {
+    const bridge = createBridge({
+      transport: createLoopbackTransport({
+        url: `http://127.0.0.1:${server.port}`,
+        token: TOKEN,
+      }),
+      connectionScope: data.describe.scope,
+    });
+    const scope = {
+      scope_kind: "session",
+      scope_id: "chat-mold-test",
+    } as const;
+    const empty = await bridge.call("chatUiMold.get", scope);
+    expect(empty).toMatchObject({ ok: true, result: { revision: 0 } });
+    expect(
+      await bridge.call("chatUiMold.update", {
+        ...scope,
+        patch: { preset: "focus" },
+      }),
+    ).toMatchObject({
+      ok: true,
+      result: { current: { preset: "focus" }, revision: 1 },
+    });
+    expect(
+      await bridge.call("chatUiMold.get", { ...scope, scope_kind: "bot_chat" }),
+    ).toMatchObject({ ok: true, result: { revision: 0 } });
+    expect(await bridge.call("chatUiMold.reset", scope)).toMatchObject({
+      ok: true,
+      result: { current: { preset: "default" }, revision: 2 },
+    });
+    expect(await bridge.call("chatUiMold.undo", scope)).toMatchObject({
+      ok: true,
+      result: { current: { preset: "focus" }, revision: 3 },
+    });
+    if (!empty.ok) throw new Error("Missing default record");
+    const mismatchedRecord = {
+      ...ChatUiMoldRecordSchema.parse(empty.result),
+      scope_id: "wrong-id",
+    };
+    const mismatchedBridge = createBridge({
+      connectionScope: data.describe.scope,
+      transport: {
+        async send({ method }) {
+          return method === "workbench.describe"
+            ? data.describe
+            : mismatchedRecord;
+        },
+      },
+    });
+    expect(await mismatchedBridge.call("chatUiMold.get", scope)).toEqual(
+      bridgeFailure("protocol"),
+    );
+  } finally {
+    await server.stop(true);
+  }
 });
 
 test("native describe forwards paid-pricing opt-in over real loopback RPC without changing the legacy handshake", async () => {

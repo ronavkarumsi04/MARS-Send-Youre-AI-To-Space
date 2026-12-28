@@ -10,7 +10,11 @@ async function sourceFiles(directory: string): Promise<string[]> {
   for (const entry of entries) {
     const path = join(directory, entry.name);
     if (entry.isDirectory()) files.push(...(await sourceFiles(path)));
-    else if (/\.(?:ts|js|html|css)$/.test(entry.name)) files.push(path);
+    else if (
+      !entry.name.endsWith(".test.ts") &&
+      /\.(?:ts|js|html|css)$/.test(entry.name)
+    )
+      files.push(path);
   }
   return files;
 }

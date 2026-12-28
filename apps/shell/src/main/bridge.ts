@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type {
   ArtifactRef,
+  ChatUiMoldRecord,
   PatchExport,
   Scope,
   SessionFolder,
@@ -217,6 +218,18 @@ export function createBridge(options: BridgeOptions): Bridge {
             method === "folders.create"
               ? folder.bot_id !== requestParams.bot_id
               : folder.folder_id !== requestParams.folder_id
+          )
+            return bridgeFailure("protocol");
+        } else if (
+          method === "chatUiMold.get" ||
+          method === "chatUiMold.update" ||
+          method === "chatUiMold.undo" ||
+          method === "chatUiMold.reset"
+        ) {
+          const mold = result as ChatUiMoldRecord;
+          if (
+            mold.scope_kind !== requestParams.scope_kind ||
+            mold.scope_id !== requestParams.scope_id
           )
             return bridgeFailure("protocol");
         } else if (method === "tasks.export") {

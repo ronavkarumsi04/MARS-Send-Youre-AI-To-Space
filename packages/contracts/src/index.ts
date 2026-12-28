@@ -11,6 +11,7 @@ import {
 import { TaskSessionMetadataFields } from "./session-folders";
 
 export * from "./changes";
+export * from "./chat-ui-mold";
 export * from "./core";
 export * from "./event-operations";
 export * from "./invisible";

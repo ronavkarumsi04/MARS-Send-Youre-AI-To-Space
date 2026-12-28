@@ -17,7 +17,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { ArtifactRef, RequestContext, Task } from "@mars/contracts";
+import {
+  type ArtifactRef,
+  DEFAULT_CHAT_UI_MOLD,
+  type RequestContext,
+  type Task,
+} from "@mars/contracts";
 import { createTaskStore } from "./index";
 import { writeLegacyBindEvent } from "./test-fixtures/legacy-store";
 
@@ -63,6 +68,162 @@ function makeRoot(): string {
   roots.push(root);
   return root;
 }
+
+test("chat UI molds persist independently by kind, ID, and request scope", async () => {
+  const rootDir = makeRoot();
+  const store = await createTaskStore({ rootDir });
+  const initial = {
+    current: DEFAULT_CHAT_UI_MOLD,
+    history: [],
+    revision: 0,
+  };
+  const sessionId = "same-id";
+  try {
+    expect(
+      await store.getChatUiMold(context(), "session", sessionId),
+    ).toMatchObject(initial);
+    expect(
+      await store.undoChatUiMold(context(), "session", sessionId),
+    ).toMatchObject(initial);
+    expect(
+      await store.resetChatUiMold(context(), "session", sessionId, "user"),
+    ).toMatchObject(initial);
+    await store.updateChatUiMold(
+      context(),
+      "session",
+      sessionId,
+      {
+        preset: "focus",
+        reason: "Requested focus",
+      },
+      "agent",
+    );
+    await store.updateChatUiMold(
+      context(),
+      "bot_chat",
+      sessionId,
+      {
+        theme: { accent: "green" },
+      },
+      "user",
+    );
+  } finally {
+    await store.close();
+  }
+  const reopened = await createTaskStore({ rootDir });
+  try {
+    const session = await reopened.getChatUiMold(
+      context("different-request"),
+      "session",
+      sessionId,
+    );
+    expect(session).toMatchObject({
+      scope_kind: "session",
+      scope_id: sessionId,
+      current: { preset: "focus" },
+      revision: 1,
+      history: [
+        {
+          state: DEFAULT_CHAT_UI_MOLD,
+          actor: "agent",
+          reason: "Requested focus",
+        },
+      ],
+    });
+    const botChat = await reopened.getChatUiMold(
+      context(),
+      "bot_chat",
+      sessionId,
+    );
+    expect(botChat).toMatchObject({
+      scope_kind: "bot_chat",
+      scope_id: sessionId,
+      current: { preset: "default", theme: { accent: "green" } },
+      revision: 1,
+    });
+    expect(
+      await reopened.getChatUiMold(context(), "session", "other-session"),
+    ).toMatchObject(initial);
+    for (const taskScope of [
+      { ...scope, owner_id: "other-owner" },
+      { ...scope, project_id: "other-project" },
+      { ...scope, workspace_id: "other-workspace" },
+    ]) {
+      expect(
+        await reopened.getChatUiMold(
+          context("other", taskScope),
+          "session",
+          sessionId,
+        ),
+      ).toMatchObject(initial);
+    }
+    const reset = await reopened.resetChatUiMold(
+      context(),
+      "session",
+      sessionId,
+      "user",
+    );
+    expect(reset).toMatchObject({ current: DEFAULT_CHAT_UI_MOLD, revision: 2 });
+    expect(
+      await reopened.undoChatUiMold(context(), "session", sessionId),
+    ).toMatchObject({
+      current: session.current,
+      history: session.history,
+      revision: 3,
+    });
+    expect(
+      await reopened.undoChatUiMold(context(), "session", sessionId),
+    ).toMatchObject({
+      current: DEFAULT_CHAT_UI_MOLD,
+      history: [],
+      revision: 4,
+    });
+    expect(
+      await reopened.getChatUiMold(context(), "bot_chat", sessionId),
+    ).toEqual(botChat);
+  } finally {
+    await reopened.close();
+  }
+});
+
+test("invalid chat UI writes are rejected without changing saved state or history", async () => {
+  const store = await createTaskStore({ rootDir: makeRoot() });
+  try {
+    const saved = await store.updateChatUiMold(
+      context(),
+      "session",
+      "session-1",
+      { preset: "focus" },
+      "agent",
+    );
+    await expect(
+      store.updateChatUiMold(
+        context(),
+        "session",
+        "session-1",
+        {
+          controls: [
+            {
+              id: "hide",
+              label: "Hide",
+              action: "toggle_panel",
+              target: "permission_prompts",
+            },
+          ],
+        },
+        "agent",
+      ),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+    await expect(
+      store.getChatUiMold(context(), "session", " "),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+    expect(
+      await store.getChatUiMold(context(), "session", "session-1"),
+    ).toEqual(saved);
+  } finally {
+    await store.close();
+  }
+});
 
 test("bot session provenance and folder ordering persist across a reopen", async () => {
   const rootDir = makeRoot();

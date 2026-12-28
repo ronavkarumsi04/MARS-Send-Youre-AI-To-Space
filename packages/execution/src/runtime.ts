@@ -3,9 +3,15 @@ import { mkdir, realpath, stat } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
 import {
   type Budget,
+  type ChatUiMoldPatch,
+  ChatUiMoldPatchSchema,
+  type ChatUiMoldScopeKind,
+  ChatUiMoldScopeKindSchema,
+  type ChatUiMoldState,
   CreateSessionFolderSchema,
   exceedsUsd,
   type ModelConfig,
+  type PROTECTED_CHAT_UI_SURFACES,
   type RequestContext,
   type Scope,
   SessionFolderIconSchema,
@@ -241,6 +247,7 @@ export function initialRequestAllowance(options: {
   grep?: boolean;
   teamContext?: boolean;
   botSessions?: boolean;
+  chatUiMold?: boolean;
   instruction: string;
 }): number {
   const tools = [
@@ -256,6 +263,7 @@ export function initialRequestAllowance(options: {
     ...(options.knowledgeGraph ? GRAPH_TOOLS : []),
     ...(options.teamContext ? TEAM_TOOLS : []),
     ...(options.botSessions ? Object.values(BOT_SESSION_TOOLS) : []),
+    ...(options.chatUiMold ? Object.values(CHAT_UI_MOLD_TOOLS) : []),
     ...(options.approvals.write ? [TOOLS.mars_write] : []),
     ...(options.approvals.write && options.approvals.read
       ? [allowanceEditTool(options.editFormat, options.patch ?? false)]
@@ -292,6 +300,7 @@ export function optionalInstructionCapacity(options: {
   editFormat?: EditFormat;
   grep?: boolean;
   botSessions?: boolean;
+  chatUiMold?: boolean;
   instruction: string;
 }): number {
   const allowance = initialRequestAllowance(options);
@@ -872,6 +881,7 @@ export interface RuntimeSessionOptions {
   recall?(query: string): Promise<string>;
   collaboration?: RuntimeCollaboration;
   botSessions?: RuntimeBotSessions;
+  chatUiMold?: RuntimeChatUiMold;
   research?: RuntimeResearch;
   browser?: RuntimeBrowser;
   proposals?: RuntimeProposals;
@@ -1300,6 +1310,9 @@ export async function openRuntimeSession(options: RuntimeSessionOptions) {
     ...(teamContext ? [teamContextTool(deps, teamContext)] : []),
     ...(options.botSessions && selected.capabilities.tools
       ? botSessionTools(deps, options.botSessions)
+      : []),
+    ...(options.chatUiMold && selected.capabilities.tools
+      ? chatUiMoldTools(deps, options.chatUiMold)
       : []),
     ...(approvals.execute ? [executeTool(deps, options.tools)] : []),
   ];
@@ -2550,6 +2563,128 @@ function botSessionTools(
         return text(
           JSON.stringify(
             await sessions.folders(botFolderActionSchema.parse(params)),
+          ),
+        );
+      },
+    },
+  ];
+}
+
+export interface ChatUiMoldToolResult {
+  scope_kind: ChatUiMoldScopeKind;
+  scope_id: string;
+  state: ChatUiMoldState;
+  preset: ChatUiMoldState["preset"];
+  is_default: boolean;
+  can_undo: boolean;
+  revision: number;
+  protected_surfaces: typeof PROTECTED_CHAT_UI_SURFACES;
+}
+
+export interface RuntimeChatUiMold {
+  get(scope?: ChatUiMoldScopeKind): Promise<ChatUiMoldToolResult>;
+  apply(
+    input: ChatUiMoldPatch & { scope?: ChatUiMoldScopeKind | undefined },
+  ): Promise<ChatUiMoldToolResult>;
+  undo(scope?: ChatUiMoldScopeKind): Promise<ChatUiMoldToolResult>;
+  reset(scope?: ChatUiMoldScopeKind): Promise<ChatUiMoldToolResult>;
+}
+
+const chatUiMoldScopeInput = z
+  .object({ scope: ChatUiMoldScopeKindSchema.optional() })
+  .strict();
+const chatUiMoldApplyInput = ChatUiMoldPatchSchema.extend(
+  chatUiMoldScopeInput.shape,
+);
+const chatUiMoldResetInput = chatUiMoldScopeInput.extend({
+  mode: z.enum(["reset", "undo"]),
+});
+const chatUiMoldScopeParameter = "'session' | 'bot_chat'" as const;
+const chatUiMoldPatchGuide = {
+  layout:
+    "density=comfortable/compact/spacious; message_width=standard/wide/full; sidebar=visible/collapsed; split_view=none/inspector/artifacts/diff; composer_position=bottom/floating/expanded",
+  panels:
+    "{id:files/terminal/diff/preview/notes/metrics/timeline, visible:boolean, position:right/bottom, width_px?:220–720}",
+  controls:
+    "{id,label,action:prompt/toggle_panel/switch_preset/reset_ui/undo_ui,target?} with prompt text, panel ID, preset, or no target respectively",
+  theme:
+    "surface=default/light/dark/mars; accent=default/blue/green/orange/purple/slate; font_scale=sm/md/lg; code_font_size=11–18; bubble_style=default/flat/minimal",
+};
+const CHAT_UI_MOLD_TOOLS = {
+  mars_get_chat_ui_mold: {
+    name: "mars_get_chat_ui_mold",
+    label: "Inspect chat UI",
+    description:
+      "Get chat UI state, protected surfaces, and valid patch fields. Default scope: session; bot_chat requires a bot.",
+    loadMode: "essential" as const,
+    parameters: defineSchema({ "scope?": chatUiMoldScopeParameter }),
+  },
+  mars_mold_chat_ui: {
+    name: "mars_mold_chat_ui",
+    label: "Adapt chat UI",
+    description:
+      "Keep the default Devin Next look unless the user asks to adapt the chat UI in this session. Never attempt to hide or restyle approvals, permission prompts, or check results. No CSS. Presets replace the base before overrides. Get valid override values with mars_get_chat_ui_mold.",
+    loadMode: "essential" as const,
+    parameters: defineSchema({
+      "scope?": chatUiMoldScopeParameter,
+      "preset?":
+        "'default' | 'focus' | 'code_review' | 'research' | 'compact' | 'wide_canvas'",
+      "layout?": "object",
+      "panels?": "object[]",
+      "controls?": "object[]",
+      "theme?": "object",
+      "reason?": "string",
+    }),
+  },
+  mars_reset_chat_ui_mold: {
+    name: "mars_reset_chat_ui_mold",
+    label: "Reset or undo chat UI changes",
+    description:
+      "On user request, reset to the Devin Next default or undo the latest change. Default scope: session.",
+    loadMode: "essential" as const,
+    parameters: defineSchema({
+      mode: "'reset' | 'undo'",
+      "scope?": chatUiMoldScopeParameter,
+    }),
+  },
+};
+
+function chatUiMoldTools(
+  { checkTool }: ToolDeps,
+  mold: RuntimeChatUiMold,
+): CustomTool[] {
+  const text = boundedText("Chat UI mold");
+  return [
+    {
+      ...CHAT_UI_MOLD_TOOLS.mars_get_chat_ui_mold,
+      async execute(_id, params, _update, _ctx, signal) {
+        await checkTool(null, signal);
+        const { scope } = chatUiMoldScopeInput.parse(params ?? {});
+        return text(
+          JSON.stringify({
+            ...(await mold.get(scope)),
+            patch_guide: chatUiMoldPatchGuide,
+          }),
+        );
+      },
+    },
+    {
+      ...CHAT_UI_MOLD_TOOLS.mars_mold_chat_ui,
+      async execute(_id, params, _update, _ctx, signal) {
+        await checkTool(null, signal);
+        return text(
+          JSON.stringify(await mold.apply(chatUiMoldApplyInput.parse(params))),
+        );
+      },
+    },
+    {
+      ...CHAT_UI_MOLD_TOOLS.mars_reset_chat_ui_mold,
+      async execute(_id, params, _update, _ctx, signal) {
+        await checkTool(null, signal);
+        const { mode, scope } = chatUiMoldResetInput.parse(params);
+        return text(
+          JSON.stringify(
+            mode === "undo" ? await mold.undo(scope) : await mold.reset(scope),
           ),
         );
       },

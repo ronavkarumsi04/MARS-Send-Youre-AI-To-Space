@@ -1537,7 +1537,13 @@ test("host optional context reserves the grep tool exactly when search is bound"
     const input = task();
     const approvals = { read: true, write: false, execute: false };
     const instruction = `\n\nAcceptance criteria:\n${input.acceptance_criteria.map((criterion) => `- ${criterion}`).join("\n")}`;
-    const surface = { approvals, recall: true, botSessions: true, instruction };
+    const surface = {
+      approvals,
+      recall: true,
+      botSessions: true,
+      chatUiMold: true,
+      instruction,
+    };
     const base = initialRequestAllowance(surface);
     const grepBytes =
       initialRequestAllowance({ ...surface, grep: true }) - base;
@@ -1562,6 +1568,7 @@ test("host optional context reserves the grep tool exactly when search is bound"
         recall: true,
         grep,
         botSessions: true,
+        chatUiMold: true,
         instruction: actual,
       }) + MIN_INITIAL_OUTPUT_RESERVE,
     ).toBeLessThanOrEqual(8192);
@@ -3604,6 +3611,7 @@ test("routing aliases free-form task ids and sizes context like the model bridge
       approvals,
       recall: false,
       botSessions: true,
+      chatUiMold: true,
       instruction,
     }) + MIN_INITIAL_OUTPUT_RESERVE,
   );

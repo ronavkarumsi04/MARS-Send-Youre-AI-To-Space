@@ -1624,7 +1624,9 @@ test("HTTP shutdown/restart resumes the actual SDK journal and exact workspace; 
     await waitGate(never.promise, init?.signal);
     return sse({ content: "unreachable" });
   });
-  const created = await first.client.create(task());
+  const input = task();
+  input.budget.max_tokens = 40_000;
+  const created = await first.client.create(input);
   await first.client.start(created.task_id, {
     expectedRevision: 0,
     approvals: { read: true, write: true, execute: false },

@@ -1,6 +1,11 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import {
   type ArtifactRef,
+  type ChatUiMoldActor,
+  type ChatUiMoldPatch,
+  type ChatUiMoldRecord,
+  ChatUiMoldRecordSchema,
+  type ChatUiMoldScopeKind,
   type CheckpointRef,
   type CreateSessionFolder,
   type JournalResult,
@@ -103,6 +108,29 @@ export interface WorkbenchOperations {
     taskId: string,
     folderId: string | null,
   ): Promise<Task>;
+  getChatUiMold?(
+    context: RequestContext,
+    scopeKind: ChatUiMoldScopeKind,
+    scopeId: string,
+  ): Promise<ChatUiMoldRecord>;
+  updateChatUiMold?(
+    context: RequestContext,
+    scopeKind: ChatUiMoldScopeKind,
+    scopeId: string,
+    patch: ChatUiMoldPatch,
+    actor: ChatUiMoldActor,
+  ): Promise<ChatUiMoldRecord>;
+  undoChatUiMold?(
+    context: RequestContext,
+    scopeKind: ChatUiMoldScopeKind,
+    scopeId: string,
+  ): Promise<ChatUiMoldRecord>;
+  resetChatUiMold?(
+    context: RequestContext,
+    scopeKind: ChatUiMoldScopeKind,
+    scopeId: string,
+    actor: ChatUiMoldActor,
+  ): Promise<ChatUiMoldRecord>;
   inspect(
     context: RequestContext,
     taskId: string,
@@ -435,6 +463,34 @@ async function dispatch(
           request.params.folder_id,
         ),
       );
+    case "chatUiMold.get": {
+      if (!api.getChatUiMold) throw new WorkbenchError("unavailable");
+      const { scope_kind, scope_id } = request.params;
+      return ChatUiMoldRecordSchema.parse(
+        await api.getChatUiMold(context, scope_kind, scope_id),
+      );
+    }
+    case "chatUiMold.update": {
+      if (!api.updateChatUiMold) throw new WorkbenchError("unavailable");
+      const { scope_kind, scope_id, patch, actor = "user" } = request.params;
+      return ChatUiMoldRecordSchema.parse(
+        await api.updateChatUiMold(context, scope_kind, scope_id, patch, actor),
+      );
+    }
+    case "chatUiMold.undo": {
+      if (!api.undoChatUiMold) throw new WorkbenchError("unavailable");
+      const { scope_kind, scope_id } = request.params;
+      return ChatUiMoldRecordSchema.parse(
+        await api.undoChatUiMold(context, scope_kind, scope_id),
+      );
+    }
+    case "chatUiMold.reset": {
+      if (!api.resetChatUiMold) throw new WorkbenchError("unavailable");
+      const { scope_kind, scope_id, actor = "user" } = request.params;
+      return ChatUiMoldRecordSchema.parse(
+        await api.resetChatUiMold(context, scope_kind, scope_id, actor),
+      );
+    }
     case "tasks.list": {
       const tasks = taskList.parse(await api.list(context));
       if (request.params.include_session_metadata) return tasks;
@@ -660,6 +716,18 @@ function validateResult(request: RpcRequest, result: unknown, scope: Scope) {
       task.task_id !== taskId ||
       (request.method === "tasks.create" &&
         task.session_id !== request.params.task.session_id)
+    )
+      invalid();
+  } else if (
+    request.method === "chatUiMold.get" ||
+    request.method === "chatUiMold.update" ||
+    request.method === "chatUiMold.undo" ||
+    request.method === "chatUiMold.reset"
+  ) {
+    const record = ChatUiMoldRecordSchema.parse(result);
+    if (
+      record.scope_kind !== request.params.scope_kind ||
+      record.scope_id !== request.params.scope_id
     )
       invalid();
   } else if (request.method === "memory.proposals.list") {

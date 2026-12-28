@@ -114,6 +114,7 @@ export async function buildShell(
     [
       await readFile(resolve(root, "src/renderer/shell.css"), "utf8"),
       await readFile(resolve(root, "src/renderer/ide.css"), "utf8"),
+      await readFile(resolve(root, "src/renderer/chat-ui-mold.css"), "utf8"),
     ].join("\n"),
   );
   await copyFile(

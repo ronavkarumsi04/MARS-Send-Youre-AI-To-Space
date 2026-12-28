@@ -309,7 +309,9 @@ test("mars_research runs through the real worker and control plane to mars_findi
     }),
   );
   await client.describe();
-  const created = await client.create(task());
+  const input = task();
+  input.budget.max_tokens = 100_000;
+  const created = await client.create(input);
   await client.start(created.task_id, {
     expectedRevision: 0,
     approvals: { read: false, write: false, execute: false },

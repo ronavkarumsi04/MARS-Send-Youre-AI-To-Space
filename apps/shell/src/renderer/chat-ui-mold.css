@@ -1,0 +1,305 @@
+.topbar:has(> .chat-mold-bar) {
+  flex-wrap: wrap;
+  height: auto;
+  padding-block: 8px;
+}
+
+.chat-mold-bar {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 11px;
+}
+
+.chat-mold-bar > :is(button, .chat-mold-label) {
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--cardBg);
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+
+.chat-mold-label {
+  font-weight: 600;
+}
+
+.chat-mold-bar > button:hover:not(:disabled) {
+  background: var(--selectedBg);
+}
+
+.chat-mold-bar > button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.chat-mold-bar > button:disabled {
+  cursor: wait;
+}
+
+.chat-mold-reason {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+[data-chat-mold-message-width="wide"] {
+  --chat-mold-message-width: 920px;
+}
+
+[data-chat-mold-message-width="full"] {
+  --chat-mold-message-width: 100%;
+}
+
+[data-chat-mold-density="compact"] {
+  --chat-mold-message-gap: 13px;
+  --chat-mold-bubble-padding: 10px;
+}
+
+[data-chat-mold-density="spacious"] {
+  --chat-mold-message-gap: 38px;
+  --chat-mold-bubble-padding: 20px;
+}
+
+[data-chat-mold-font-scale="sm"] {
+  --chat-mold-font-size: 11px;
+}
+
+[data-chat-mold-font-scale="lg"] {
+  --chat-mold-font-size: 14px;
+}
+
+[data-chat-mold-surface="light"] {
+  --chat-mold-bubble: #fff9f1;
+  --chat-mold-bubble-fg: #241e17;
+}
+
+[data-chat-mold-surface="dark"] {
+  --chat-mold-bubble: #191d24;
+  --chat-mold-bubble-fg: #edf1f8;
+}
+
+[data-chat-mold-surface="mars"] {
+  --chat-mold-bubble: #442117;
+  --chat-mold-bubble-fg: #fff0e6;
+}
+
+[data-chat-mold-accent="blue"] {
+  --chat-mold-accent: #467dd6;
+}
+
+[data-chat-mold-accent="green"] {
+  --chat-mold-accent: #3b9465;
+}
+
+[data-chat-mold-accent="orange"] {
+  --chat-mold-accent: #d37338;
+}
+
+[data-chat-mold-accent="purple"] {
+  --chat-mold-accent: #9766c9;
+}
+
+[data-chat-mold-accent="slate"] {
+  --chat-mold-accent: #74869b;
+}
+
+[data-chat-mold-bubble-style="flat"] {
+  --chat-mold-radius: 2px;
+}
+
+[data-chat-mold-bubble-style="minimal"] {
+  --chat-mold-radius: 0;
+  --chat-mold-bubble-padding: 0;
+}
+
+[data-chat-mold-composer-position="expanded"] {
+  --chat-mold-composer-height: 165px;
+}
+
+/* Style only known chat content, never a protected node or its wrapper.
+   Decision cards (including cards appended by streaming) are protected too. */
+[data-chat-mold-preset] {
+  & > .conversation {
+    :is(
+        .messages,
+        .message,
+        .composer,
+        .message-copy,
+        .composer-input,
+        .steer-input,
+        .gen-part code,
+        .gen-part pre
+      ):not(
+        :is(
+            [data-protected-surface],
+            [data-card="approval-card"],
+            .approvals-group,
+            .permissions,
+            .host-checks,
+            .checks-group,
+            .verification,
+            .verification-state,
+            .gen-decision,
+            .gen-workbench,
+            .gen-permissions,
+            [data-verification-readiness],
+            [data-focus="chat-consent"]
+          ),
+        :is(
+            [data-protected-surface],
+            [data-card="approval-card"],
+            .approvals-group,
+            .permissions,
+            .host-checks,
+            .checks-group,
+            .verification,
+            .verification-state,
+            .gen-decision,
+            .gen-workbench,
+            .gen-permissions,
+            [data-verification-readiness],
+            [data-focus="chat-consent"]
+          )
+          *,
+        :has(
+            :is(
+                [data-protected-surface],
+                [data-card="approval-card"],
+                .approvals-group,
+                .permissions,
+                .host-checks,
+                .checks-group,
+                .verification,
+                .verification-state,
+                .gen-decision,
+                .gen-workbench,
+                .gen-permissions,
+                [data-verification-readiness],
+                [data-focus="chat-consent"]
+              )
+          )
+      ) {
+      &.messages {
+        max-width: var(--chat-mold-message-width, 740px);
+      }
+
+      &.message {
+        width: min(100%, var(--chat-mold-message-width, 740px));
+        margin-inline: auto;
+        margin-bottom: var(--chat-mold-message-gap, 30px);
+      }
+
+      &.message.user {
+        padding: var(--chat-mold-bubble-padding, 16px);
+        border-radius: var(--chat-mold-radius, 10px);
+        background: var(--chat-mold-bubble, var(--customMessageBg));
+        color: var(--chat-mold-bubble-fg, var(--fg));
+      }
+
+      &.message-copy {
+        font-size: var(--chat-mold-font-size, 12px);
+      }
+
+      &:is(.composer-input, .message.user) {
+        box-shadow: inset 2px 0 var(--chat-mold-accent, transparent);
+      }
+
+      &.composer {
+        border-radius: var(--chat-mold-composer-radius, 12px);
+      }
+
+      &.composer-input {
+        min-height: var(--chat-mold-composer-height, 110px);
+      }
+
+      &.steer-input {
+        min-height: var(--chat-mold-composer-height, auto);
+      }
+
+      &:is(code, pre) {
+        font-size: var(--chat-mold-code-size);
+      }
+    }
+  }
+}
+
+[data-chat-mold-composer-position="floating"] {
+  --chat-mold-composer-radius: 20px;
+}
+
+/* Limit panel sizing to the ordinary artifact workspace. The details
+   inspector includes verification and is never resized, moved, or hidden. */
+@media (min-width: 1025px) {
+  [data-chat-mold-preset]:not(
+      :has(
+          [data-protected-surface],
+          [data-card="approval-card"],
+          .approvals-group,
+          .permissions,
+          .host-checks,
+          .checks-group,
+          .verification,
+          .verification-state,
+          .gen-decision,
+          .gen-workbench,
+          .gen-permissions
+        )
+    ):has(> .artifact-workspace) {
+    &[data-chat-mold-panel-preview="bottom"] {
+      flex-direction: column;
+    }
+
+    &:is(
+        [data-chat-mold-panel-preview="right"],
+        [data-chat-mold-split-view="artifacts"]
+      )
+      > .artifact-workspace {
+      flex-basis: min(48%, var(--chat-mold-artifact-width, 580px));
+    }
+  }
+}
+
+@media (min-width: 621px) {
+  #app:has(> .main-pane > [data-chat-mold-sidebar="collapsed"]):not(
+      :has(
+          > .sidebar:is(
+              [data-protected-surface],
+              [data-card="approval-card"],
+              .approvals-group,
+              .permissions,
+              .host-checks,
+              .checks-group,
+              .verification,
+              .verification-state,
+              .gen-decision,
+              .gen-workbench,
+              .gen-permissions
+            )
+        ),
+      :has(
+          > .sidebar
+            :is(
+              [data-protected-surface],
+              [data-card="approval-card"],
+              .approvals-group,
+              .permissions,
+              .host-checks,
+              .checks-group,
+              .verification,
+              .verification-state,
+              .gen-decision,
+              .gen-workbench,
+              .gen-permissions
+            )
+        )
+    ) {
+    grid-template-columns: 52px minmax(0, 1fr);
+
+    & > .sidebar {
+      display: none;
+    }
+  }
+}

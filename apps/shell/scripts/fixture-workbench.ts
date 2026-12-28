@@ -21,6 +21,14 @@ import type {
   VerificationView,
 } from "@mars/contracts";
 import {
+  applyChatUiMoldPatch,
+  type ChatUiMoldRecord,
+  type ChatUiMoldScopeKind,
+  DEFAULT_CHAT_UI_MOLD,
+  resetChatUiMold,
+  undoChatUiMold,
+} from "@mars/contracts";
+import {
   type CreateOptions,
   type ExportParams,
   type StartParams,
@@ -125,6 +133,22 @@ export function createFixtureOperations(
   const demo = includeBotDemo ? seedBotFixture(data) : undefined;
   let nextEventNumber = 1;
   const launchKeys = new Map<string, string>();
+  const molds = new Map<string, ChatUiMoldRecord>();
+  const moldKey = (kind: ChatUiMoldScopeKind, id: string) =>
+    JSON.stringify([kind, id]);
+  const getMold = (kind: ChatUiMoldScopeKind, id: string): ChatUiMoldRecord =>
+    molds.get(moldKey(kind, id)) ?? {
+      scope_kind: kind,
+      scope_id: id,
+      current: DEFAULT_CHAT_UI_MOLD,
+      history: [],
+      revision: 0,
+      updated_at: new Date(0).toISOString(),
+    };
+  const saveMold = (record: ChatUiMoldRecord) => {
+    molds.set(moldKey(record.scope_kind, record.scope_id), record);
+    return record;
+  };
 
   const makeEvent = (
     task: Task,
@@ -180,7 +204,7 @@ export function createFixtureOperations(
     return { index, task: data.tasks[index] as Task };
   };
 
-  const operations = {
+  const operations: WorkbenchOperations = {
     scope: data.describe.scope as Scope,
     async checkpoint() {
       throw new WorkbenchError("forbidden");
@@ -193,6 +217,29 @@ export function createFixtureOperations(
     },
     async list(_context: RequestContext) {
       return data.tasks;
+    },
+    async getChatUiMold(_context, kind, id) {
+      return getMold(kind, id);
+    },
+    async updateChatUiMold(_context, kind, id, patch, actor) {
+      return saveMold(
+        applyChatUiMoldPatch(
+          getMold(kind, id),
+          patch,
+          actor,
+          new Date().toISOString(),
+        ),
+      );
+    },
+    async undoChatUiMold(_context, kind, id) {
+      return saveMold(
+        undoChatUiMold(getMold(kind, id), new Date().toISOString()),
+      );
+    },
+    async resetChatUiMold(_context, kind, id, actor) {
+      return saveMold(
+        resetChatUiMold(getMold(kind, id), actor, new Date().toISOString()),
+      );
     },
     ...(demo
       ? {

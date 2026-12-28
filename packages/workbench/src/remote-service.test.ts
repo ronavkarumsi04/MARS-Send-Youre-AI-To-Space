@@ -214,9 +214,9 @@ test("remote provider: a task runs end to end through the host with host checks,
   expect(service.workspaceIsolation?.statement).toContain(
     "not an OS isolation guarantee",
   );
-  const created = await client.create(
-    task("Create repair.txt containing exactly: repaired"),
-  );
+  const input = task("Create repair.txt containing exactly: repaired");
+  input.budget.max_tokens = 40_000;
+  const created = await client.create(input);
   await client.start(created.task_id, {
     expectedRevision: 0,
     approvals: { read: true, write: true, execute: true },
@@ -325,7 +325,9 @@ exit 1
     }
     return sse({ content: "Finished." });
   });
-  const created = await client.create(task("Create repair.txt."));
+  const input = task("Create repair.txt.");
+  input.budget.max_tokens = 40_000;
+  const created = await client.create(input);
   await client.start(created.task_id, {
     expectedRevision: 0,
     approvals: { read: true, write: true, execute: true },

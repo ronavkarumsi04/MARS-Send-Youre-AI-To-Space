@@ -98,6 +98,7 @@ import {
   staleTaskBrowser,
   type WorkbenchBrowser,
 } from "./browser-context";
+import { chatUiMoldTools } from "./chat-ui-mold";
 import { chooseChildModel, isReviewerRole } from "./child-model";
 import {
   collaborationTools,
@@ -378,6 +379,10 @@ export type WorkbenchHostApi = WorkbenchOperations &
       | "reorderFolders"
       | "deleteFolder"
       | "assignTaskFolder"
+      | "getChatUiMold"
+      | "updateChatUiMold"
+      | "undoChatUiMold"
+      | "resetChatUiMold"
     >
   > & {
     commandOwner(workspaceTaskId: string): string | undefined;
@@ -2478,6 +2483,7 @@ export async function createWorkbenchHost(
     collaboration: Boolean(options.collaboration),
     delegation: canDelegate,
     botSessions: true,
+    chatUiMold: true,
     research: Boolean(options.research),
     browser: Boolean(options.browser),
     proposals: Boolean(options.optimization),
@@ -3128,6 +3134,7 @@ export async function createWorkbenchHost(
         : {}),
       approvals,
       botSessions: sessionTools(running, approvals, () => deadline),
+      chatUiMold: chatUiMoldTools({ parent: running, store: options.store }),
       tools: toolsFor(
         workspace,
         approvals,
@@ -3347,6 +3354,10 @@ export async function createWorkbenchHost(
         | "reorderFolders"
         | "deleteFolder"
         | "assignTaskFolder"
+        | "getChatUiMold"
+        | "updateChatUiMold"
+        | "undoChatUiMold"
+        | "resetChatUiMold"
       >
     > = {
     scope: options.scope,
@@ -3370,6 +3381,18 @@ export async function createWorkbenchHost(
     ),
     assignTaskFolder: checked((context, taskId, folderId) =>
       options.store.assignTaskFolder(context, taskId, folderId),
+    ),
+    getChatUiMold: checked((context, kind, id) =>
+      options.store.getChatUiMold(context, kind, id),
+    ),
+    updateChatUiMold: checked((context, kind, id, patch, actor) =>
+      options.store.updateChatUiMold(context, kind, id, patch, actor),
+    ),
+    undoChatUiMold: checked((context, kind, id) =>
+      options.store.undoChatUiMold(context, kind, id),
+    ),
+    resetChatUiMold: checked((context, kind, id, actor) =>
+      options.store.resetChatUiMold(context, kind, id, actor),
     ),
     skills: checked(skillOperations.skills),
     skillProposals: checked(skillOperations.skillProposals),
@@ -3835,6 +3858,7 @@ export async function createWorkbenchHost(
           Boolean(delegationFor(task.budget)),
         ),
         botSessions: model.capabilities.tools,
+        chatUiMold: model.capabilities.tools,
       });
       const memory = await freezeLaunchMemory(context, params.approvals, {
         instruction: baseInstruction,
@@ -4106,6 +4130,7 @@ export async function createWorkbenchHost(
             Boolean(launch.collaboration?.delegation),
           ),
           botSessions: resumeModel.capabilities.tools,
+          chatUiMold: resumeModel.capabilities.tools,
         });
         // Dynamic schemas are only known after admission. Keep a null cursor
         // until the runtime has selected the batch that actually fits.
@@ -4190,6 +4215,10 @@ export async function createWorkbenchHost(
             launch.approvals,
             () => launch.deadline ?? Date.now(),
           ),
+          chatUiMold: chatUiMoldTools({
+            parent: running,
+            store: options.store,
+          }),
           tools: toolsFor(
             workspace,
             launch.approvals,
@@ -4632,6 +4661,10 @@ export async function createWorkbenchHost(
     reorderFolders: track(api.reorderFolders),
     deleteFolder: track(api.deleteFolder),
     assignTaskFolder: track(api.assignTaskFolder),
+    getChatUiMold: track(api.getChatUiMold),
+    updateChatUiMold: track(api.updateChatUiMold),
+    undoChatUiMold: track(api.undoChatUiMold),
+    resetChatUiMold: track(api.resetChatUiMold),
     inspect: track(api.inspect),
     start: startSession,
     resume: serialize((_, taskId) => taskId, api.resume),
