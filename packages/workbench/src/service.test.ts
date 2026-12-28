@@ -254,6 +254,147 @@ async function fixture(
 }
 
 test.skipIf(process.platform !== "linux")(
+  "repeated failed verification is used by a new task, and its passing check credits the strategy",
+  async () => {
+    const f = await fixture();
+    const bodies: string[] = [];
+    const { client } = await f.start(async (_url, init) => {
+      bodies.push(String(init?.body));
+      return sse({ content: "Confirmed baseline content." });
+    });
+    const failuresPath = join(
+      f.root,
+      "review",
+      "failure-learning",
+      "failures.json",
+    );
+    const recommendations = async () => {
+      const data = (await Bun.file(failuresPath).json()) as {
+        recommendations: {
+          status: string;
+          occurrences: number;
+          successCount: number;
+          repeatFailureCount: number;
+        }[];
+      };
+      return data.recommendations;
+    };
+    for (const [index, expected] of [
+      "wrong content",
+      "wrong content",
+      "untouched\n",
+    ].entries()) {
+      const created = await client.create({
+        ...task(),
+        request: "Verify the content in baseline.txt.",
+      });
+      await client.start(created.task_id, {
+        expectedRevision: 0,
+        approvals: { read: true, write: false, execute: false },
+        requiredChecks: [
+          { kind: "file_content", path: "baseline.txt", content: expected },
+        ],
+      });
+      const recs = await eventually(
+        () => recommendations().catch(() => []),
+        (items) =>
+          index < 2
+            ? items[0]?.occurrences === index + 1
+            : items[0]?.successCount === 1,
+      );
+      expect(recs).toMatchObject([
+        { status: index === 0 ? "candidate" : "active", repeatFailureCount: 0 },
+      ]);
+    }
+    expect(bodies).toHaveLength(3);
+    expect(bodies[0]).not.toContain("Learned guidance");
+    expect(bodies[1]).not.toContain("Learned guidance");
+    expect(bodies[2]).toContain("Avoid approach");
+    expect(bodies[2]).toContain("baseline.txt");
+  },
+);
+
+test.skipIf(process.platform !== "linux")(
+  "learning preferences collected over HTTP survive restart and reach the next read-approved SDK session",
+  async () => {
+    const f = await fixture();
+    const first = await f.start(async () => sse({ content: "unused" }));
+    function feedback(
+      connection: typeof first.connection,
+      params: object,
+      requestScope = scope,
+    ) {
+      return fetch(`${connection.url}/v1/rpc`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${connection.token}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          method: "learning.preferences",
+          context: {
+            schema_version: 1,
+            scope: requestScope,
+            request_id: randomUUID(),
+          },
+          params,
+        }),
+      }).then((response) => response.json());
+    }
+    expect(await feedback(first.connection, { action: "list" })).toEqual({
+      result: [],
+    });
+    expect(
+      await feedback(first.connection, {
+        action: "response_feedback",
+        length: "shortest",
+      }),
+    ).toMatchObject({ error: { code: "invalid_request" } });
+    expect(
+      await feedback(
+        first.connection,
+        { action: "list" },
+        { ...scope, owner_id: "unrelated" },
+      ),
+    ).toMatchObject({ error: { code: "forbidden" } });
+    for (const eventId of ["first", "second"]) {
+      expect(
+        await feedback(first.connection, {
+          action: "response_feedback",
+          length: "concise",
+          eventId,
+        }),
+      ).toMatchObject({
+        result: expect.arrayContaining([
+          expect.objectContaining({ value: "concise" }),
+        ]),
+      });
+    }
+    await first.service.close();
+    const bodies: string[] = [];
+    const second = await f.start(async (_url, init) => {
+      bodies.push(String(init?.body));
+      return sse({ content: "Done." });
+    });
+    for (const read of [true, false]) {
+      const created = await second.client.create(task());
+      await second.client.start(created.task_id, {
+        expectedRevision: 0,
+        approvals: { read, write: false, execute: false },
+      });
+      await eventually(
+        () => second.client.inspect(created.task_id),
+        (value) => value.status === "completed",
+      );
+    }
+    expect(bodies).toHaveLength(2);
+    expect(bodies[0]).toContain("Personal preference");
+    expect(bodies[0]).toContain("concise");
+    expect(bodies[1]).not.toContain("Personal preference");
+  },
+);
+
+test.skipIf(process.platform !== "linux")(
   "actual SDK receives a confined read-approved repository map through authenticated HTTP",
   async () => {
     const f = await fixture();

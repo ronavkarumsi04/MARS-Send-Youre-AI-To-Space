@@ -66,7 +66,12 @@ import type {
   SearchProvider,
   WorkerLogEvent,
 } from "@mars/research-worker";
-import { createRegistryReviewGateway, ReviewRunner } from "@mars/review";
+import {
+  createRegistryReviewGateway,
+  FailureLearningStore,
+  PreferenceLearningStore,
+  ReviewRunner,
+} from "@mars/review";
 import { SkillOutcomeLedger, SkillStore } from "@mars/skills";
 import { createTaskStore, type DurableTaskStore } from "@mars/tasks";
 import {
@@ -780,6 +785,12 @@ export async function createWorkbenchService(
       skillOutcomes,
       skillOperator: { store: skills, ledger: skillOutcomes },
       ...(review ? { review } : {}),
+      failureLearning: new FailureLearningStore({
+        rootDir: join(reviewRoot, "failure-learning"),
+      }),
+      preferenceLearning: new PreferenceLearningStore({
+        rootDir: join(reviewRoot, "preference-learning"),
+      }),
       repositoryMap,
       ...(options.specialists ? { specialists: options.specialists } : {}),
       ...(options.editFormats ? { editFormats: options.editFormats } : {}),

@@ -30,6 +30,7 @@ import type {
   Scope,
   Task,
   VerificationCheckLogs,
+  VerificationEvidenceRecord,
   WorkbenchInspectFields,
   WorkspaceRef,
 } from "@mars/contracts";
@@ -39,6 +40,7 @@ import {
   isTerminalTaskStatus,
   JournalEntryIdsSchema,
   PatchExportSchema,
+  redactData,
   verificationStateFor,
   WorkbenchProviderSchema,
   WorkbenchVaultSchema,
@@ -74,7 +76,12 @@ import {
   OMNIROUTE_PROVIDER_ID,
 } from "@mars/providers-omniroute";
 import { redact } from "@mars/research-worker/scrub";
-import type { Turn } from "@mars/review";
+import type {
+  FailedTrajectory,
+  FailureLearningStore,
+  PreferenceLearningStore,
+  Turn,
+} from "@mars/review";
 import {
   type AppendEventInput,
   type DurableTaskStore,
@@ -152,6 +159,7 @@ import {
   verifyCandidate,
 } from "./host-verification";
 import { journalHasUserTurn, projectJournal, readJournalFile } from "./journal";
+import { loadLearningContext } from "./learning-context";
 import {
   type FrozenMemorySchema,
   freezeMemory,
@@ -331,6 +339,8 @@ export interface WorkbenchHostOptions {
   /** Operator surface for skills and their proposals (list/accept/reject/undo review). */
   skillOperator?: WorkbenchSkillOperator;
   review?: WorkbenchReview;
+  failureLearning?: FailureLearningStore;
+  preferenceLearning?: PreferenceLearningStore;
   repositoryMap?: Pick<RepositoryMapProvider, "map">;
   specialists?: WorkbenchSpecialists;
   /** Evidence-based per-model edit format; absent means the runtime's static default. */
@@ -360,6 +370,7 @@ export type WorkbenchHostApi = WorkbenchOperations &
     Pick<
       WorkbenchOperations,
       | "gitHandoff"
+      | "preferenceLearning"
       | "changes"
       | "combine"
       | "memoryProposals"
@@ -1473,35 +1484,175 @@ export async function createWorkbenchHost(
       // Outcome credit is advisory; it never affects the task.
     }
   };
-  const recordReviewTurn = (
-    taskId: string,
+  const recordReviewTurn = async (
+    task: Task,
     runtime: RuntimeSession,
     instruction: string,
     content: string,
     iterationsBefore: number,
     success: boolean,
+    evidence: {
+      verdict?: VerificationEvidenceRecord;
+      code?: string;
+      attemptInstruction?: string;
+    } = {},
+    recommendationIds: readonly string[] = [],
   ) => {
-    if (!options.review) return;
+    const transcript: Turn["transcript"] = [
+      {
+        role: "user",
+        content: clean(instruction).slice(0, REVIEW_TRANSCRIPT_LENGTH),
+      },
+      {
+        role: "assistant",
+        content: clean(content).slice(0, REVIEW_TRANSCRIPT_LENGTH),
+      },
+    ];
+    const taskId = task.task_id;
     try {
-      options.review.recordTurn({
+      options.review?.recordTurn({
         sessionId: runtime.sessionId,
         taskId,
         origin: "foreground",
         iterations: Math.max(1, modelIterations(runtime) - iterationsBefore),
-        transcript: [
-          {
-            role: "user",
-            content: clean(instruction).slice(0, REVIEW_TRANSCRIPT_LENGTH),
-          },
-          {
-            role: "assistant",
-            content: content.slice(0, REVIEW_TRANSCRIPT_LENGTH),
-          },
-        ],
+        transcript,
         success,
       });
     } catch {
       // Review is advisory; it never affects the task.
+    }
+    const store = options.failureLearning;
+    if (!store) return;
+    try {
+      const scoped = {
+        projectId: task.scope.project_id,
+        ...(task.scope.workspace_id
+          ? { workspaceId: task.scope.workspace_id }
+          : {}),
+        taskId,
+        sessionId: runtime.sessionId,
+      };
+      const verdict = evidence.verdict;
+      const failedChecks =
+        verdict?.checks.filter((check) => check.status === "failed") ?? [];
+      const files = failedChecks
+        .filter((check) => check.kind === "file_content")
+        .map((check) => check.path);
+      if (
+        verdict?.candidate &&
+        (!files.length || success) &&
+        options.workspace.diff
+      ) {
+        const diff = await options.workspace
+          .diff(internalContext(options.scope), verdict.candidate)
+          .catch(() => undefined);
+        files.push(...(diff?.files.map((file) => file.path) ?? []));
+      }
+      const patterns = await privatePatterns(
+        internalContext(options.scope),
+        taskId,
+      );
+      const scrub = (text: string) => redact(clean(text), patterns);
+      if (success) {
+        await store.recordRepair({
+          ...scoped,
+          files: files.map(scrub),
+          repairStrategy: scrub(content.slice(0, REVIEW_TRANSCRIPT_LENGTH)),
+        });
+        for (const id of recommendationIds)
+          await store.evaluateStrategy(id, {
+            taskId,
+            avoidedRepeatFailure: true,
+          });
+      } else {
+        const exitCode = failedChecks.find(
+          (check) => check.exit_code !== undefined,
+        )?.exit_code;
+        const diagnostics = [
+          ...(verdict?.reasons ?? []),
+          ...(verdict?.diagnostics ?? []),
+        ];
+        const toolCalls: NonNullable<FailedTrajectory["toolCalls"]>[number][] =
+          failedChecks.map((check) => ({
+            tool: check.kind,
+            command: scrub(check.check_id ?? check.path),
+          }));
+        try {
+          const entries = runtime.journalSnapshot().entries;
+          for (const entry of entries.slice(-40)) {
+            const message = (
+              entry as {
+                message?: {
+                  role?: string;
+                  toolName?: string;
+                  isError?: boolean;
+                  content?: unknown;
+                };
+              } | null
+            )?.message;
+            if (
+              message?.role !== "toolResult" ||
+              typeof message.toolName !== "string"
+            )
+              continue;
+            const error =
+              message.isError && Array.isArray(message.content)
+                ? message.content
+                    .flatMap((part) =>
+                      part?.type === "text" && typeof part.text === "string"
+                        ? [part.text.slice(0, 300)]
+                        : [],
+                    )
+                    .slice(0, 2)
+                    .join(" ")
+                : "";
+            toolCalls.push({
+              tool: scrub(message.toolName).slice(0, 100),
+              ...(error ? { error: scrub(error) } : {}),
+            });
+          }
+        } catch {
+          // A partial trajectory still records the host outcome.
+        }
+        const errorCode = verdict?.verdict ?? evidence.code;
+        const failure = await store.recordFailure({
+          ...scoped,
+          files: files.map(scrub),
+          instruction: scrub(
+            (evidence.attemptInstruction ?? task.request).slice(
+              0,
+              REVIEW_TRANSCRIPT_LENGTH,
+            ),
+          ),
+          transcript: transcript.map((entry, i) => ({
+            ...entry,
+            content: scrub(
+              i === 0
+                ? (evidence.attemptInstruction ?? task.request).slice(
+                    0,
+                    REVIEW_TRANSCRIPT_LENGTH,
+                  )
+                : entry.content,
+            ),
+          })),
+          ...(errorCode ? { errorCode } : {}),
+          errorMessage: scrub(
+            diagnostics.join("; ").slice(0, REVIEW_TRANSCRIPT_LENGTH),
+          ),
+          ...(exitCode === undefined ? {} : { exitCode }),
+          toolCalls,
+        });
+        if (
+          failure.recommendationId &&
+          recommendationIds.includes(failure.recommendationId)
+        )
+          await store.evaluateStrategy(failure.recommendationId, {
+            taskId,
+            avoidedRepeatFailure: false,
+          });
+      }
+    } catch {
+      // Learning is advisory; it never affects the task.
     }
   };
   const verificationHost: VerificationHost = {
@@ -1528,6 +1679,7 @@ export async function createWorkbenchHost(
     reviewable = false,
     requiredChecks: readonly RequiredCheck[] = [],
     repairApproved = false,
+    recommendationIds: readonly string[] = [],
   ) => {
     const closeRoom = (mode: "drain" | "cancel") =>
       collaboration
@@ -1546,6 +1698,7 @@ export async function createWorkbenchHost(
         const iterationsBefore =
           reviewable && options.review ? modelIterations(runtime) : 0;
         let raw = await runtime.run(instruction);
+        let attemptInstruction: string | undefined;
         let seen: readonly string[] = [];
         for (;;) {
           const outcome = { ...raw, content: clean(raw.content) };
@@ -1643,6 +1796,20 @@ export async function createWorkbenchHost(
             if (latest.revision === current.revision) {
               const next = nextVerificationRepair(seen, repair.signature);
               if (next.decision === "repair") {
+                if (reviewable && verdict && options.failureLearning)
+                  await recordReviewTurn(
+                    current,
+                    runtime,
+                    instruction,
+                    outcome.content,
+                    iterationsBefore,
+                    false,
+                    {
+                      verdict,
+                      ...(attemptInstruction ? { attemptInstruction } : {}),
+                    },
+                    recommendationIds,
+                  );
                 stage = "run";
                 raw = await runtime.run(repair.prompt, true);
                 const admissionFailed =
@@ -1658,6 +1825,7 @@ export async function createWorkbenchHost(
                     .revision !== current.revision
                 ) {
                   seen = next.seen;
+                  attemptInstruction = repair.prompt;
                   continue;
                 }
               } else {
@@ -1690,19 +1858,33 @@ export async function createWorkbenchHost(
           // (no required checks) never reach the positive path.
           if (status === "completed" && verdict)
             await creditSkills(current, verdict.verified);
-          if (status === "completed" && reviewable && verdict)
-            recordReviewTurn(
-              task.task_id,
+          if (
+            reviewable &&
+            ((status === "completed" && verdict) ||
+              (status === "failed" && options.failureLearning))
+          )
+            await recordReviewTurn(
+              current,
               runtime,
               instruction,
               outcome.content,
               iterationsBefore,
-              verdict.verified,
+              verdict?.verified ?? false,
+              {
+                ...(verdict ? { verdict } : {}),
+                ...(outcome.failure_code ? { code: outcome.failure_code } : {}),
+                ...(attemptInstruction ? { attemptInstruction } : {}),
+              },
+              recommendationIds,
             );
           await reconcileResearch(task.task_id);
           break;
         }
       } catch (error) {
+        if (reviewable && options.failureLearning && stage === "run")
+          await recordReviewTurn(task, runtime, instruction, "", 0, false, {
+            code: error instanceof WorkbenchError ? error.code : "internal",
+          });
         await settleFailedRun(task.task_id, {
           collaboration,
           evidence: workbenchEvent(
@@ -3328,6 +3510,7 @@ export async function createWorkbenchHost(
       Pick<
         WorkbenchOperations,
         | "gitHandoff"
+        | "preferenceLearning"
         | "changes"
         | "combine"
         | "journal"
@@ -3919,6 +4102,22 @@ export async function createWorkbenchHost(
           cwd,
           repositoryMap.prompt,
         );
+        const learning = params.approvals.read
+          ? await loadLearningContext(
+              options,
+              {
+                ownerId: task.scope.owner_id,
+                projectId: task.scope.project_id,
+                ...(task.scope.workspace_id
+                  ? { workspaceId: task.scope.workspace_id }
+                  : {}),
+                query: baseInstruction,
+              },
+              graphSummary.prompt.remainingCapacity,
+            )
+          : undefined;
+        const initialInstruction =
+          graphSummary.prompt.instruction + (learning?.block ?? "");
         const opened = await openLaunchRuntime({
           context,
           running,
@@ -3946,7 +4145,7 @@ export async function createWorkbenchHost(
           model_classification: classifyModel(model.id) ?? undefined,
           deadline: opened.deadline,
           approvals: params.approvals,
-          initial_instruction: graphSummary.prompt.instruction,
+          initial_instruction: initialInstruction,
           workspace: WorkspaceRefSchema.parse(workspace),
           ...(memory.frozen ? { memory: memory.frozen } : {}),
           ...(skills.frozen ? { skills: skills.frozen } : {}),
@@ -3986,13 +4185,14 @@ export async function createWorkbenchHost(
           running,
           workspace,
           runtime,
-          graphSummary.prompt.instruction,
+          initialInstruction,
           [],
           false,
           collaboration,
           params.approvals.read,
           requiredChecks,
           params.approvals.write,
+          learning?.recommendationIds,
         );
         return running;
       } catch (error) {
@@ -4523,13 +4723,140 @@ export async function createWorkbenchHost(
       checkContext(context);
       const handoff = options.gitHandoff;
       if (!handoff) throw new WorkbenchError("unavailable");
-      return exclusiveCandidate(params.task_id, () =>
-        handoff(action, async () => {
+      return exclusiveCandidate(params.task_id, async () => {
+        let accepted: Uint8Array | undefined;
+        const result = await handoff(action, async () => {
           const { exported } = await preparePatch(context, {
             ...params,
             review_handoff: true,
           });
-          return exported.source_baseline === "matches" ? exported.patch : null;
+          if (exported.source_baseline !== "matches") return null;
+          accepted = exported.patch;
+          return exported.patch;
+        });
+        if (
+          result.status === "committed" &&
+          accepted &&
+          options.preferenceLearning
+        ) {
+          const patch = Buffer.from(accepted).toString("utf8");
+          const generated = patch
+            .split("\n")
+            .filter((line) => line.startsWith("+") && !line.startsWith("+++"))
+            .map((line) => line.slice(1))
+            .join("\n");
+          const files = [...patch.matchAll(/^\+\+\+ b\/(.+)$/gm)].map(
+            (match) => match[1] ?? "",
+          );
+          await options.preferenceLearning
+            .recordInteraction(
+              redactData({
+                type: "patch_accepted",
+                eventId: `handoff:${params.task_id}:${params.expected_patch_sha256}`,
+                ownerId: context.scope.owner_id,
+                projectId: context.scope.project_id,
+                generated: clean(generated),
+                files,
+              }),
+            )
+            .catch(() => undefined);
+        }
+        return result;
+      });
+    },
+    async preferenceLearning(context, params) {
+      checkContext(context);
+      const store = options.preferenceLearning;
+      if (!store) throw new WorkbenchError("unavailable");
+      const { owner_id: ownerId, project_id: projectId } = context.scope;
+      const visible = async () => {
+        const items = (await store.listPreferences({ ownerId })).filter(
+          (item) => item.scope === "personal" || item.projectId === projectId,
+        );
+        const ids = new Set(items.map(({ id }) => id));
+        return items.map((item) => ({
+          ...item,
+          conflictIds: item.conflictIds.filter((id) => ids.has(id)),
+        }));
+      };
+      const hideOtherProjects = async (
+        result: Awaited<ReturnType<typeof visible>>,
+      ) => {
+        if (!result.length) return result;
+        const ids = new Set(result.map(({ id }) => id));
+        return (await visible()).filter(({ id }) => ids.has(id));
+      };
+      if (params.action === "list") return visible();
+      if ("id" in params) {
+        if (params.action === "remove") {
+          if (
+            !(await store.removePreference(params.id, { ownerId, projectId }))
+          )
+            throw new WorkbenchError("not_found");
+          return true;
+        }
+        const updated =
+          params.action === "approve"
+            ? await store.approvePreference(params.id, { ownerId, projectId })
+            : params.action === "reject"
+              ? await store.rejectPreference(params.id, { ownerId, projectId })
+              : await store
+                  .modifyPreference(
+                    params.id,
+                    {
+                      ...(params.value === undefined
+                        ? {}
+                        : { value: params.value }),
+                      ...(params.scope === undefined
+                        ? {}
+                        : { scope: params.scope }),
+                      projectId,
+                    },
+                    { ownerId, projectId },
+                  )
+                  .catch(() => {
+                    throw new WorkbenchError("invalid_request");
+                  });
+        if (!updated) throw new WorkbenchError("not_found");
+        return hideOtherProjects([updated]);
+      }
+      if (params.action === "suggestion_rejected")
+        return hideOtherProjects(
+          await store.recordInteraction({
+            type: params.action,
+            ownerId,
+            projectId,
+            generated: clean(params.generated),
+            ...(params.eventId ? { eventId: params.eventId } : {}),
+            ...(params.files ? { files: params.files } : {}),
+            ...(params.reason ? { reason: clean(params.reason) } : {}),
+          }),
+        );
+      if (params.action === "manual_correction")
+        return hideOtherProjects(
+          await store.recordInteraction({
+            type: params.action,
+            ownerId,
+            projectId,
+            generated: clean(params.generated),
+            finalized: clean(params.finalized),
+            ...(params.eventId ? { eventId: params.eventId } : {}),
+            ...(params.generatedFiles
+              ? { generatedFiles: params.generatedFiles }
+              : {}),
+            ...(params.finalizedFiles
+              ? { finalizedFiles: params.finalizedFiles }
+              : {}),
+          }),
+        );
+      return hideOtherProjects(
+        await store.recordInteraction({
+          type: params.action,
+          ownerId,
+          projectId,
+          ...(params.eventId ? { eventId: params.eventId } : {}),
+          ...(params.length ? { length: params.length } : {}),
+          ...(params.formatting ? { formatting: params.formatting } : {}),
         }),
       );
     },
@@ -4648,6 +4975,7 @@ export async function createWorkbenchHost(
     verification: track(api.verification),
     export: track(api.export),
     gitHandoff: track(api.gitHandoff),
+    preferenceLearning: track(api.preferenceLearning),
     restore: serialize((_, taskId) => taskId, api.restore),
     memoryProposals: track(api.memoryProposals),
     acceptMemoryProposal: track(api.acceptMemoryProposal),

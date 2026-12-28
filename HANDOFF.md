@@ -1,5 +1,7 @@
 # HANDOFF
 
+Failure learning keeps non-model failures out of prompt recommendations and uses recurrence or a verified repair to activate scoped guidance. Implicit preferences are learned from successful Git handoffs or feedback submitted through the authenticated workbench `learning.preferences` RPC (including corrections and rejections); operators can list, approve, modify, reject, and remove them through the same RPC. Read-approved launches receive relevant guidance as untrusted evidence. The real `mars serve` smoke used a local scripted provider, not an external model or desktop client.
+
 Background review now links both memory and skill proposals to their originating task. A verified task and a follow-up after restart exercise review, approval and reuse over loopback HTTP in `packages/workbench/src/learning-integration.test.ts`; the model responses are scripted, not from an external provider.
 
 Failed protected host checks now record compact, scrubbed diagnostic feedback separately from verdicts and review log tails. Write-approved runs can repair and recheck the candidate under the original budget; repeated diagnostics or three repair turns stop the loop. Repository maps prioritize explicit paths and code identifiers, and stale replace/patch errors include bounded excerpts to guide a retry without changing the atomic match rules. `bun scripts/measure-agent-context.ts` exercises ranking, recovery, and the existing budget-aware compaction offline.

@@ -498,6 +498,53 @@ export const SkillReviewUndoResultSchema = z
   .strict();
 export type SkillReviewUndoResult = z.infer<typeof SkillReviewUndoResultSchema>;
 
+const preferenceCode = z.string().max(48_000);
+const preferencePaths = z.array(id).max(128).optional();
+export const PreferenceLearningParamsSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("list") }).strict(),
+  z.object({ action: z.literal("approve"), id }).strict(),
+  z.object({ action: z.literal("reject"), id }).strict(),
+  z.object({ action: z.literal("remove"), id }).strict(),
+  z
+    .object({
+      action: z.literal("modify"),
+      id,
+      value: id.optional(),
+      scope: z.enum(["personal", "project"]).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("suggestion_rejected"),
+      eventId: id.optional(),
+      generated: preferenceCode,
+      reason: id.optional(),
+      files: preferencePaths,
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("manual_correction"),
+      eventId: id.optional(),
+      generated: preferenceCode,
+      finalized: preferenceCode,
+      generatedFiles: preferencePaths,
+      finalizedFiles: preferencePaths,
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("response_feedback"),
+      eventId: id.optional(),
+      length: z.enum(["concise", "detailed"]).optional(),
+      formatting: z.enum(["bulleted", "prose"]).optional(),
+    })
+    .strict(),
+]);
+export type PreferenceLearningParams = z.infer<
+  typeof PreferenceLearningParamsSchema
+>;
+
 function method<M extends string, P extends z.AnyZodObject>(
   name: M,
   params: P,
@@ -645,6 +692,13 @@ export const RpcRequestSchema = z.discriminatedUnion("method", [
   method("skills.proposals.accept", SkillProposalAcceptParamsSchema),
   method("skills.proposals.reject", SkillProposalRejectParamsSchema),
   method("skills.reviews.undo", SkillReviewUndoParamsSchema),
+  z
+    .object({
+      method: z.literal("learning.preferences"),
+      context: ContextSchema,
+      params: PreferenceLearningParamsSchema,
+    })
+    .strict(),
 ]);
 export type RpcRequest = z.infer<typeof RpcRequestSchema>;
 

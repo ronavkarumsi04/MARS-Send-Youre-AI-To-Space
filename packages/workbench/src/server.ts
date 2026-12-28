@@ -51,6 +51,7 @@ import {
   type MemoryProposalRevertParams,
   type MemoryProposalView,
   MemoryProposalViewSchema,
+  type PreferenceLearningParams,
   type RpcRequest,
   RpcRequestSchema,
   type SelectableModels,
@@ -159,6 +160,10 @@ export interface WorkbenchOperations {
     context: RequestContext,
     params: GitHandoffParams,
   ): Promise<GitHandoffResult>;
+  preferenceLearning?(
+    context: RequestContext,
+    params: PreferenceLearningParams,
+  ): Promise<import("@mars/review").LearnedPreference[] | boolean>;
   restore(
     context: RequestContext,
     taskId: string,
@@ -548,6 +553,9 @@ async function dispatch(
       return GitHandoffResultSchema.parse(
         await api.gitHandoff(context, request.params),
       );
+    case "learning.preferences":
+      if (!api.preferenceLearning) throw new WorkbenchError("unavailable");
+      return api.preferenceLearning(context, request.params);
     case "tasks.restore":
       return WorkspaceRefSchema.parse(
         await api.restore(
