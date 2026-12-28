@@ -157,6 +157,28 @@ test("every appearance survives a saved-profile reload, including Mars", () => {
   ).toBe("light");
 });
 
+test("Git attribution defaults to User + MARS and persists valid preferences", () => {
+  expect(defaultDesktopData().gitAttribution).toBe("user_and_mars");
+  for (const raw of [
+    null,
+    '{"version":1}',
+    '{"version":1,"gitAttribution":"unknown"}',
+  ]) {
+    expect(parseDesktopData(raw).gitAttribution).toBe("user_and_mars");
+  }
+  for (const gitAttribution of [
+    "user_only",
+    "user_and_mars",
+    "mars_only",
+  ] as const) {
+    const saved = serializeDesktopData({
+      ...defaultDesktopData(),
+      gitAttribution,
+    });
+    expect(parseDesktopData(saved).gitAttribution).toBe(gitAttribution);
+  }
+});
+
 test("desktop and model settings resolve saved themes, system changes and Midnight alike", () => {
   for (const appearance of ["light", "dark", "mars", "system"] as const) {
     const data = parseDesktopData(JSON.stringify({ version: 1, appearance }));

@@ -1472,6 +1472,29 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
           "document.querySelector('.settings-section').textContent.includes('OpenRouter bills Chat usage separately from task budgets.')",
         ),
       ).toBe(true);
+      const gitAttributionButtons = `[...document.querySelectorAll('[data-focus^="git-attribution-"]')]`;
+      expect(
+        await cdp.evaluate(
+          `${gitAttributionButtons}.map(b => [b.textContent, b.getAttribute('aria-pressed')])`,
+        ),
+      ).toEqual([
+        ["User + MARS", "true"],
+        ["User only", "false"],
+        ["MARS only", "false"],
+      ]);
+      await cdp.evaluate(
+        `document.querySelector('[data-focus="git-attribution-mars_only"]').click()`,
+      );
+      expect(
+        await cdp.evaluate(
+          `${gitAttributionButtons}.filter(b => b.getAttribute('aria-pressed') === 'true').map(b => b.textContent)`,
+        ),
+      ).toEqual(["MARS only"]);
+      expect(
+        await cdp.evaluate(
+          `JSON.parse(localStorage.getItem('mars.desktop.v1')).gitAttribution`,
+        ),
+      ).toBe("mars_only");
       await cdp.evaluate(
         "document.querySelector('.rail [aria-label=\"New session\"]').click()",
       );
@@ -1827,6 +1850,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
       expect(await cdp.evaluate("window.marsUITest.handoffs")).toEqual(
         ["branch", "pull_request"].map((action) => ({
           action,
+          attribution: "mars_only",
           task_id: "fixture-completed-verified",
           expected_revision: "fixture-r5",
           expected_patch_sha256:

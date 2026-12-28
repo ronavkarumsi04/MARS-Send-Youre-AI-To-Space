@@ -241,10 +241,20 @@ export const ExportParamsSchema = z
   .strict();
 export type ExportParams = z.infer<typeof ExportParamsSchema>;
 
+export const GitAttributionSchema = z.enum([
+  "user_only",
+  "user_and_mars",
+  "mars_only",
+]);
+export type GitAttribution = z.infer<typeof GitAttributionSchema>;
+
 export const GitHandoffParamsSchema = ExportParamsSchema.omit({
   review_handoff: true,
   review_destination: true,
-}).extend({ action: z.enum(["branch", "pull_request"]) });
+}).extend({
+  action: z.enum(["branch", "pull_request"]),
+  attribution: GitAttributionSchema.optional(),
+});
 export type GitHandoffParams = z.infer<typeof GitHandoffParamsSchema>;
 
 export const GitHandoffResultSchema = z.discriminatedUnion("status", [

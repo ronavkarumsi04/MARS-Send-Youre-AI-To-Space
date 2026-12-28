@@ -2958,7 +2958,11 @@ export function createDesktopUI(host: DesktopHost) {
         : "Publishing a Git branch and opening a pull request…";
     render();
     try {
-      const response = await handoff({ ...patch, action });
+      const response = await handoff({
+        ...patch,
+        action,
+        attribution: data.gitAttribution,
+      });
       if (generation !== workspaceGeneration) return;
       if (!response.ok) throw new Error(response.error.message);
       const result = response.result;
@@ -4775,6 +4779,41 @@ export function createDesktopUI(host: DesktopHost) {
               "File edits and command execution are off by default. Review them before starting each session.",
             ),
           ),
+        ),
+      ),
+      el(
+        "section",
+        { class: "settings-section" },
+        el("h2", {}, "Git contributor attribution"),
+        el(
+          "p",
+          { class: "muted" },
+          "Choose who gets credit on commits created when you hand off verified patches to Git.",
+        ),
+        el(
+          "div",
+          { class: "git-attribution-options" },
+          ...(
+            [
+              ["user_and_mars", "User + MARS"],
+              ["user_only", "User only"],
+              ["mars_only", "MARS only"],
+            ] as const
+          ).map(([mode, label]) => {
+            const selected = data.gitAttribution === mode;
+            const control = button(
+              label,
+              () => {
+                data.gitAttribution = mode;
+                save();
+                render();
+              },
+              selected ? "button primary" : "button",
+            );
+            control.setAttribute("data-focus", `git-attribution-${mode}`);
+            control.setAttribute("aria-pressed", String(selected));
+            return control;
+          }),
         ),
       ),
       pilotDiagnostics as unknown as HTMLElement,

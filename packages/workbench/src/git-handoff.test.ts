@@ -99,6 +99,50 @@ test("Git handoff commits exactly the patch on a new branch without touching HEA
   });
 });
 
+test.each([
+  {
+    mode: undefined,
+    name: "MARS test",
+    email: "mars@example.com",
+    body: "Co-Authored-By: MARS <mars@eulersmars.com>",
+  },
+  {
+    mode: "user_only" as const,
+    name: "MARS test",
+    email: "mars@example.com",
+    body: "",
+  },
+  {
+    mode: "mars_only" as const,
+    name: "MARS",
+    email: "mars@eulersmars.com",
+    body: "",
+  },
+])(
+  "Git handoff records the selected attribution ($mode)",
+  async ({ mode, name, email, body }) => {
+    await repository(async (source, git) => {
+      const handoff = createGitHandoff(source);
+      const result = mode
+        ? await handoff("branch", async () => patch(), mode)
+        : await handoff("branch", async () => patch());
+      if (result.status !== "committed") throw new Error(result.reason);
+      expect(
+        git("log", "-1", "--format=%an%n%ae%n%cn%n%ce%n%B", result.commit),
+      ).toBe(
+        [
+          name,
+          email,
+          name,
+          email,
+          "Apply MARS verified patch",
+          ...(body ? ["", body] : []),
+        ].join("\n"),
+      );
+    });
+  },
+);
+
 test("Git handoff refuses dirty, moved, or non-applying source without creating a branch", async () => {
   await repository(async (source, git) => {
     const handoff = createGitHandoff(source);

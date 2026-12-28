@@ -181,6 +181,7 @@ test("Git handoff forwards the review binding and rejects a renderer-supplied de
     expected_revision: "r1",
     expected_patch_sha256: "a".repeat(64),
     action: "pull_request",
+    attribution: "mars_only",
   };
   const api = createFixtureOperations(data);
   const received: unknown[] = [];
@@ -209,6 +210,12 @@ test("Git handoff forwards the review binding and rejects a renderer-supplied de
       await bridge.call("tasks.gitHandoff", {
         ...params,
         review_destination: "/other",
+      }),
+    ).toMatchObject({ ok: false, error: { kind: "protocol" } });
+    expect(
+      await bridge.call("tasks.gitHandoff", {
+        ...params,
+        attribution: "unknown",
       }),
     ).toMatchObject({ ok: false, error: { kind: "protocol" } });
     expect(received).toEqual([]);

@@ -8142,6 +8142,7 @@ test("Git handoff requires the verified revision, exact patch, round trip, and m
   let sourceMatches = true;
   let roundTripPasses = true;
   const received: Uint8Array[] = [];
+  const attributions: unknown[] = [];
   const api = await host(
     {
       async exportPatch(_context, workspace, options) {
@@ -8160,11 +8161,12 @@ test("Git handoff requires the verified revision, exact patch, round trip, and m
       },
     },
     true,
-    async (_action, verifiedPatch) => {
+    async (_action, verifiedPatch, attribution) => {
       const bytes = await verifiedPatch();
       if (!bytes)
         return { status: "blocked", reason: "Source baseline mismatch" };
       received.push(bytes);
+      attributions.push(attribution);
       return {
         status: "committed",
         branch: "mars/verified-1",
@@ -8222,6 +8224,11 @@ test("Git handoff requires the verified revision, exact patch, round trip, and m
     status: "committed",
   });
   expect(received).toEqual([patch]);
+  expect(attributions).toEqual([undefined]);
+  expect(
+    await api.gitHandoff(context(), { ...params, attribution: "mars_only" }),
+  ).toMatchObject({ status: "committed" });
+  expect(attributions).toEqual([undefined, "mars_only"]);
   await api.close();
 });
 

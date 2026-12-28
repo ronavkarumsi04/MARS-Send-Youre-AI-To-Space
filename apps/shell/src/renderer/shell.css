@@ -1902,6 +1902,7 @@ pre {
   gap: 8px;
   min-height: 44px;
 }
+.git-attribution-options,
 .pilot-diagnostics-actions {
   display: flex;
   flex-wrap: wrap;

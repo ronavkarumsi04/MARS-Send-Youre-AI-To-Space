@@ -3,6 +3,7 @@ import {
   SessionSkillIdsSchema,
   type Task,
 } from "@mars/contracts";
+import type { GitAttribution } from "@mars/workbench";
 
 export type Bot = {
   id: string;
@@ -28,6 +29,7 @@ export type DesktopData = {
   sessions: LocalSession[];
   profile: { name: string; role: string };
   appearance: "light" | "dark" | "mars" | "system";
+  gitAttribution: GitAttribution;
   mods: string[];
 };
 export const DESKTOP_STORAGE = "mars.desktop.v1";
@@ -57,6 +59,7 @@ export function defaultDesktopData(): DesktopData {
     sessions: [],
     profile: { name: "You", role: "Personal workspace" },
     appearance: "light",
+    gitAttribution: "user_and_mars",
     mods: [],
   };
 }
@@ -143,6 +146,12 @@ export function parseDesktopData(raw: string | null): DesktopData {
       data.appearance === "system"
     )
       base.appearance = data.appearance;
+    if (
+      data.gitAttribution === "user_only" ||
+      data.gitAttribution === "user_and_mars" ||
+      data.gitAttribution === "mars_only"
+    )
+      base.gitAttribution = data.gitAttribution;
     if (Array.isArray(data.mods)) {
       const mods = data.mods;
       base.mods = LOCAL_MODS.filter((id) => mods.includes(id));

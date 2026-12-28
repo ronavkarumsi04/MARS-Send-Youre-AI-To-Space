@@ -13,7 +13,16 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
-import type { GitHandoffParams, GitHandoffResult } from "./protocol";
+import type {
+  GitAttribution,
+  GitHandoffParams,
+  GitHandoffResult,
+} from "./protocol";
+
+export const DEFAULT_GIT_ATTRIBUTION: GitAttribution = "user_and_mars";
+export const MARS_GIT_AUTHOR_NAME = "MARS";
+export const MARS_GIT_AUTHOR_EMAIL = "mars@eulersmars.com";
+export const MARS_CO_AUTHOR_TRAILER = `Co-Authored-By: ${MARS_GIT_AUTHOR_NAME} <${MARS_GIT_AUTHOR_EMAIL}>`;
 
 const exec = promisify(execFile);
 const title = "Apply MARS verified patch";
@@ -28,6 +37,7 @@ export function createGitHandoff(source: string) {
   return async (
     action: GitHandoffParams["action"],
     verifiedPatch: () => Promise<Uint8Array | null>,
+    attribution: GitAttribution = DEFAULT_GIT_ATTRIBUTION,
   ): Promise<GitHandoffResult> => {
     const blocked = (reason: string) => ({
       status: "blocked" as const,
@@ -59,6 +69,14 @@ export function createGitHandoff(source: string) {
           cwd: worktree ?? source,
           env: {
             ...env,
+            ...(args[0] === "commit-tree" && attribution === "mars_only"
+              ? {
+                  GIT_AUTHOR_NAME: MARS_GIT_AUTHOR_NAME,
+                  GIT_AUTHOR_EMAIL: MARS_GIT_AUTHOR_EMAIL,
+                  GIT_COMMITTER_NAME: MARS_GIT_AUTHOR_NAME,
+                  GIT_COMMITTER_EMAIL: MARS_GIT_AUTHOR_EMAIL,
+                }
+              : {}),
             ...(index ? { GIT_INDEX_FILE: index } : {}),
             ...(worktree ? { GIT_DIR: gitDir, GIT_WORK_TREE: worktree } : {}),
           },
@@ -344,7 +362,9 @@ export function createGitHandoff(source: string) {
           base,
           signing ? "-S" : "--no-gpg-sign",
           "-m",
-          title,
+          attribution === "user_and_mars"
+            ? `${title}\n\n${MARS_CO_AUTHOR_TRAILER}`
+            : title,
         ]);
       } catch (error) {
         if (!signing) throw error;

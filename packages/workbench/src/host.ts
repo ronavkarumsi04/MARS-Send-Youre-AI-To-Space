@@ -4519,18 +4519,24 @@ export async function createWorkbenchHost(
         });
       });
     },
-    async gitHandoff(context, { action, ...params }) {
+    async gitHandoff(context, { action, attribution, ...params }) {
       checkContext(context);
       const handoff = options.gitHandoff;
       if (!handoff) throw new WorkbenchError("unavailable");
       return exclusiveCandidate(params.task_id, () =>
-        handoff(action, async () => {
-          const { exported } = await preparePatch(context, {
-            ...params,
-            review_handoff: true,
-          });
-          return exported.source_baseline === "matches" ? exported.patch : null;
-        }),
+        handoff(
+          action,
+          async () => {
+            const { exported } = await preparePatch(context, {
+              ...params,
+              review_handoff: true,
+            });
+            return exported.source_baseline === "matches"
+              ? exported.patch
+              : null;
+          },
+          attribution,
+        ),
       );
     },
     async restore(context, taskId, checkpointId, revision) {
