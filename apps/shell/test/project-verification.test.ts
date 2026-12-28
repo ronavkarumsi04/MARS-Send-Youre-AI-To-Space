@@ -23,6 +23,7 @@ import {
   attachProjectDependencies,
   buildDependencyInstallDockerArgs,
   detectProjectDependencies,
+  detectProjectVerification,
   hasInstalledDependencies,
   installProjectDependencies,
   PROJECT_VERIFICATION_IMAGE,
@@ -80,6 +81,199 @@ async function projectProposal() {
   await writeFile(join(root, "check.sh"), protectedScript);
   return readProjectChecks(source, await writeChecks());
 }
+
+test("detects Bun scripts in priority order and snapshots the manifest", async () => {
+  const manifest = JSON.stringify({
+    scripts: {
+      test: "bun test",
+      "test:unit": "bun test test/unit",
+      lint: "bunx biome check .",
+      typecheck: "tsc --noEmit",
+      build: "bun build ./index.ts",
+    },
+  });
+  const manifestPath = join(source, "package.json");
+  await writeFile(manifestPath, manifest);
+  await writeFile(join(source, "bun.lock"), "{}");
+  const proposal = await detectProjectVerification(source);
+  if (!proposal) throw new Error("Expected a Bun proposal");
+  expect(proposal.environment).toEqual({
+    runtime: "bun",
+    label: "Bun",
+    sandboxSupported: true,
+  });
+  expect(proposal.commands).toEqual([
+    {
+      id: "detected-test",
+      category: "test",
+      label: "Run tests (bun run test)",
+      argv: ["bun", "run", "test"],
+      sourceScript: "test",
+    },
+    {
+      id: "detected-lint",
+      category: "lint",
+      label: "Run lint (bun run lint)",
+      argv: ["bun", "run", "lint"],
+      sourceScript: "lint",
+    },
+    {
+      id: "detected-build",
+      category: "build",
+      label: "Run build (bun run build)",
+      argv: ["bun", "run", "build"],
+      sourceScript: "build",
+    },
+  ]);
+  await writeFile(manifestPath, '{"scripts":{"test":"exit 0"}}');
+  await saveProjectChecks(
+    approvals,
+    source,
+    proposal,
+    new Set(["detected-test"]),
+  );
+  const path = await projectChecksFile(approvals, source);
+  if (!path) throw new Error("Missing saved checks");
+  const checks = await loadHostChecks(path, source);
+  expect(checks.map(({ id }) => id)).toEqual(["detected-test"]);
+  const [definition] = checks;
+  if (!definition) throw new Error("Missing approved check");
+  const [detectedCheck] = proposal.checks;
+  if (!detectedCheck) throw new Error("Missing detected check");
+  const [protectedFile] = definition.protected_files;
+  expect(protectedFile?.path).toBe("package.json");
+  expect(dirname(protectedFile?.source ?? "")).toBe(dirname(path));
+  expect(await readFile(protectedFile?.source ?? "", "utf8")).toBe(manifest);
+  expect((await resolveHostCheck(definition)).sha256).toBe(
+    detectedCheck.sha256,
+  );
+});
+
+test("uses only nonempty own script strings and falls back for Node projects", async () => {
+  const path = join(source, "package.json");
+  await writeFile(
+    path,
+    '{"scripts":{"__proto__":{"test":"unsafe","lint":"unsafe"},"test":null,"test:unit":"unit","lint":"  ","typecheck":"types","check":"check","build":false}}',
+  );
+  const proposal = await detectProjectVerification(source);
+  expect(proposal?.environment.runtime).toBe("node");
+  expect(proposal?.environment.sandboxSupported).toBe(true);
+  expect(proposal?.commands.map(({ argv }) => argv)).toEqual([
+    ["bun", "run", "test:unit"],
+    ["bun", "run", "typecheck"],
+  ]);
+  await writeFile(path, '{"scripts":{"check":"check"}}');
+  expect(
+    (await detectProjectVerification(source))?.commands[0]?.sourceScript,
+  ).toBe("check");
+  await writeFile(path, '{"__proto__":{"scripts":{"test":"unsafe"}}}');
+  expect((await detectProjectVerification(source))?.checks).toEqual([]);
+  await writeFile(path, "{");
+  expect(await detectProjectVerification(source)).toBeNull();
+});
+
+test.each([
+  ["bun.lockb", "bun"],
+  ["pnpm-lock.yaml", "pnpm"],
+  ["yarn.lock", "yarn"],
+] as const)(
+  "recognizes %s but runs JavaScript checks with Bun",
+  async (lock, runtime) => {
+    await writeFile(
+      join(source, "package.json"),
+      '{"scripts":{"test":"test"}}',
+    );
+    await writeFile(join(source, lock), "");
+    const proposal = await detectProjectVerification(source);
+    expect(proposal?.environment.runtime).toBe(runtime);
+    expect(proposal?.environment.sandboxSupported).toBe(true);
+    expect(proposal?.checks[0]?.definition.argv).toEqual([
+      "bun",
+      "run",
+      "test",
+    ]);
+  },
+);
+
+test.each([
+  [
+    "pyproject.toml",
+    "[build-system]\n[tool.ruff]\n",
+    "python",
+    [["pytest"], ["ruff", "check", "."], ["python3", "-m", "build"]],
+  ],
+  [
+    "Cargo.toml",
+    '[package]\nname = "example"\n',
+    "rust",
+    [
+      ["cargo", "test"],
+      ["cargo", "clippy", "--all-targets"],
+      ["cargo", "build"],
+    ],
+  ],
+  [
+    "go.mod",
+    "module example.org/foo\n",
+    "go",
+    [
+      ["go", "test", "./..."],
+      ["go", "vet", "./..."],
+      ["go", "build", "./..."],
+    ],
+  ],
+] as const)(
+  "detects %s commands and reports that the bundled sandbox is unsupported",
+  async (name, bytes, runtime, commands) => {
+    await writeFile(join(source, name), bytes);
+    const proposal = await detectProjectVerification(source);
+    expect(proposal?.environment.runtime).toBe(runtime);
+    expect(proposal?.environment.sandboxSupported).toBe(false);
+    expect(proposal?.commands.map(({ argv }) => argv)).toEqual(
+      commands.map((argv) => [...argv]),
+    );
+    expect(proposal?.checks.map(({ overlay }) => overlay)).toEqual(
+      commands.map(() => [
+        { path: name, data: new TextEncoder().encode(bytes) },
+      ]),
+    );
+  },
+);
+
+test.each(["pytest.ini", "setup.py", "requirements.txt"])(
+  "detects a Python project from %s without executing it",
+  async (name) => {
+    await writeFile(join(source, name), "raise RuntimeError('not executed')");
+    const proposal = await detectProjectVerification(source);
+    expect(proposal?.environment.runtime).toBe("python");
+    expect(
+      proposal?.checks.map(({ definition, overlay }) => [
+        definition.argv,
+        overlay,
+      ]),
+    ).toEqual([[["pytest"], []]]);
+  },
+);
+
+test("leaves optional Python checks out when they are only mentioned in comments", async () => {
+  await writeFile(join(source, "pyproject.toml"), "# [build-system]\n# ruff\n");
+  expect(
+    (await detectProjectVerification(source))?.commands.map(({ argv }) => argv),
+  ).toEqual([["pytest"]]);
+});
+
+test("ignores symlinked or oversized manifests and rejects an aliased project root", async () => {
+  expect(await detectProjectVerification(source)).toBeNull();
+  const outside = join(root, "outside.json");
+  await writeFile(outside, '{"scripts":{"test":"test"}}');
+  await symlink(outside, join(source, "package.json"));
+  await writeFile(join(source, "pyproject.toml"), " ".repeat(64 * 1024 + 1));
+  expect(await detectProjectVerification(source)).toBeNull();
+  await writeFile(join(source, "go.mod"), "module example.org/foo");
+  const alias = join(root, "alias");
+  await symlink(source, alias);
+  expect(await detectProjectVerification(alias)).toBeNull();
+});
 
 test("imports only selected host checks and preserves their reviewed definition and script outside the checkout", async () => {
   const candidate = await projectProposal();

@@ -2008,21 +2008,20 @@ export function createDesktopUI(host: DesktopHost) {
     }
     render();
   }
+  const act = (action: MenuAction) => {
+    menuOpen = "";
+    extensionMenuOpen = false;
+    refreshMenuBar();
+    void host.marsMenu?.act(action);
+  };
   function menuBar() {
     if (!host.marsMenu) return null;
-    const menu = host.marsMenu;
     const platform =
       doc.defaultView?.navigator?.platform ??
       doc.defaultView?.navigator?.userAgent ??
       "";
     const mac = /mac/i.test(platform);
     const mod = mac ? "⌘" : "Ctrl+";
-    const act = (action: MenuAction) => {
-      menuOpen = "";
-      extensionMenuOpen = false;
-      refreshMenuBar();
-      void menu.act(action);
-    };
     const run = (fn: () => void) => {
       menuOpen = "";
       extensionMenuOpen = false;
@@ -2207,6 +2206,13 @@ export function createDesktopUI(host: DesktopHost) {
   }
   function permissions() {
     const checks = description?.checks ?? [];
+    const readiness = description?.verification_readiness;
+    const setupReason =
+      readiness && readiness.status !== "ready"
+        ? readiness.reason
+        : description && checks.length === 0
+          ? "No host checks are configured for this project."
+          : undefined;
     return el(
       "div",
       { class: "permissions" },
@@ -2226,6 +2232,16 @@ export function createDesktopUI(host: DesktopHost) {
         },
         !description?.capabilities.execute,
       ),
+      setupReason
+        ? el(
+            "div",
+            { class: "host-checks" },
+            el("p", { class: "muted" }, setupReason),
+            host.marsMenu
+              ? button("Set Up Verification…", () => act("setup-verification"))
+              : null,
+          )
+        : null,
       approvals.execute && checks.length
         ? el(
             "div",

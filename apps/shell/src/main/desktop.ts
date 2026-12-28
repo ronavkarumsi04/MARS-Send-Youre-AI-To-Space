@@ -57,6 +57,7 @@ import {
 import {
   attachProjectDependencies,
   detectProjectDependencies,
+  detectProjectVerification,
   findInstalledDependencies,
   hasInstalledDependencies,
   installProjectDependencies,
@@ -446,9 +447,13 @@ export async function createDesktop(
         await downloadSandbox(project, VERIFICATION_IMAGES);
         return;
       }
-      const current = await projectChecksFile(projectVerificationRoot, project);
-      const depProposal = await detectProjectDependencies(project);
+      const [current, depProposal, detected] = await Promise.all([
+        projectChecksFile(projectVerificationRoot, project),
+        detectProjectDependencies(project),
+        detectProjectVerification(project),
+      ]);
       if (source !== project || closing || window.isDestroyed()) return;
+      let offerDetection = !current;
       if (current) {
         const hasDeps =
           depProposal?.dependencies.declared === true &&
@@ -467,6 +472,9 @@ export async function createDesktop(
           ? buttons.push(
               hasDeps ? "Reinstall Dependencies" : "Install Dependencies",
             ) - 1
+          : -1;
+        const detectIndex = detected?.checks.length
+          ? buttons.push("Detect Project Checks…") - 1
           : -1;
         const answer = await dialog.showMessageBox(window, {
           type: "question",
@@ -501,23 +509,48 @@ export async function createDesktop(
           await setupProjectDependencies(project, depProposal, { force: true });
           return;
         }
-        if (answer.response !== 3) return;
+        offerDetection = answer.response === detectIndex;
+        if (!offerDetection && answer.response !== 3) return;
       }
-      const file = await dialog.showOpenDialog(window, {
-        title: "Import host checks from outside the project",
-        filters: [{ name: "Host checks", extensions: ["json"] }],
-        properties: ["openFile"],
-      });
-      if (
-        source !== project ||
-        closing ||
-        window.isDestroyed() ||
-        file.canceled ||
-        !file.filePaths[0]
-      )
-        return;
-      const proposal = await readProjectChecks(project, file.filePaths[0]);
+      let proposal: Awaited<ReturnType<typeof readProjectChecks>> | undefined;
+      if (offerDetection && detected?.checks.length) {
+        const { label, sandboxSupported } = detected.environment;
+        const answer = await dialog.showMessageBox(window, {
+          type: "question",
+          message: "How would you like to set up host checks?",
+          detail: sandboxSupported
+            ? project
+            : `${project}\n\nThe bundled Bun sandbox does not support ${label}. Detected checks require a compatible toolchain in the sandbox.`,
+          buttons: [
+            "Cancel",
+            `Use Detected Checks (${label})`,
+            "Import Host Checks JSON…",
+          ],
+          defaultId: 0,
+          cancelId: 0,
+        });
+        if (source !== project || closing || window.isDestroyed()) return;
+        if (answer.response === 1) proposal = detected;
+        else if (answer.response !== 2) return;
+      }
+      if (!proposal) {
+        const file = await dialog.showOpenDialog(window, {
+          title: "Import host checks from outside the project",
+          filters: [{ name: "Host checks", extensions: ["json"] }],
+          properties: ["openFile"],
+        });
+        if (
+          source !== project ||
+          closing ||
+          window.isDestroyed() ||
+          file.canceled ||
+          !file.filePaths[0]
+        )
+          return;
+        proposal = await readProjectChecks(project, file.filePaths[0]);
+      }
       if (source !== project || closing || window.isDestroyed()) return;
+      const approvedProposal = proposal;
       const selected = new Set<string>();
       const dependencyNote = depProposal?.dependencies.declared
         ? `Checks run in Docker, offline. MARS can install ${depProposal.dependencies.count} declared package${depProposal.dependencies.count === 1 ? "" : "s"} into an isolated read-only mount after sandbox setup.`
@@ -554,7 +587,7 @@ export async function createDesktop(
             saveProjectChecks(
               projectVerificationRoot,
               project,
-              proposal,
+              approvedProposal,
               selected,
               existingDeps ? { dependencies: existingDeps } : {},
             ),

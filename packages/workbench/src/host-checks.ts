@@ -219,7 +219,19 @@ export async function resolveHostCheck(
       return { target: entry.path, source };
     }),
   );
-  const digest = sha256(
+  return {
+    definition,
+    sha256: hostCheckDigest(definition, overlay),
+    overlay,
+    readonlyMounts,
+  };
+}
+
+export function hostCheckDigest(
+  definition: HostCheckDefinition,
+  overlay: ResolvedHostCheck["overlay"],
+): string {
+  return sha256(
     JSON.stringify({
       id: definition.id,
       argv: definition.argv,
@@ -241,7 +253,6 @@ export async function resolveHostCheck(
         : {}),
     }),
   );
-  return { definition, sha256: digest, overlay, readonlyMounts };
 }
 
 /** True when `path` is one the check owns: protected, readonly-mounted, or excluded from the copy. */

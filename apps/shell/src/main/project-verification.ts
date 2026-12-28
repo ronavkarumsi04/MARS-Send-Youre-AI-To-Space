@@ -18,7 +18,10 @@ import {
   resolveForSafety,
 } from "@mars/contracts/path-containment";
 import {
+  HostCheckDefinitionSchema,
+  hostCheckDigest,
   loadHostChecks,
+  type ResolvedHostCheck,
   resolveHostCheck,
 } from "../../../../packages/workbench/src/host-checks";
 import { projectRootIdentity } from "../runtime/project-root";
@@ -76,6 +79,25 @@ export interface ProjectDependenciesProposal {
   identity: string;
   packageJson: Buffer;
   dependencies: ProjectDependenciesInfo;
+}
+
+interface DetectedCommand {
+  id: string;
+  category: "test" | "lint" | "build";
+  label: string;
+  argv: string[];
+  sourceScript?: string;
+}
+
+export interface ProjectVerificationProposal {
+  identity: string;
+  environment: {
+    runtime: "bun" | "node" | "pnpm" | "yarn" | "python" | "rust" | "go";
+    label: string;
+    sandboxSupported: boolean;
+  };
+  checks: ResolvedHostCheck[];
+  commands: DetectedCommand[];
 }
 
 export interface InstalledProjectDependencies {
@@ -137,6 +159,144 @@ async function readRegularFile(path: string, limit: number): Promise<Buffer> {
 
 async function readPackage(source: string): Promise<Buffer> {
   return readRegularFile(join(source, "package.json"), manifestLimit);
+}
+
+export async function detectProjectVerification(
+  source: string,
+): Promise<ProjectVerificationProposal | null> {
+  const identity = projectRootIdentity(source);
+  if (!identity) return null;
+  const read = (name: string, limit = manifestLimit) =>
+    readRegularFile(join(source, name), limit).catch(() => undefined);
+  const commands: DetectedCommand[] = [];
+  const add = (
+    category: DetectedCommand["category"],
+    argv: string[],
+    sourceScript?: string,
+  ) => {
+    const action = { test: "tests", lint: "lint", build: "build" }[category];
+    commands.push({
+      id: `detected-${category}`,
+      category,
+      label: `Run ${action} (${argv.join(" ")})`,
+      argv,
+      ...(sourceScript ? { sourceScript } : {}),
+    });
+  };
+  const proposal = (
+    environment: ProjectVerificationProposal["environment"],
+    manifest?: { path: string; bytes: Buffer },
+  ): ProjectVerificationProposal | null => {
+    if (projectRootIdentity(source) !== identity) return null;
+    const checks = commands.map(({ id, label, argv }) => {
+      const path = manifest?.path;
+      const overlay = manifest
+        ? [{ path: manifest.path, data: new Uint8Array(manifest.bytes) }]
+        : [];
+      const definition = HostCheckDefinitionSchema.parse({
+        id,
+        label,
+        argv,
+        protected_files: path ? [{ path, source: path }] : [],
+      });
+      return {
+        definition,
+        overlay,
+        readonlyMounts: [],
+        sha256: hostCheckDigest(definition, overlay),
+      };
+    });
+    return { identity, environment, checks, commands };
+  };
+
+  const packageJson = await read("package.json");
+  if (packageJson) {
+    let manifest: unknown;
+    try {
+      manifest = JSON.parse(packageJson.toString("utf8"));
+    } catch {
+      manifest = null;
+    }
+    if (manifest && typeof manifest === "object" && !Array.isArray(manifest)) {
+      const scripts = Object.getOwnPropertyDescriptor(
+        manifest,
+        "scripts",
+      )?.value;
+      if (scripts && typeof scripts === "object" && !Array.isArray(scripts)) {
+        const script = (...names: string[]) =>
+          names.find((name) => {
+            const value = Object.getOwnPropertyDescriptor(scripts, name)?.value;
+            return typeof value === "string" && value.trim().length > 0;
+          });
+        const test = script("test", "test:unit");
+        const lint = script("lint", "typecheck", "check");
+        const build = script("build");
+        if (test) add("test", ["bun", "run", test], test);
+        if (lint) add("lint", ["bun", "run", lint], lint);
+        if (build) add("build", ["bun", "run", build], build);
+      }
+      const lockfiles = [
+        ["bun.lock", "bun", "Bun"],
+        ["bun.lockb", "bun", "Bun"],
+        ["pnpm-lock.yaml", "pnpm", "pnpm"],
+        ["yarn.lock", "yarn", "Yarn"],
+      ] as const;
+      for (const [name, runtime, label] of lockfiles) {
+        if (await read(name, lockfileLimit))
+          return proposal(
+            { runtime, label, sandboxSupported: true },
+            { path: "package.json", bytes: packageJson },
+          );
+      }
+      return proposal(
+        { runtime: "node", label: "Node.js", sandboxSupported: true },
+        { path: "package.json", bytes: packageJson },
+      );
+    }
+  }
+
+  const pyproject = await read("pyproject.toml");
+  if (
+    pyproject ||
+    (await read("pytest.ini")) ||
+    (await read("setup.py")) ||
+    (await read("requirements.txt"))
+  ) {
+    add("test", ["pytest"]);
+    if (pyproject) {
+      const config = pyproject.toString("utf8").replace(/#[^\r\n]*/g, "");
+      if (/(?:^|[^-\w])ruff(?:$|[^-\w])/m.test(config))
+        add("lint", ["ruff", "check", "."]);
+      if (/^[ \t]*\[build-system\][ \t]*\r?$/m.test(config))
+        add("build", ["python3", "-m", "build"]);
+    }
+    return proposal(
+      { runtime: "python", label: "Python", sandboxSupported: false },
+      pyproject ? { path: "pyproject.toml", bytes: pyproject } : undefined,
+    );
+  }
+
+  const cargo = await read("Cargo.toml");
+  if (cargo) {
+    add("test", ["cargo", "test"]);
+    add("lint", ["cargo", "clippy", "--all-targets"]);
+    add("build", ["cargo", "build"]);
+    return proposal(
+      { runtime: "rust", label: "Rust", sandboxSupported: false },
+      { path: "Cargo.toml", bytes: cargo },
+    );
+  }
+  const go = await read("go.mod");
+  if (go) {
+    add("test", ["go", "test", "./..."]);
+    add("lint", ["go", "vet", "./..."]);
+    add("build", ["go", "build", "./..."]);
+    return proposal(
+      { runtime: "go", label: "Go", sandboxSupported: false },
+      { path: "go.mod", bytes: go },
+    );
+  }
+  return null;
 }
 
 async function detectLockfile(

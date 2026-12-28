@@ -364,9 +364,11 @@ export async function createWorkbenchService(
   const root = await canonicalPath(resolve(options.stateRoot));
   if (contains(source, root) || contains(root, source))
     throw new WorkbenchError("forbidden");
-  const checks = options.checksFile
-    ? await loadHostChecks(options.checksFile, options.sourceRoot)
-    : [];
+  const { checksFile, sourceRoot } = options;
+  const loadCurrentChecks = checksFile
+    ? () => loadHostChecks(checksFile, sourceRoot)
+    : undefined;
+  const checks = await loadCurrentChecks?.();
   if (!(await ensurePrivateStateDirectory(root)))
     throw new WorkbenchError("forbidden");
   const memoryRoot = await privateSubdirectory(root, "memory");
@@ -758,7 +760,8 @@ export async function createWorkbenchService(
               provider.collect(context, ref, { requireCurrentRevision: true }),
           }
         : {}),
-      ...(checks.length ? { checks } : {}),
+      ...(checks?.length ? { checks } : {}),
+      ...(loadCurrentChecks ? { loadCurrentChecks } : {}),
       ...(sandbox && options.image ? { image: options.image } : {}),
       ...(providerStatus ? { providerStatus } : {}),
       ...(options.vaultDir
