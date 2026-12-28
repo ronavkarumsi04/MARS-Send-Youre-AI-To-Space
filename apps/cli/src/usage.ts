@@ -172,6 +172,20 @@ export const LEARNING_BENCH_USAGE = [
   "       mars bench learning --print-suite-pin --repo CHECKOUT --suite FILE",
 ].join("\n");
 
+export const MARS_BENCH_TASKS_USAGE = [
+  "Usage: mars bench tasks <list|add|match|dedup|validate> --store FILE [options]",
+  "  list      [--split development|validation|final] [--status pending|approved|archived] [--language LANG] [--framework NAME]",
+  "  add       --task FILE [--approve] [--approved-by ACTOR]",
+  "  match     --skill SKILL.md [--skill-name NAME] [--evidence ID,ID] [--split validation|final] [--min-tasks N] [--max-tasks N]",
+  "  dedup     [--threshold F]",
+  "  validate  verify cross-split isolation and print repository digest",
+].join("\n");
+
+export const MARS_BENCH_USAGE = [
+  "Usage: mars bench mars-bench --offline --out DIR [--experiments A,B,C,D,E,F,G,H,I] [--seed TEXT] [--repeats N] [--store FILE] [--split validation|final]",
+  "  Run controlled OVAL subsystem ablation experiments (A-I) across multiple repositories with matched models, budgets, CIs, and contamination guards.",
+].join("\n");
+
 export const BENCH_USAGE = [
   "Usage: mars bench edit-formats (--offline [--profile small-model|oracle|patch-fluent|patch-hostile] | --live --model ID --max-usd N)",
   "         --out DIR [--arms mars:hashline,mars:replace,mars:apply_patch,omp-stock] [--repeats 3] [--suite DIR] [--repository NAME]",
@@ -185,6 +199,10 @@ export const BENCH_USAGE = [
   "  refused without --max-usd; the run is refused up front unless trials x per-task USD fits under it.",
   "",
   LEARNING_BENCH_USAGE,
+  "",
+  MARS_BENCH_TASKS_USAGE,
+  "",
+  MARS_BENCH_USAGE,
 ].join("\n");
 
 export const VLLM_SERVE_USAGE = [

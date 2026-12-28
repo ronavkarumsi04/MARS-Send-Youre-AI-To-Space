@@ -8,6 +8,7 @@ import { z } from "zod";
 import { parseArgs } from "./cli-args";
 import { CliUsageError } from "./cli-errors";
 import { runLearningBench } from "./learning-bench";
+import { runBenchTasks, runMarsBenchCli } from "./mars-bench";
 
 import { BENCH_USAGE } from "./usage";
 export { BENCH_USAGE };
@@ -80,6 +81,8 @@ export async function runBench(
   } = {},
 ): Promise<void> {
   if (args[0] === "learning") return runLearningBench(args.slice(1), out, io);
+  if (args[0] === "tasks") return runBenchTasks(args.slice(1), out);
+  if (args[0] === "mars-bench") return runMarsBenchCli(args.slice(1), out);
   const env = io.env ?? process.env;
   const { values, positionals } = parseArgs({
     args,

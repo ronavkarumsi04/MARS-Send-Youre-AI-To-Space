@@ -231,6 +231,16 @@ exports[`mars bench help is side-effect free 1`] = `
 Usage: mars bench learning --offline --out DIR [--seed TEXT] [--repo CHECKOUT] [--suite FILE]
        mars bench learning --live --out DIR --repo CHECKOUT --suite FILE --plan FILE (--training-lineage FILE | --vendor-provenance FILE) [--resume]
        mars bench learning --print-suite-pin --repo CHECKOUT --suite FILE
+
+Usage: mars bench tasks <list|add|match|dedup|validate> --store FILE [options]
+  list      [--split development|validation|final] [--status pending|approved|archived] [--language LANG] [--framework NAME]
+  add       --task FILE [--approve] [--approved-by ACTOR]
+  match     --skill SKILL.md [--skill-name NAME] [--evidence ID,ID] [--split validation|final] [--min-tasks N] [--max-tasks N]
+  dedup     [--threshold F]
+  validate  verify cross-split isolation and print repository digest
+
+Usage: mars bench mars-bench --offline --out DIR [--experiments A,B,C,D,E,F,G,H,I] [--seed TEXT] [--repeats N] [--store FILE] [--split validation|final]
+  Run controlled OVAL subsystem ablation experiments (A-I) across multiple repositories with matched models, budgets, CIs, and contamination guards.
 "
 `;
 
