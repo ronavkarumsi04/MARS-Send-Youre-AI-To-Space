@@ -155,7 +155,7 @@ export function parseDesktopData(raw: string | null): DesktopData {
 
 export function taskPrompt(bot: Bot, request: string): string {
   return bot.instructions.trim()
-    ? `Bot instructions:\n${bot.instructions.trim()}\n\nRequest:\n${request.trim()}`
+    ? `Rover instructions:\n${bot.instructions.trim()}\n\nRequest:\n${request.trim()}`
     : request.trim();
 }
 

@@ -106,7 +106,7 @@ test("task Refresh keeps keyboard focus while a separate offline banner offers R
     },
   );
   await ctl.load();
-  button(doc, "Sessions").click();
+  button(doc, "Outposts").click();
   online = false;
   const refresh = button(doc, "Refresh");
   refresh.focus();

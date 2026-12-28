@@ -1,4 +1,4 @@
-[1m[34mMARS[39m[22m  ·  mars-fixture  ·  task-fixture  ·  completed  ·  [90mread-only session[39m                                                                                                                              
+[1m[34mMARS[39m[22m  ·  mars-fixture  ·  task-fixture  ·  completed  ·  [90mread-only outpost[39m                                                                                                                              
 [30m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[39m
 [34m╭─ Knowledge graph · read only ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮[39m
 [34m│[39m [90mstate[39m          [31mfailed[39m                                                                                                                                                                                [34m│[39m
@@ -46,5 +46,5 @@
                                                                                                                                                                                                         
                                                                                                                                                                                                         
 [30m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[39m
-[34m❯[39m [90mread-only session · type / for commands · start, steer and cancel are not in this client yet[39m                                                                                                          
-[34mread-only session[39m  model [32mfree[39m  [37mtokens 41.2k in  ·  6.1k out[39m  [93mcost $0.00 / $0.50[39m  [34mchildren 1[39m  verify [32m✔1[39m [31m✘1[39m  ·  Verification failed  [97mmars-fixture[39m                                                         
+[34m❯[39m [90mread-only outpost · type / for commands · start, steer and cancel are not in this client yet[39m                                                                                                          
+[34mread-only outpost[39m  model [32mfree[39m  [37mtokens 41.2k in  ·  6.1k out[39m  [93mcost $0.00 / $0.50[39m  [34mdrones 1[39m  verify [32m✔1[39m [31m✘1[39m  ·  Verification failed  [97mmars-fixture[39m                                                           

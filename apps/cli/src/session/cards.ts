@@ -286,7 +286,7 @@ export function renderEntry(entry: Entry, ctx: CardContext): string[] {
           g.running,
         ),
         [
-          p.bold(sanitize(entry.label)),
+          p.bold(`Drone: ${sanitize(entry.label)}`),
           entry.status,
           entry.tool_calls !== null ? `${entry.tool_calls} tool calls` : null,
           entry.model ? sanitize(entry.model) : null,

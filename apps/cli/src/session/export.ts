@@ -21,7 +21,7 @@ export function exportMarkdown(
     spinnerFrame: 0,
   };
   const parts = [
-    `# MARS session · ${title}`,
+    `# MARS outpost · ${title}`,
     "",
     "Exported from the read-only `mars session` projection. Model output is untrusted text.",
     "",

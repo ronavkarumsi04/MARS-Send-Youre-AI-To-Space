@@ -560,7 +560,7 @@ test.skipIf(!PACKAGED_ELECTRON || process.platform !== "linux")(
         "workspace mods to open",
       );
       await cdp.evaluate(
-        "document.querySelector('.rail [aria-label=Sessions]').click()",
+        "document.querySelector('.rail [aria-label=Outposts]').click()",
       );
       await waitForCondition(
         cdp,
@@ -572,7 +572,7 @@ test.skipIf(!PACKAGED_ELECTRON || process.platform !== "linux")(
       );
       await waitForCondition(
         cdp,
-        "document.querySelector('.knowledge-main')?.textContent.includes('No sessions yet')",
+        "document.querySelector('.knowledge-main')?.textContent.includes('No outposts yet')",
         "knowledge to stay empty without a session",
       );
       await cdp.evaluate(
@@ -584,7 +584,7 @@ test.skipIf(!PACKAGED_ELECTRON || process.platform !== "linux")(
         "disconnected Team Chat to stay empty",
       );
       await cdp.evaluate(
-        "document.querySelector('.rail [aria-label=\"New session\"]').click()",
+        "document.querySelector('.rail [aria-label=\"New outpost\"]').click()",
       );
       await waitForCondition(
         cdp,
@@ -610,7 +610,7 @@ test.skipIf(!PACKAGED_ELECTRON || process.platform !== "linux")(
             actionOffset: Math.round(Math.abs(center('.welcome-setup') - center('.sample-link'))),
           };
         })()`),
-      ).toEqual({ highlighted: ["New session"], actionOffset: 0 });
+      ).toEqual({ highlighted: ["New outpost"], actionOffset: 0 });
       await cdp.send("Emulation.setDeviceMetricsOverride", {
         width: 360,
         height: 800,
@@ -1047,7 +1047,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
 
       // Existing host verification and safe literal transcript rendering survive the rebuild.
       await open("fixture-completed-verified");
-      await click("Toggle session details");
+      await click("Toggle outpost details");
       await waitForCondition(
         cdp,
         "document.querySelector('.task-artifacts')?.textContent.includes('artifact-invalid-utf8')",
@@ -1175,7 +1175,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
           "document.querySelectorAll('.permissions input:checked').length",
         ),
       ).toBe(1);
-      await click("Start session");
+      await click("Start outpost");
       await waitForCondition(
         cdp,
         "!!document.querySelector('.steer-input')",
@@ -1190,7 +1190,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
         "document.body.textContent.includes('Direction sent to your agent.')",
         "steering confirmation",
       );
-      await click("Cancel session");
+      await click("Cancel outpost");
       await waitForCondition(
         cdp,
         "document.querySelector('.task-title .status-pill')?.textContent === 'cancelled'",
@@ -1199,7 +1199,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
 
       // The rail action must start a fresh session rather than reopen the selected task.
       await cdp.evaluate(
-        "document.querySelector('.rail [aria-label=\"New session\"]').click()",
+        "document.querySelector('.rail [aria-label=\"New outpost\"]').click()",
       );
       await waitForCondition(
         cdp,
@@ -1222,7 +1222,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
         "document.documentElement && !document.documentElement.dataset.beforeReload && document.querySelectorAll('[data-session-id]').length >= 6 && document.body?.textContent.includes('Audit Xvfb <script>xss()</script>')",
         "persisted draft plus native sessions",
       );
-      await click("Sessions");
+      await click("Outposts");
       expect(
         await cdp.evaluate(
           "!!document.querySelector('[aria-label=\"Remove local copy\"]')",
@@ -1308,7 +1308,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
       cdp = await CdpClient.connect(await waitForPageTarget(port));
       await waitForCondition(cdp, "!!window.marsUITest", "test renderer");
       await cdp.evaluate("window.marsUITest.ready");
-      const compare = `[...document.querySelectorAll('.bot-row')].find(b=>b.textContent.includes('My Sessions')).click();
+      const compare = `[...document.querySelectorAll('.bot-row')].find(b=>b.textContent.includes('My Outposts')).click();
         document.querySelector('.comparison-search button').focus();
         document.querySelector('.comparison-search button').click()`;
       await cdp.evaluate(compare);
@@ -1473,7 +1473,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
         ),
       ).toBe(true);
       await cdp.evaluate(
-        "document.querySelector('.rail [aria-label=\"New session\"]').click()",
+        "document.querySelector('.rail [aria-label=\"New outpost\"]').click()",
       );
       await cdp.evaluate(
         `(()=>{const i=document.querySelector('.composer-input');i.value='Keep this unsaved prompt';i.dispatchEvent(new Event('input',{bubbles:true}));window.marsUITest.changeProject('first-project');})()`,
@@ -1798,7 +1798,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
       await cdp.evaluate("window.marsUITest.setReviewStatus('running')");
       await waitForCondition(
         cdp,
-        "document.querySelector('.detail-body')?.textContent.includes('The session is still running')",
+        "document.querySelector('.detail-body')?.textContent.includes('The outpost is still running')",
         "review withheld while the task is running",
       );
       await cdp.evaluate("window.marsUITest.setReviewStatus('completed')");
@@ -1910,7 +1910,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
       );
       expect(
         await cdp.evaluate(
-          "Array.from(document.querySelectorAll('button')).find(b=>b.textContent.includes('Start session')).disabled",
+          "Array.from(document.querySelectorAll('button')).find(b=>b.textContent.includes('Start outpost')).disabled",
         ),
       ).toBe(true);
       await cdp.evaluate(
@@ -1938,7 +1938,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
       );
       expect(
         await cdp.evaluate(
-          "Array.from(document.querySelectorAll('button')).find(b=>b.textContent.includes('Start session')).disabled",
+          "Array.from(document.querySelectorAll('button')).find(b=>b.textContent.includes('Start outpost')).disabled",
         ),
       ).toBe(true);
       expect(
@@ -1949,7 +1949,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
       );
       expect(
         await cdp.evaluate(
-          "Array.from(document.querySelectorAll('button')).find(b=>b.textContent.includes('Start session')).disabled",
+          "Array.from(document.querySelectorAll('button')).find(b=>b.textContent.includes('Start outpost')).disabled",
         ),
       ).toBe(false);
       await cdp.evaluate("window.marsUITest.setPaidOutputRate(30)");
@@ -1965,11 +1965,11 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
       ).toBe(false);
       expect(
         await cdp.evaluate(
-          "Array.from(document.querySelectorAll('button')).find(b=>b.textContent.includes('Start session')).disabled",
+          "Array.from(document.querySelectorAll('button')).find(b=>b.textContent.includes('Start outpost')).disabled",
         ),
       ).toBe(true);
       await cdp.evaluate(
-        "(()=>{const i=document.querySelector('.model-launch .check-label input');i.checked=true;i.dispatchEvent(new Event('change',{bubbles:true}));Array.from(document.querySelectorAll('button')).find(b=>b.textContent.includes('Start session')).click();})()",
+        "(()=>{const i=document.querySelector('.model-launch .check-label input');i.checked=true;i.dispatchEvent(new Event('change',{bubbles:true}));Array.from(document.querySelectorAll('button')).find(b=>b.textContent.includes('Start outpost')).click();})()",
       );
       await waitForCondition(
         cdp,
@@ -1991,7 +1991,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
       });
 
       await cdp.evaluate(
-        "document.querySelector('[aria-label=\"New session\"]').click()",
+        "document.querySelector('[aria-label=\"New outpost\"]').click()",
       );
       expect(
         await cdp.evaluate(
@@ -2021,7 +2021,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
         "legacy task list fallback after an unavailable metadata response",
       );
       await cdp.evaluate(
-        "document.querySelector('[aria-label=\"New session\"]').click()",
+        "document.querySelector('[aria-label=\"New outpost\"]').click()",
       );
       await cdp.evaluate(
         "(()=>{const s=document.querySelector('[data-model-choice]');s.value='paid';s.dispatchEvent(new Event('change',{bubbles:true}));})()",
@@ -2108,11 +2108,11 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
         "folder rename and icon",
       );
       await cdp.evaluate(
-        `[...document.querySelectorAll('.page-content button')].find(b=>b.textContent.includes('New bot session')).click()`,
+        `[...document.querySelectorAll('.page-content button')].find(b=>b.textContent.includes('New rover outpost')).click()`,
       );
       await waitForCondition(
         cdp,
-        `!!document.querySelector('[aria-label="Session model"]')`,
+        `!!document.querySelector('[aria-label="Outpost model"]')`,
         "bot launch catalogs",
       );
       expect(
@@ -2124,7 +2124,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
         await cdp.evaluate(
           "document.querySelector('.parent-skills').textContent",
         ),
-      ).toContain("All skills from parent bot");
+      ).toContain("All skills from parent rover");
       await captureBotView("bot-session-composer");
       expect(
         await cdp.evaluate(`(()=>{
@@ -2137,12 +2137,12 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
         })()`),
       ).toEqual([true, true]);
       await cdp.evaluate(`(()=>{
-        document.querySelector('[aria-label="Session title"]').value='Launch from catalog';
-        document.querySelector('[aria-label="Session prompt"]').value='Check the telemetry.';
+        document.querySelector('[aria-label="Outpost title"]').value='Launch from catalog';
+        document.querySelector('[aria-label="Outpost prompt"]').value='Check the telemetry.';
         document.querySelector('.parent-skills input').click();
         [...document.querySelectorAll('[role=dialog] label')].find(l=>l.textContent==='Edit files').querySelector('input').click();
-        const model=document.querySelector('[aria-label="Session model"]');model.value='host-paid-model';model.dispatchEvent(new Event('change'));
-        document.querySelector('[aria-label="Session folder"]').value='fixture-orbit';
+        const model=document.querySelector('[aria-label="Outpost model"]');model.value='host-paid-model';model.dispatchEvent(new Event('change'));
+        document.querySelector('[aria-label="Outpost folder"]').value='fixture-orbit';
         [...document.querySelectorAll('[role=dialog] button')].find(b=>b.textContent==='Create and start').click();
       })()`);
       await waitForCondition(
@@ -2179,7 +2179,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
           output_per_million_usd: 15,
         },
       });
-      await cdp.evaluate(`document.querySelector('.rail [aria-label="Sessions"]').click();
+      await cdp.evaluate(`document.querySelector('.rail [aria-label="Outposts"]').click();
         const s=document.querySelector('[aria-label="Move Launch from catalog to folder"]');s.value='fixture-launch';s.dispatchEvent(new Event('change'))`);
       await waitForCondition(
         cdp,
@@ -2215,7 +2215,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
       expect(dashboard).toContain("orbit-planning");
       expect(dashboard).not.toContain("Existing chat");
       await cdp.evaluate(
-        `const botFilter=document.querySelector('[aria-label="Filter dashboard by bot"]');botFilter.value='mission-control';botFilter.dispatchEvent(new Event('change'))`,
+        `const botFilter=document.querySelector('[aria-label="Filter dashboard by rover"]');botFilter.value='mission-control';botFilter.dispatchEvent(new Event('change'))`,
       );
       expect(
         await cdp.evaluate(
@@ -2239,7 +2239,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
         ),
       ).not.toContain("Launch from catalog");
       await cdp.evaluate(
-        `[...document.querySelectorAll('.bot-row')].find(b=>b.textContent.includes('My Sessions')).click()`,
+        `[...document.querySelectorAll('.bot-row')].find(b=>b.textContent.includes('My Outposts')).click()`,
       );
       expect(
         await cdp.evaluate(
@@ -2254,7 +2254,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
       const missionDesktop = cdp;
       const openMissionSession = async () => {
         const mission = `[...document.querySelectorAll('.bot-row')].find(b=>b.textContent.includes('Mission Control'))`;
-        const launch = `[...document.querySelectorAll('.page-content button')].find(b=>b.textContent.includes('New bot session'))`;
+        const launch = `[...document.querySelectorAll('.page-content button')].find(b=>b.textContent.includes('New rover outpost'))`;
         await waitForCondition(
           missionDesktop,
           `!!${mission}`,
@@ -2296,8 +2296,8 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
           return [fresh, check.matches(':disabled')];
         })()`),
       ).toEqual([true, true]);
-      await cdp.evaluate(`document.querySelector('[aria-label="Session title"]').value='Automatic skills';
-        document.querySelector('[aria-label="Session prompt"]').value='Review telemetry.';
+      await cdp.evaluate(`document.querySelector('[aria-label="Outpost title"]').value='Automatic skills';
+        document.querySelector('[aria-label="Outpost prompt"]').value='Review telemetry.';
         [...document.querySelectorAll('[role=dialog] button')].find(b=>b.textContent==='Create and start').click()`);
       await waitForCondition(
         cdp,
@@ -2314,7 +2314,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
         required_checks: [],
       });
       await cdp.evaluate(
-        `document.querySelector('[aria-label="Bots"]').click()`,
+        `document.querySelector('[aria-label="Rovers"]').click()`,
       );
       expect(
         await cdp.evaluate(`[...document.querySelectorAll('.bot-card-footer button')].every(
@@ -2344,7 +2344,7 @@ test.skipIf(!CAN_RUN_ELECTRON_XVFB)(
         all.click();
         return [all.disabled, all.checked, all.parentElement.textContent, document.querySelectorAll('.skill-options input:checked').length];
       })()`),
-      ).toEqual([true, false, "All skills from parent bot (0)", 0]);
+      ).toEqual([true, false, "All skills from parent rover (0)", 0]);
     } finally {
       cdp?.close();
       stopXvfb(child);

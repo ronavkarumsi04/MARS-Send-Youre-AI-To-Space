@@ -676,7 +676,7 @@ test("agent hierarchy uses only supplied context, preserves nested roles, and to
     (el) => el.getAttribute("data-agent-id") === "head",
   )[0];
   expect(head?.textContent).toContain("security specialist");
-  expect(head?.textContent).toContain("reviewer · Subagent · cancelled");
+  expect(head?.textContent).toContain("reviewer · Drone · cancelled");
   expect(tree.textContent).not.toContain("No agents yet");
   const cyclic = renderTeamAgents(doc, [
     { id: "a", role: "worker", parent_id: "b" },

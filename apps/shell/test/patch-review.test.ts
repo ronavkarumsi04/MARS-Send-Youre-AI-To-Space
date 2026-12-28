@@ -311,7 +311,7 @@ test("an empty diff reports no edits without failing an answer-only session", as
   expect(
     (renderPatchReview(new MiniDocument(), review, "changes") as MiniElement)
       .textContent,
-  ).toContain("No file changes in this session.");
+  ).toContain("No file changes in this outpost.");
 });
 
 test("completion distinguishes a real diff from loading and unavailable evidence", async () => {

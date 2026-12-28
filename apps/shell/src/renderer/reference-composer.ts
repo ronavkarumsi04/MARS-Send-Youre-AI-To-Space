@@ -388,11 +388,7 @@ export function renderTeamAgents(
           doc,
           "small",
           { class: "muted" },
-          [
-            agent.role,
-            agent.parent_id ? "Subagent" : "Head agent",
-            agent.status,
-          ]
+          [agent.role, agent.parent_id ? "Drone" : "Head agent", agent.status]
             .filter(Boolean)
             .join(" · "),
         ),
@@ -423,7 +419,7 @@ export function renderTeamAgents(
           doc,
           "p",
           { class: "muted team-agent-empty" },
-          "No agents yet. Head agents, specialists, and subagents appear here when this task runs them.",
+          "No agents yet. Head agents, specialists, and drones appear here when this task runs them.",
         ),
   );
 }

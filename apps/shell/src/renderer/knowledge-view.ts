@@ -111,12 +111,12 @@ function selectTask(doc: ShellDocument, state: KnowledgeState): ShellElement {
     doc,
     "select",
     {
-      "aria-label": "Knowledge session",
+      "aria-label": "Knowledge outpost",
       "data-focus-key": "knowledge-session",
       disabled: state.tasks.length === 0,
     },
     ...(state.tasks.length === 0
-      ? [h(doc, "option", { value: "" }, "No sessions yet")]
+      ? [h(doc, "option", { value: "" }, "No outposts yet")]
       : []),
     ...state.tasks.map((task) =>
       h(
@@ -566,7 +566,7 @@ export function renderKnowledge(
       "p",
       { class: "source-note" },
       view.pendingTaskId
-        ? "Waiting for the selected session’s knowledge."
+        ? "Waiting for the selected outpost’s knowledge."
         : files !== undefined
           ? `Local ${languages.join(", ") || "code"} · ${files} ${files === 1 ? "file" : "files"}${graph?.truncated ? " · partial index" : ""} · Memory: ${memoryStatus}. Select a function to see callers${graph?.rename ? " or preview a rename" : ""}. Static references only. Re-index after workspace edits.`
           : `Code graph: ${map?.graph.state.replaceAll("_", " ") ?? "unavailable"} · Memory: ${memoryStatus}${map?.graph.truncated ? " · graph is bounded; search applies to loaded nodes" : ""}. This is a read-only view; a graph is not a memory writer.`,
@@ -575,7 +575,7 @@ export function renderKnowledge(
       ? h(doc, "p", { role: "alert" }, state.eventsError)
       : null,
     view.pendingTaskId
-      ? h(doc, "p", { role: "status" }, "Loading selected session…")
+      ? h(doc, "p", { role: "status" }, "Loading selected outpost…")
       : data.nodes.length
         ? h(
             doc,
@@ -608,8 +608,8 @@ export function renderKnowledge(
               "p",
               { class: "muted" },
               files !== undefined
-                ? `Re-index after adding a named ${graph?.rename ? "TypeScript, JavaScript, Python or Go" : "TypeScript"} function to this session’s workspace.`
-                : "Select a session launched with read access and saved memory, or ask MARS to build its code graph. Unbuilt and stale graphs are never replaced with sample nodes.",
+                ? `Re-index after adding a named ${graph?.rename ? "TypeScript, JavaScript, Python or Go" : "TypeScript"} function to this outpost’s workspace.`
+                : "Select an outpost launched with read access and saved memory, or ask MARS to build its code graph. Unbuilt and stale graphs are never replaced with sample nodes.",
             ),
           ),
   );

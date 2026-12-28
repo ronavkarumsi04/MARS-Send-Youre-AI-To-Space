@@ -25,7 +25,12 @@ import {
   ref,
 } from "./fixture";
 import type { measure } from "./perf";
-import { initialState, renderScreen, type SessionState } from "./screen";
+import {
+  initialState,
+  renderScreen,
+  type SessionState,
+  statusSegments,
+} from "./screen";
 
 const NOW = new Date("2026-11-04T12:00:00.000Z");
 const ANSI = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
@@ -248,6 +253,14 @@ describe("§2.11 read-only views over fixtures", () => {
 });
 
 describe("output-format agreement", () => {
+  test("the outpost status line labels delegated runs as drones", async () => {
+    const { state } = await session({}, { depth: "none" });
+    if (!state.projection) throw new Error("Missing transcript projection");
+    state.projection = { ...state.projection, children: 2 };
+    expect(statusSegments(state)).toContain("read-only outpost");
+    expect(statusSegments(state)).toContain("drones 2");
+  });
+
   test("the assistant card shows the same visible text as renderTerminal", async () => {
     const { state } = await session({}, { depth: "none" });
     const screen = plain(renderScreen(state, 120, 40).join("\n"));

@@ -9,7 +9,7 @@ exports[`root help and version use stdout 1`] = `
   models       List, configure and test model providers
   serve        Start a local workbench
   parallel     Compare model answers in isolated worktrees
-  session      View a workbench session in the terminal
+  session      View a workbench outpost in the terminal
   render       Render model output from a file or stdin
   commands     List or expand repository slash commands
   vault        Export, import or inspect a memory vault

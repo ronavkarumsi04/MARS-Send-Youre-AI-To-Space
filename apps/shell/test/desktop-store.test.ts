@@ -141,7 +141,7 @@ test("a bot's instructions travel with the actual request, without empty boilerp
   expect(taskPrompt(bot, "  Fix the bug  ")).toBe("Fix the bug");
   expect(
     taskPrompt({ ...bot, instructions: "Check tests" }, "Fix the bug"),
-  ).toBe("Bot instructions:\nCheck tests\n\nRequest:\nFix the bug");
+  ).toBe("Rover instructions:\nCheck tests\n\nRequest:\nFix the bug");
 });
 
 test("every appearance survives a saved-profile reload, including Mars", () => {

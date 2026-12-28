@@ -220,7 +220,7 @@ function renderEntry(doc: ShellDocument, entry: Entry): ShellElement {
           doc,
           "div",
           { class: "entry-header" },
-          h(doc, "strong", {}, `Subagent · ${entry.status}`),
+          h(doc, "strong", {}, `Drone · ${entry.status}`),
           entry.model || entry.tier
             ? h(
                 doc,

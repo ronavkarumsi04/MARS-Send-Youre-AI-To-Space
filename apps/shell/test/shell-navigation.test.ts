@@ -50,7 +50,7 @@ test("shell navigation preserves the chat draft and selects real session views",
       ),
     ).toHaveLength(0);
     key("nav-tasks")?.click();
-    expect(key("nav-tasks")?.textContent).toBe("Sessions");
+    expect(key("nav-tasks")?.textContent).toBe("Outposts");
     expect(doc.root.textContent).not.toContain("No project editor connected");
     key("nav-knowledge")?.click();
     expect(breadcrumb()).toContain("Knowledge");
