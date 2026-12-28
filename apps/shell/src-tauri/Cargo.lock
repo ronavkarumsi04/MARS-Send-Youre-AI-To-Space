@@ -2058,6 +2058,7 @@ name = "mars-shell-tauri"
 version = "0.0.5"
 dependencies = [
  "dunce",
+ "gtk",
  "keyring",
  "objc2",
  "open",

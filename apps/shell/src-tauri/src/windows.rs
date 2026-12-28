@@ -336,7 +336,8 @@ pub(crate) fn open_settings(primary: &WebviewWindow) -> tauri::Result<()> {
         .private_subdir(Path::new("settings-webview"))?;
     secondary_window(app, kind, directory)
         .title("MARS Model Settings")
-        .inner_size(760.0, 640.0)
+        .inner_size(680.0, 680.0)
+        .min_inner_size(560.0, 540.0)
         .parent(primary)?
         .initialization_script(ADAPTER)
         .build()?;

@@ -71,12 +71,25 @@ fn call(
     let (Some(message), Some(operation)) = (plan["message"].as_str(), plan.get("operation")) else {
         return Ok(json!("unavailable"));
     };
+    let (title, confirm) = if removing {
+        ("Remove project extension", "Remove from project")
+    } else if operation["action"] == "restore" {
+        ("Add verified extension", "Restore bundled instructions")
+    } else {
+        ("Add verified extension", "Add to project")
+    };
     let confirmation = app
         .dialog()
-        .message(message)
-        .title("Review project extension")
+        .message(format!(
+            "{message}\n\nProject: {}",
+            project.source.display()
+        ))
+        .title(title)
         .kind(MessageDialogKind::Info)
-        .buttons(MessageDialogButtons::OkCancel)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            confirm.into(),
+            "Cancel".into(),
+        ))
         .parent(window)
         .blocking_show();
     if !confirmation {

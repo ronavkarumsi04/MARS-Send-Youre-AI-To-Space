@@ -343,6 +343,38 @@ impl Settings {
     }
 }
 
+pub(crate) fn resolve_chat_provider<'a>(
+    configured: &'a [(Provider, String)],
+    preferred: &str,
+) -> Option<&'a (Provider, String)> {
+    configured
+        .iter()
+        .find(|(provider, _)| provider.id == preferred)
+        .or_else(|| configured.first())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chat_prefers_the_saved_provider_then_uses_configured_order() {
+        let configured = [
+            (BUILTINS[1].spec(), "first".into()),
+            (BUILTINS[2].spec(), "second".into()),
+        ];
+        assert_eq!(
+            resolve_chat_provider(&configured, &configured[1].0.id).map(|(_, key)| key.as_str()),
+            Some("second")
+        );
+        assert_eq!(
+            resolve_chat_provider(&configured, &BUILTINS[0].spec().id).map(|(_, key)| key.as_str()),
+            Some("first")
+        );
+        assert!(resolve_chat_provider(&[], DEFAULT_PROVIDER).is_none());
+    }
+}
+
 async fn change(window: &WebviewWindow, restart_workbench: bool) {
     let host = window.state::<DesktopHost>();
     host.model_generation

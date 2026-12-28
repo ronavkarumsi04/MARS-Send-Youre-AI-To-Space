@@ -156,16 +156,28 @@ async function call() {
     };
     const polling =
       request.action === "run" ? setInterval(checkStop, 25) : undefined;
+    const { gitApproval, ...ideRequest } = request;
+    let gitApprovalRequired: string | undefined;
     const ide = createIde({
       context: () => ({ root, signal: abort.signal }),
-      confirmCommand: async () => !abort.signal.aborted,
+      confirmCommand: async (_command, _label, approval) => {
+        if (approval && approval !== gitApproval) {
+          gitApprovalRequired = approval;
+          return false;
+        }
+        return !abort.signal.aborted;
+      },
       copy: (value) => {
         const commands =
           process.platform === "darwin"
             ? [["/usr/bin/pbcopy"]]
             : process.platform === "win32"
               ? [["clip.exe"]]
-              : [["wl-copy"], ["xclip", "-selection", "clipboard"]];
+              : [
+                  ["wl-copy"],
+                  ["xclip", "-selection", "clipboard"],
+                  ["xsel", "--clipboard", "--input"],
+                ];
         for (const command of commands) {
           try {
             if (
@@ -184,10 +196,11 @@ async function call() {
     });
     try {
       if (polling) checkStop();
-      return await ide.call({
-        ...request,
+      const result = await ide.call({
+        ...ideRequest,
         workspace: createHash("sha256").update(root).digest("hex"),
       });
+      return gitApprovalRequired ? { gitApprovalRequired } : result;
     } finally {
       clearInterval(polling);
       ide.dispose();
@@ -207,9 +220,13 @@ async function call() {
           kind,
           version,
           permissions,
-          description: status.expired.includes(id)
-            ? `Approval expired. ${description}`
-            : description,
+          description: status.paused?.includes(id)
+            ? `Paused for a security update. Choose Add to approve a protected copy. ${description}`
+            : status.expired.includes(id)
+              ? `Approval expired. Add again to renew. ${description}`
+              : status.conflicts.includes(id)
+                ? `Add again to review restoring customized instructions. ${description}`
+                : description,
           installed: status.installed.includes(id),
           removable: status.removable?.includes(id) ?? false,
         }),
@@ -220,8 +237,36 @@ async function call() {
     if (action.action === "remove") {
       const removal = status.removal;
       if (!removal || removal.id !== entry.id) return null;
+      const labels = (ids: string[]) =>
+        ids.map((id) => findExtension(id)?.name ?? id).join(", ");
+      const details =
+        entry.kind === "mcp"
+          ? [
+              "This project will lose access to the tool. Any current approval is revoked. The bundled server and approval history stay; other projects are unchanged.",
+            ]
+          : [
+              removal.archive.length
+                ? `Archive for new tasks: ${labels(removal.archive)}.`
+                : "",
+              ...(
+                ["shared", "customized", "pinned", "pre-existing"] as const
+              ).map((reason) => {
+                const keep = removal.keep.filter(
+                  (item) => item.reason === reason,
+                );
+                if (!keep.length) return "";
+                const explanation =
+                  reason === "shared"
+                    ? "also added separately or used by another kit"
+                    : reason;
+                return `Keep active (${explanation}): ${labels(keep.map((item) => item.name))}.`;
+              }),
+              "Skill history stays in this project. You can add the extension again.",
+            ];
       return {
-        message: `Remove ${entry.name} from this project?\n\nArchive: ${removal.archive.join(", ") || "none"}\nKeep: ${removal.keep.map(({ name, reason }) => `${name} (${reason})`).join(", ") || "none"}`,
+        message: [`Remove ${entry.name} from this project?`, ...details]
+          .filter(Boolean)
+          .join("\n\n"),
         operation: {
           action: "remove",
           id: entry.id,
@@ -239,12 +284,17 @@ async function call() {
       return null;
     if (status.conflicts.includes(entry.id) && !customized.length) return null;
     const message = [
-      `Add ${entry.name} to this project?`,
-      entry.description,
-      ...entry.permissions,
       customized.length
-        ? `Restore bundled versions of: ${customized.join(", ")}`
-        : "",
+        ? `Restore bundled instructions for ${entry.name}?`
+        : `Add ${entry.name} to this project?`,
+      entry.description,
+      `Bundled with MARS · v${entry.version}`,
+      ...entry.permissions,
+      entry.kind === "mcp"
+        ? "Approval lasts 30 days. Add again after expiry to renew."
+        : customized.length
+          ? `Only these customized instructions will be replaced with their bundled versions: ${customized.join(", ")}. Previous content stays in skill version history.`
+          : "Adding restores archived skills to the bundled version and keeps prior content in version history. Customized active skills require separate confirmation.",
     ]
       .filter(Boolean)
       .join("\n\n");

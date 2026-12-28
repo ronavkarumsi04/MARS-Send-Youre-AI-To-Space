@@ -9,6 +9,7 @@ use crate::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
+    collections::HashMap,
     io::{BufRead, BufReader, Read, Write},
     path::PathBuf,
     process::{Command, Stdio},
@@ -87,6 +88,7 @@ pub(crate) struct DesktopHost {
     pub account: crate::account::AccountState,
     pub cloud: crate::cloud::Cloud,
     pub ide_command: Mutex<crate::ide::CommandPhase>,
+    pub ide_git_approvals: Mutex<HashMap<PathBuf, String>>,
     pub resources: PathBuf,
     patch_busy: AtomicBool,
 }
@@ -116,6 +118,7 @@ impl DesktopHost {
             account,
             cloud,
             ide_command: Mutex::default(),
+            ide_git_approvals: Mutex::default(),
             resources,
             patch_busy: AtomicBool::new(false),
         }

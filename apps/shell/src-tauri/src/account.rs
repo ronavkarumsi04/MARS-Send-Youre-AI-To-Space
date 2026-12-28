@@ -84,6 +84,7 @@ pub(crate) fn open_login(
         let builder = secondary_window(app, kind, directory)
             .title("MARS · Local account")
             .inner_size(470.0, 650.0)
+            .min_inner_size(390.0, 490.0)
             .initialization_script(script);
         let builder = if let Some(parent) = parent {
             builder.parent(parent)?

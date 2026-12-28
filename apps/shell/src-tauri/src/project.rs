@@ -75,9 +75,26 @@ fn selection(profile: &TauriProfilePaths) -> PathBuf {
     profile.root().join("project.json")
 }
 
+fn demo_source(profile: &TauriProfilePaths) -> io::Result<PathBuf> {
+    let demo = profile.private_subdir(Path::new(DEMO))?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    match options.open(demo.join("README.md")) {
+        Ok(mut file) => file.write_all(b"# MARS demo project\n\nThis is a sample project you can give to the MARS agent. Try: summarize the README and suggest a next step.\n")?,
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error),
+    }
+    Ok(demo)
+}
+
 impl Project {
     pub(crate) fn initial(profile: &TauriProfilePaths) -> io::Result<Self> {
-        let demo = profile.private_subdir(Path::new(DEMO))?;
+        let demo = demo_source(profile)?;
         if let Ok(metadata) = fs::symlink_metadata(selection(profile)) {
             if metadata.is_file() && metadata.len() <= 64 * 1024 {
                 if let Ok(bytes) = fs::read(selection(profile)) {
@@ -166,10 +183,7 @@ fn switch(action: ProjectAction, window: &WebviewWindow) -> Result<(), ()> {
             };
             path.into_path().map_err(|_| ())?
         }
-        ProjectAction::Demo => host
-            .profile
-            .private_subdir(Path::new(DEMO))
-            .map_err(|_| ())?,
+        ProjectAction::Demo => demo_source(&host.profile).map_err(|_| ())?,
         ProjectAction::Example => {
             host.profile
                 .private_subdir(Path::new(EXAMPLE))
@@ -317,6 +331,22 @@ fn restart<T>(
 mod tests {
     use super::*;
     use crate::profile::TauriProfileConfig;
+
+    #[test]
+    fn demo_seeds_missing_readme_and_preserves_existing_contents() {
+        let temp = tempfile::tempdir().unwrap();
+        let profile = TauriProfileConfig::new(temp.path(), None, None)
+            .create()
+            .unwrap();
+        let readme = Project::initial(&profile).unwrap().source.join("README.md");
+        assert_eq!(
+            fs::read_to_string(&readme).unwrap(),
+            "# MARS demo project\n\nThis is a sample project you can give to the MARS agent. Try: summarize the README and suggest a next step.\n"
+        );
+        fs::write(&readme, "Custom instructions").unwrap();
+        demo_source(&profile).unwrap();
+        assert_eq!(fs::read_to_string(&readme).unwrap(), "Custom instructions");
+    }
 
     #[test]
     fn project_selection_is_persistent_and_workbench_state_is_isolated() {

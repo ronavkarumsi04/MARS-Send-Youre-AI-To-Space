@@ -69,7 +69,11 @@ type ProcessResult = {
 /** Local source-project access only; never accepts a root path from the renderer. */
 export function createIde(options: {
   context(): Context | undefined;
-  confirmCommand(command: string, label: string): Promise<boolean>;
+  confirmCommand(
+    command: string,
+    label: string,
+    gitApproval?: string,
+  ): Promise<boolean>;
   copy(text: string): void;
 }): IdeApi & { call(payload: unknown): Promise<IdeResult>; dispose(): void } {
   let running: { workspace: string; stop(): void } | undefined;
@@ -287,6 +291,7 @@ export function createIde(options: {
             (config.output.replace(/\0/g, "\n") ||
               "None configured in the parent repository."),
           basename(context.root),
+          approval,
         );
         context.assertCurrent();
         if (!accepted)

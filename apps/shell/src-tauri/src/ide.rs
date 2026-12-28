@@ -2,6 +2,7 @@ use crate::{
     authority::WindowKind,
     commands::{payload, permits, run_project_service, DesktopHost},
     history::valid_workspace,
+    project::Project,
 };
 use serde_json::{json, Value};
 use std::{
@@ -133,6 +134,89 @@ fn stop_command(phase: &Mutex<CommandPhase>, stop_file: &Path) {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn copy_to_clipboard(window: &WebviewWindow, text: &str) -> bool {
+    if text.contains('\0') {
+        return false;
+    }
+    let text = text.to_owned();
+    let (send, receive) = std::sync::mpsc::channel();
+    window
+        .run_on_main_thread(move || {
+            let copied = gtk::gdk::Display::default()
+                .and_then(|display| gtk::Clipboard::default(&display))
+                .is_some_and(|clipboard| {
+                    clipboard.set_text(&text);
+                    clipboard.store();
+                    true
+                });
+            let _ = send.send(copied);
+        })
+        .is_ok()
+        && receive
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap_or(false)
+}
+
+fn inspect_git(window: &WebviewWindow, project: &Project, mut value: Value) -> Value {
+    use std::sync::atomic::Ordering;
+
+    let host = window.state::<DesktopHost>();
+    let Ok(mut approvals) = host.ide_git_approvals.lock() else {
+        return failure("The local editor is unavailable.");
+    };
+    let cancelled = || host.closing.load(Ordering::Acquire) || *project != host.current_project();
+    let call = |value| {
+        run_project_service(
+            "ide",
+            value,
+            window.app_handle(),
+            project,
+            Duration::from_secs(30),
+            cancelled,
+        )
+        .unwrap_or_else(|_| failure("The local editor is unavailable."))
+    };
+    if let Some(approval) = approvals.get(&project.source) {
+        value["gitApproval"] = json!(approval);
+    }
+    let result = call(value.clone());
+    let Some(required) = result["gitApprovalRequired"]
+        .as_str()
+        .filter(|id| valid_workspace(id))
+    else {
+        return result;
+    };
+    approvals.remove(&project.source);
+    let label = project
+        .source
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("MARS");
+    if cancelled()
+        || !window
+            .dialog()
+            .message(format!(
+                "Inspect Git changes in {label}?\n\nGit status and diff can execute local commands through project and initialized submodule content filters. Continue only if you trust this project and its submodules."
+            ))
+            .title("MARS Code Editor")
+            .parent(window)
+            .buttons(MessageDialogButtons::OkCancelCustom("Inspect changes".into(), "Cancel".into()))
+            .blocking_show()
+        || cancelled()
+    {
+        return failure("Git inspection cancelled. Configured content filters were not run.");
+    }
+    approvals.insert(project.source.clone(), required.to_owned());
+    value["gitApproval"] = json!(required);
+    let result = call(value);
+    if result.get("gitApprovalRequired").is_some() {
+        approvals.remove(&project.source);
+        return failure("Git configuration changed. Refresh Source Changes to review it again.");
+    }
+    result
+}
+
 fn dispatch(window: &WebviewWindow, mut value: Value) -> Value {
     let host = window.state::<DesktopHost>();
     let project = host.current_project();
@@ -149,6 +233,17 @@ fn dispatch(window: &WebviewWindow, mut value: Value) -> Value {
     if value["workspace"] != workspace {
         return failure("The project changed. Refresh the editor before continuing.");
     }
+    if matches!(action, "changes" | "diff") {
+        return inspect_git(window, &project, value);
+    }
+    #[cfg(target_os = "linux")]
+    if action == "copy"
+        && value["text"]
+            .as_str()
+            .is_some_and(|text| copy_to_clipboard(window, text))
+    {
+        return json!({"ok":true,"kind":"done"});
+    }
     let stop_file = host.profile.root().join("ide-stop");
     if action == "stop" {
         let current = host.project.read().unwrap_or_else(|e| e.into_inner());
@@ -163,14 +258,19 @@ fn dispatch(window: &WebviewWindow, mut value: Value) -> Value {
             return failure("A command is already running or awaiting confirmation.");
         };
         let command = value["command"].as_str().unwrap_or_default().trim();
+        let label = project
+            .source
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("MARS");
         if !window
             .dialog()
             .message(format!(
-                "Run this command in the local project?\n\n{command}"
+                "Run this command in {label}?\n\n{command}\n\nThis runs on your computer in the source project, outside the agent sandbox. Interactive commands are not supported. Commands stop after 30 seconds or 128 KiB of output."
             ))
             .title("MARS Code Editor")
             .parent(window)
-            .buttons(MessageDialogButtons::OkCancel)
+            .buttons(MessageDialogButtons::OkCancelCustom("Run command".into(), "Cancel".into()))
             .blocking_show()
         {
             return failure("Command cancelled. Nothing was run.");
