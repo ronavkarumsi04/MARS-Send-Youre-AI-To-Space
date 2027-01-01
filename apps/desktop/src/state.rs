@@ -5,8 +5,10 @@
 
 
 use crate::icons::Icon;
+use crate::mission::{MapFilter, MapUi};
 use crate::model::*;
 use crate::theme::ThemePref;
+use crate::viewplan::{ViewPlanState, ViewPreset};
 use crate::update::{SetupEngine, SetupOutcome, UpdateEngine, UpdateStage, CURRENT_VERSION};
 
 // ---------------------------------------------------------------------------
@@ -94,19 +96,21 @@ pub enum SettingsTab {
     Agent,
     Extensions,
     Notifications,
+    Bases,
     Shortcuts,
     Privacy,
     About,
 }
 
 impl SettingsTab {
-    pub const ALL: [SettingsTab; 9] = [
+    pub const ALL: [SettingsTab; 10] = [
         SettingsTab::General,
         SettingsTab::Appearance,
         SettingsTab::Models,
         SettingsTab::Agent,
         SettingsTab::Extensions,
         SettingsTab::Notifications,
+        SettingsTab::Bases,
         SettingsTab::Shortcuts,
         SettingsTab::Privacy,
         SettingsTab::About,
@@ -119,6 +123,7 @@ impl SettingsTab {
             SettingsTab::Agent => "Agent & sandbox",
             SettingsTab::Extensions => "Extensions",
             SettingsTab::Notifications => "Notifications",
+            SettingsTab::Bases => "Bases",
             SettingsTab::Shortcuts => "Keyboard",
             SettingsTab::Privacy => "Privacy & data",
             SettingsTab::About => "About & updates",
@@ -132,6 +137,7 @@ impl SettingsTab {
             SettingsTab::Agent => Icon::ShieldCheck,
             SettingsTab::Extensions => Icon::Blocks,
             SettingsTab::Notifications => Icon::Bell,
+            SettingsTab::Bases => Icon::HardDrive,
             SettingsTab::Shortcuts => Icon::Keyboard,
             SettingsTab::Privacy => Icon::Lock,
             SettingsTab::About => Icon::Info,
@@ -147,6 +153,16 @@ pub enum Sheet {
     Update,
     Shortcuts,
     About,
+    MissionMap,
+    Bases,
+}
+
+/// Step inside the Bases sheet's "Add a Base" flow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BasesAdd {
+    Choose,
+    Computer,
+    Colab,
 }
 
 // ---------------------------------------------------------------------------
@@ -389,6 +405,7 @@ pub enum SettingChange {
     HistoryDays(u32),
     SaveDrafts(bool),
     AutoUpdateDownload(bool),
+    RoverAdaptView(bool),
     Theme(ThemePref),
     Density(Density),
     ChatWidth(ChatWidth),
@@ -422,6 +439,27 @@ pub enum Action {
     CloseSettings,
     NewChat,
     NewAgentTask,
+    // Rovers, Outposts, Drones, view tools, Mission Map and Bases (Wave 1)
+    SetNewOutpostRover(String),
+    RoverFitView(String),
+    SetViewPreset(String, ViewPreset),
+    UndoView(String),
+    ResetView(String),
+    SetViewAdapt(String, bool),
+    StopAllDrones(String),
+    OpenMissionMap(String),
+    MapStep(usize),
+    MapStepBy(i32),
+    MapTogglePlay,
+    MapSetFilter(MapFilter),
+    MapSelect(Option<String>),
+    OpenBases,
+    BasesSelect(String),
+    BasesAddMode(Option<BasesAdd>),
+    BasesStartJoin,
+    BasesDemoJoin,
+    BasesRevoke(String),
+    BasesSetPolicy(String, BasePolicy),
     ToggleSidebar,
     ToggleTheme,
     // sidebar / chat management
@@ -571,6 +609,20 @@ pub struct AppState {
     pub extensions: Vec<Extension>,
     pub team: Vec<TeamChannel>,
     pub members: Vec<Member>,
+    // Wave 1 demo data: Rovers, Drones, view plans, Mission Map and Bases.
+    pub rovers: Vec<Rover>,
+    pub drones: Vec<Drone>,
+    /// Which Rover runs each Outpost (chat id -> rover id).
+    pub outpost_rovers: std::collections::HashMap<String, String>,
+    /// Rover chosen for the next New Outpost.
+    pub new_outpost_rover: String,
+    /// Per-Outpost view plans (the host Outpost record owns this in production).
+    pub view_plans: std::collections::HashMap<String, ViewPlanState>,
+    pub map: Option<MapUi>,
+    pub bases: Vec<BaseInfo>,
+    pub bases_selected: String,
+    pub bases_add: Option<BasesAdd>,
+    pub bases_join_at: Option<f64>,
     pub view: View,
     pub right_pane: Option<RightPane>,
     pub right_pane_width: f32,
@@ -638,6 +690,16 @@ impl AppState {
             extensions: demo_extensions(),
             team: demo_team(),
             members: demo_members(),
+            rovers: demo_rovers(),
+            drones: demo_drones(),
+            outpost_rovers: [("c1", "ember"), ("c2", "ember"), ("c3", "scribe"), ("c4", "fixer"), ("c5", "scout"), ("c6", "fixer")].into_iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(),
+            new_outpost_rover: "ember".into(),
+            view_plans: std::collections::HashMap::new(),
+            map: None,
+            bases: demo_bases(),
+            bases_selected: "local".into(),
+            bases_add: None,
+            bases_join_at: None,
             view: View::Home,
             right_pane: None,
             right_pane_width: crate::theme::layout::RIGHT_PANE_W,
@@ -701,6 +763,51 @@ impl AppState {
     }
     pub fn chat_mut(&mut self, id: &str) -> Option<&mut Chat> {
         self.chats.iter_mut().find(|c| c.id == id)
+    }
+
+    pub fn rover(&self, id: &str) -> Option<&Rover> {
+        self.rovers.iter().find(|r| r.id == id)
+    }
+
+    /// The Rover that runs this Outpost. Falls back to Ember, then to the first Rover.
+    pub fn rover_for_chat(&self, chat: &Chat) -> Rover {
+        let id = self.outpost_rovers.get(&chat.id).map(|s| s.as_str()).unwrap_or("ember");
+        self.rover(id).cloned().or_else(|| self.rovers.first().cloned()).unwrap_or_else(|| Rover {
+            id: "ember".into(),
+            name: "Ember".into(),
+            role: "Everyday copilot".into(),
+            tagline: String::new(),
+            model: "mars-ember".into(),
+            effort: "standard".into(),
+            color_idx: 0,
+            can_write: true,
+            can_execute: true,
+        })
+    }
+
+    pub fn drones_for(&self, chat_id: &str) -> Vec<Drone> {
+        self.drones.iter().filter(|d| d.chat_id == chat_id).cloned().collect()
+    }
+
+    /// The view state for an Outpost. A fresh default until the Outpost saves one.
+    pub fn view_state(&self, chat_id: &str) -> ViewPlanState {
+        self.view_plans.get(chat_id).cloned().unwrap_or_else(|| ViewPlanState::new(ViewPreset::Chat, self.settings.rover_adapt_view))
+    }
+
+    /// Mutable view state. New Outposts start with the user's default switch.
+    pub fn view_state_mut(&mut self, chat_id: &str) -> &mut ViewPlanState {
+        let sw = self.settings.rover_adapt_view;
+        self.view_plans.entry(chat_id.to_string()).or_insert_with(|| ViewPlanState::new(ViewPreset::Chat, sw))
+    }
+
+    /// Mission Map graph for an Outpost, built from Outpost records only.
+    pub fn mission_graph(&self, chat_id: &str) -> crate::mission::MissionGraph {
+        let Some(chat) = self.chat(chat_id) else { return crate::mission::MissionGraph::default(); };
+        let task = chat.task_id.as_deref().and_then(|id| self.tasks.iter().find(|t| t.id == id));
+        let rover = self.rover_for_chat(chat);
+        let drones = self.drones_for(chat_id);
+        let artifacts: Vec<Artifact> = self.artifacts.iter().filter(|a| a.chat_id == chat_id).cloned().collect();
+        crate::mission::build_demo_graph(chat, task, &drones, &rover, &artifacts)
     }
     pub fn task(&self, id: &str) -> Option<&Task> {
         self.tasks.iter().find(|t| t.id == id)
@@ -923,11 +1030,28 @@ impl AppState {
             return;
         }
         self.composer_text.clear();
-        let model = self.chat_model.clone();
-        // A new chat starts from the default effort chosen in Settings.
-        if !matches!(&self.view, View::Chat(id) if self.chat(id).is_some()) {
-            self.effort = self.default_effort();
-        }
+        // A new Outpost starts with the chosen Rover's model and effort. An open Outpost keeps its own.
+        let is_new_outpost = !matches!(&self.view, View::Chat(id) if self.chat(id).is_some());
+        let model = if is_new_outpost {
+            let rid = self.new_outpost_rover.clone();
+            match self.rover(&rid).cloned() {
+                Some(r) => {
+                    self.chat_model = r.model.clone();
+                    self.effort = match r.effort.as_str() {
+                        "low" => Effort::Low,
+                        "high" => Effort::High,
+                        _ => self.default_effort(),
+                    };
+                    r.model
+                }
+                None => {
+                    self.effort = self.default_effort();
+                    self.chat_model.clone()
+                }
+            }
+        } else {
+            self.chat_model.clone()
+        };
         let reply = demo_reply(&text, &model, self.effort);
         let now = self.now;
         let ts = now_ts();
@@ -939,6 +1063,7 @@ impl AppState {
                 let id = format!("c{}", self.chats.len() + 1);
                 let title = title_from_prompt(&text);
                 self.chats.insert(0, Chat { id: id.clone(), title, starred: false, updated_at: ts, created_at: ts, messages: vec![], task_id: None, model: model.clone(), unread: false });
+                self.outpost_rovers.insert(id.clone(), self.new_outpost_rover.clone());
                 self.view = View::Chat(id.clone());
                 self.right_pane = None;
                 id
@@ -1216,6 +1341,22 @@ impl AppState {
         let dt = if self.now <= 0.0 { 0.0 } else { (now - self.now).clamp(0.0, 0.25) as f32 };
         self.now = now;
 
+        // Mission Map replay: one step every 0.8 s while playing.
+        if self.sheet == Sheet::MissionMap {
+            if let Some(m) = self.map.as_mut() {
+                if m.playing && now - m.last_tick >= 0.8 {
+                    m.last_tick = now;
+                    if m.step < m.end {
+                        m.step += 1;
+                    }
+                    m.live = m.step >= m.end;
+                    if m.step >= m.end {
+                        m.playing = false;
+                    }
+                }
+            }
+        }
+
         // Update & setup engines.
         self.update.tick(dt);
         self.setup.tick(dt);
@@ -1370,6 +1511,163 @@ impl AppState {
     pub fn apply(&mut self, action: Action) {
         match action {
             Action::Noop | Action::MenuHover(_) => {}
+            // ---- Wave 1: Rovers, Drones, view tools, Mission Map, Bases ----
+            Action::SetNewOutpostRover(id) => {
+                if let Some(r) = self.rover(&id).cloned() {
+                    self.new_outpost_rover = r.id.clone();
+                    self.chat_model = r.model.clone();
+                }
+            }
+            Action::RoverFitView(chat_id) => {
+                let Some(chat) = self.chat(&chat_id).cloned() else { return; };
+                let rover = self.rover_for_chat(&chat);
+                let task = chat.task_id.as_deref().and_then(|id| self.tasks.iter().find(|t| t.id == id)).cloned();
+                let art_ids: Vec<String> = self.artifacts.iter().filter(|a| a.chat_id == chat_id).map(|a| a.id.clone()).collect();
+                let sw = self.settings.rover_adapt_view;
+                let now = self.now;
+                let state = self.view_plans.entry(chat_id.clone()).or_insert_with(|| ViewPlanState::new(ViewPreset::Chat, sw));
+                let res = crate::viewplan::apply_demo_fit(state, &chat_id, task.as_ref(), now, &rover.name, &|id| art_ids.iter().any(|x| x == id));
+                match res {
+                    Ok(()) => self.toast_with_action(ToastKind::Info, &format!("View set by {}", rover.name), &format!("{} fitted this Outpost to the job. Undo any time.", rover.name), Some(("Undo".into(), Action::UndoView(chat_id))), Some(5.0)),
+                    Err(msg) => self.toast(ToastKind::Info, "View not changed", &msg),
+                }
+            }
+            Action::SetViewPreset(chat_id, preset) => {
+                let now = self.now;
+                crate::viewplan::user_set_preset(self.view_state_mut(&chat_id), preset, now);
+            }
+            Action::UndoView(chat_id) => {
+                let now = self.now;
+                if crate::viewplan::undo(self.view_state_mut(&chat_id), now, "You") {
+                    self.toast(ToastKind::Info, "View change undone", "The Outpost is back to how it was.");
+                }
+            }
+            Action::ResetView(chat_id) => {
+                let now = self.now;
+                crate::viewplan::reset(self.view_state_mut(&chat_id), now, "You");
+            }
+            Action::SetViewAdapt(chat_id, on) => {
+                self.view_state_mut(&chat_id).switch_on = on;
+            }
+            Action::StopAllDrones(chat_id) => {
+                let mut n = 0usize;
+                for d in self.drones.iter_mut().filter(|d| d.chat_id == chat_id && d.status.active()) {
+                    d.status = DroneStatus::Stopped;
+                    d.progress = "Stopped by you".into();
+                    n += 1;
+                }
+                if n > 0 {
+                    self.toast(ToastKind::Info, "Drones stopped", &format!("{n} Drone{} stopped.", if n == 1 { "" } else { "s" }));
+                } else if self.drones.iter().any(|d| d.chat_id == chat_id) {
+                    self.toast(ToastKind::Info, "No Drones are running", "Nothing to stop.");
+                } else {
+                    self.toast(ToastKind::Info, "No Drones in this Outpost", "A Rover starts Drones when a job splits into parts.");
+                }
+            }
+            Action::OpenMissionMap(chat_id) => {
+                if self.chat(&chat_id).is_some() {
+                    let end = self.mission_graph(&chat_id).end_step();
+                    self.map = Some(MapUi::new(&chat_id, end));
+                    self.sheet = Sheet::MissionMap;
+                    self.menu = None;
+                    self.palette = None;
+                }
+            }
+            Action::MapStep(step) => {
+                if let Some(m) = self.map.as_mut() {
+                    m.step = step.min(m.end);
+                    m.live = m.step >= m.end;
+                    m.playing = false;
+                }
+            }
+            Action::MapStepBy(delta) => {
+                if let Some(m) = self.map.as_mut() {
+                    let s = (m.step as i32 + delta).clamp(0, m.end as i32) as usize;
+                    m.step = s;
+                    m.live = s >= m.end;
+                    m.playing = false;
+                }
+            }
+            Action::MapTogglePlay => {
+                let now = self.now;
+                if let Some(m) = self.map.as_mut() {
+                    if m.playing {
+                        m.playing = false;
+                    } else {
+                        if m.step >= m.end {
+                            m.step = 0;
+                            m.live = false;
+                        }
+                        m.playing = true;
+                        m.last_tick = now;
+                    }
+                }
+            }
+            Action::MapSetFilter(f) => {
+                if let Some(m) = self.map.as_mut() {
+                    m.filter = f;
+                }
+            }
+            Action::MapSelect(sel) => {
+                if let Some(m) = self.map.as_mut() {
+                    m.selected = sel;
+                }
+            }
+            Action::OpenBases => {
+                self.menu = None;
+                self.palette = None;
+                self.settings_tab = None;
+                if self.bases_selected.is_empty() || !self.bases.iter().any(|b| b.id == self.bases_selected) {
+                    self.bases_selected = self.bases.first().map(|b| b.id.clone()).unwrap_or_default();
+                }
+                self.sheet = Sheet::Bases;
+            }
+            Action::BasesSelect(id) => {
+                if self.bases.iter().any(|b| b.id == id) {
+                    self.bases_selected = id;
+                    self.bases_add = None;
+                }
+            }
+            Action::BasesAddMode(mode) => {
+                self.bases_add = mode;
+                if matches!(mode, Some(BasesAdd::Computer)) && self.bases_join_at.is_none() {
+                    self.bases_join_at = Some(self.now);
+                }
+            }
+            Action::BasesStartJoin => {
+                self.bases_join_at = Some(self.now);
+            }
+            Action::BasesDemoJoin => {
+                let mut name = String::new();
+                if let Some(b) = self.bases.iter_mut().find(|b| b.id == "studio") {
+                    b.status = BaseStatus::Online;
+                    b.detail = "Paired just now · demo".into();
+                    b.last_seen = "Just now".into();
+                    name = b.name.clone();
+                } else {
+                    name = "Studio Mac".into();
+                    self.bases.push(BaseInfo { id: "studio".into(), name: name.clone(), kind: BaseKind::RemoteComputer, status: BaseStatus::Online, detail: "Paired just now · demo".into(), os: "macOS 15 · arm64".into(), folder: "~/Projects".into(), policy: BasePolicy::FullApprovals, last_seen: "Just now".into(), version: crate::update::CURRENT_VERSION.into() });
+                }
+                self.bases_selected = "studio".into();
+                self.bases_add = None;
+                self.toast(ToastKind::Success, &format!("{name} paired (demo)"), "This demo marks the Base online. No worker connected.");
+            }
+            Action::BasesRevoke(id) => {
+                if id == "local" {
+                    self.toast(ToastKind::Info, "This computer", "The computer you are on cannot be revoked.");
+                } else if let Some(b) = self.bases.iter_mut().find(|b| b.id == id) {
+                    b.status = BaseStatus::NotConnected;
+                    b.detail = if b.kind == BaseKind::Colab { "Google account not connected".into() } else { "Access revoked. Pair again to reconnect.".into() };
+                    b.last_seen = "Just now".into();
+                    let name = b.name.clone();
+                    self.toast(ToastKind::Warning, "Base revoked", &format!("{name} can no longer run work until it is paired again."));
+                }
+            }
+            Action::BasesSetPolicy(id, policy) => {
+                if let Some(b) = self.bases.iter_mut().find(|b| b.id == id) {
+                    b.policy = policy;
+                }
+            }
             Action::GoHome => {
                 self.view = View::Home;
                 self.right_pane = None;
@@ -1427,7 +1725,17 @@ impl AppState {
                 self.right_pane = None;
                 self.composer_mode = ComposerMode::Chat;
                 self.composer_text.clear();
-                self.effort = self.default_effort();
+                let rid = self.new_outpost_rover.clone();
+                if let Some(r) = self.rover(&rid).cloned() {
+                    self.chat_model = r.model.clone();
+                    self.effort = match r.effort.as_str() {
+                        "low" => Effort::Low,
+                        "high" => Effort::High,
+                        _ => self.default_effort(),
+                    };
+                } else {
+                    self.effort = self.default_effort();
+                }
             }
             Action::NewAgentTask => {
                 self.view = View::Agent;
@@ -1996,6 +2304,14 @@ impl AppState {
                             self.update.cancel_download();
                             self.sheet = Sheet::None;
                         }
+                        Sheet::MissionMap => {
+                            self.map = None;
+                            self.sheet = Sheet::None;
+                        }
+                        Sheet::Bases => {
+                            self.bases_add = None;
+                            self.sheet = Sheet::None;
+                        }
                         _ => self.sheet = Sheet::None,
                     }
                 } else if self.right_pane.is_some() && matches!(self.view, View::Task(_)) {
@@ -2152,6 +2468,7 @@ impl AppState {
             }
             SettingChange::SaveDrafts(v) => self.settings.save_drafts = v,
             SettingChange::AutoUpdateDownload(v) => self.settings.auto_update_download = v,
+            SettingChange::RoverAdaptView(v) => self.settings.rover_adapt_view = v,
             SettingChange::Theme(v) => self.settings.theme = v,
             SettingChange::Density(v) => self.settings.density = v,
             SettingChange::ChatWidth(v) => self.settings.chat_width = v,
@@ -2790,5 +3107,143 @@ mod tests {
         }
         s.apply(Action::TogglePinMessage("ch-general".into(), n - 1));
         assert!(s.channel("ch-general").unwrap().messages[n - 1].pinned);
+    }
+
+    // ---- Wave 1: Rovers, Outposts, Drones, view tools, Mission Map, Bases ----
+
+    #[test]
+    fn rover_picker_sets_defaults_for_a_new_outpost() {
+        let mut s = fresh();
+        assert_eq!(s.rover_for_chat(&s.chats[0]).id, "ember");
+        s.apply(Action::SetNewOutpostRover("scribe".into()));
+        assert_eq!(s.new_outpost_rover, "scribe");
+        s.apply(Action::NewChat);
+        assert_eq!(s.chat_model, "mars-comet");
+        assert_eq!(s.effort, Effort::Standard);
+        s.composer_text = "Turn the release notes into a short brief".into();
+        s.apply(Action::SendComposer);
+        let new_id = match &s.view {
+            View::Chat(id) => id.clone(),
+            _ => panic!("expected a new chat view"),
+        };
+        let chat = s.chat(&new_id).unwrap().clone();
+        assert_eq!(chat.model, "mars-comet");
+        assert_eq!(s.outpost_rovers.get(&new_id).map(String::as_str), Some("scribe"));
+        assert_eq!(s.rover_for_chat(&chat).name, "Scribe");
+        // Fixer asks for high effort on a new Outpost.
+        s.apply(Action::OpenChat("c1".into()));
+        s.apply(Action::SetNewOutpostRover("fixer".into()));
+        s.apply(Action::NewChat);
+        assert_eq!(s.new_outpost_rover, "fixer");
+        assert_eq!(s.effort, Effort::High);
+    }
+
+    #[test]
+    fn rover_fit_view_then_undo_and_switch_off() {
+        let mut s = fresh();
+        s.apply(Action::OpenChat("c1".into()));
+        s.apply(Action::RoverFitView("c1".into()));
+        let st = s.view_state("c1");
+        assert_eq!(st.plan.preset, ViewPreset::Review);
+        assert!(st.plan.cards.len() >= 4);
+        assert_eq!(st.last_rover_change, Some(10.0));
+        s.now = 11.0;
+        s.apply(Action::UndoView("c1".into()));
+        let st = s.view_state("c1");
+        assert_eq!(st.plan.preset, ViewPreset::Chat);
+        assert!(st.plan.cards.is_empty());
+        // With the switch off the Rover cannot fit the view.
+        s.apply(Action::SetViewAdapt("c1".into(), false));
+        s.apply(Action::RoverFitView("c1".into()));
+        assert_eq!(s.view_state("c1").plan.preset, ViewPreset::Chat);
+        assert!(s.view_state("c1").plan.cards.is_empty());
+        // The settings switch controls the default for Outposts without a saved plan.
+        s.apply(Action::SetSetting(SettingChange::RoverAdaptView(false)));
+        assert!(!s.view_state("c-new").switch_on);
+        s.apply(Action::SetSetting(SettingChange::RoverAdaptView(true)));
+        assert!(s.view_state("c-other").switch_on);
+    }
+
+    #[test]
+    fn stop_all_drones_stops_active_drones_only() {
+        let mut s = fresh();
+        assert_eq!(s.drones_for("c1").len(), 2);
+        s.apply(Action::StopAllDrones("c1".into()));
+        let d = s.drones_for("c1");
+        assert_eq!(d[0].status, DroneStatus::Done);
+        assert_eq!(d[1].status, DroneStatus::Stopped);
+        assert!(!d.iter().any(|d| d.status.active()));
+        // Pressing again changes nothing.
+        s.apply(Action::StopAllDrones("c1".into()));
+        assert_eq!(s.drones_for("c1")[1].progress, "Stopped by you");
+        assert!(s.drones_for("c6").is_empty());
+    }
+
+    #[test]
+    fn mission_map_opens_steps_plays_and_closes() {
+        let mut s = fresh();
+        s.apply(Action::OpenMissionMap("c1".into()));
+        assert_eq!(s.sheet, Sheet::MissionMap);
+        let m = s.map.clone().expect("map open");
+        assert_eq!(m.chat_id, "c1");
+        let end = m.end;
+        assert!(end >= 8, "c1 replay has a step per stage, got {end}");
+        assert_eq!(m.step, end);
+        assert!(m.live);
+        s.apply(Action::MapStep(3));
+        let m = s.map.clone().unwrap();
+        assert_eq!(m.step, 3);
+        assert!(!m.live && !m.playing);
+        s.apply(Action::MapStepBy(-1));
+        assert_eq!(s.map.as_ref().unwrap().step, 2);
+        s.apply(Action::MapStepBy(-99));
+        assert_eq!(s.map.as_ref().unwrap().step, 0);
+        s.apply(Action::MapSetFilter(MapFilter::Drones));
+        assert_eq!(s.map.as_ref().unwrap().filter, MapFilter::Drones);
+        s.apply(Action::MapSelect(Some("drone-d1".into())));
+        assert_eq!(s.map.as_ref().unwrap().selected.as_deref(), Some("drone-d1"));
+        // Play from the end restarts at step 0 and advances on the tick clock.
+        s.apply(Action::MapTogglePlay);
+        let m = s.map.clone().unwrap();
+        assert!(m.playing);
+        assert_eq!(m.step, 0);
+        s.tick(s.now + 0.4);
+        assert_eq!(s.map.as_ref().unwrap().step, 0);
+        s.tick(s.now + 0.5);
+        assert_eq!(s.map.as_ref().unwrap().step, 1);
+        s.apply(Action::MapStep(end));
+        let m = s.map.clone().unwrap();
+        assert!(m.live && !m.playing);
+        s.apply(Action::CloseOverlay);
+        assert_eq!(s.sheet, Sheet::None);
+        assert!(s.map.is_none());
+    }
+
+    #[test]
+    fn bases_sheet_flow_policy_join_and_revoke() {
+        let mut s = fresh();
+        assert_eq!(s.bases.len(), 3);
+        s.apply(Action::OpenBases);
+        assert_eq!(s.sheet, Sheet::Bases);
+        assert_eq!(s.bases_selected, "local");
+        s.apply(Action::BasesSelect("studio".into()));
+        assert_eq!(s.bases_selected, "studio");
+        s.apply(Action::BasesSetPolicy("studio".into(), BasePolicy::ReadOnly));
+        assert_eq!(s.bases.iter().find(|b| b.id == "studio").unwrap().policy, BasePolicy::ReadOnly);
+        s.apply(Action::BasesAddMode(Some(BasesAdd::Computer)));
+        assert!(s.bases_join_at.is_some());
+        s.apply(Action::BasesDemoJoin);
+        let studio = s.bases.iter().find(|b| b.id == "studio").unwrap();
+        assert_eq!(studio.status, BaseStatus::Online);
+        assert!(s.bases_add.is_none());
+        assert_eq!(s.bases_selected, "studio");
+        s.apply(Action::BasesRevoke("local".into()));
+        assert_eq!(s.bases.iter().find(|b| b.id == "local").unwrap().status, BaseStatus::Online);
+        s.apply(Action::BasesRevoke("studio".into()));
+        let studio = s.bases.iter().find(|b| b.id == "studio").unwrap();
+        assert_eq!(studio.status, BaseStatus::NotConnected);
+        s.apply(Action::CloseOverlay);
+        assert_eq!(s.sheet, Sheet::None);
+        assert!(s.bases_add.is_none());
     }
 }

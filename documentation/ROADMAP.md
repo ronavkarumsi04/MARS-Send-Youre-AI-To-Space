@@ -865,14 +865,14 @@ there is one place to update them.
 
 ## 11. Approval checklist
 
-- [ ] Names: Rovers, Outposts, Drones, Bases, Mission Map — as defined in §1.
-- [ ] View tools: scope, tools, limits and the quality bar in §3.
-- [ ] Mission Map: native build, no embedded Skydive (§4).
-- [ ] Bases: one-time join key, host-key pin, folder consent, direct first then relay (§5).
-- [ ] Colab Base: official API, G0 spike first, honest labels (§6).
-- [ ] Order of work: Waves 1–4 and the R/D/X phase tables (§7).
-- [ ] Feature list: mark anything to cut, raise or move (§8).
-- [ ] Answers to the questions in §10.
+- [x] Names: Rovers, Outposts, Drones, Bases, Mission Map — as defined in §1.
+- [x] View tools: scope, tools, limits and the quality bar in §3.
+- [x] Mission Map: native build, no embedded Skydive (§4).
+- [x] Bases: one-time join key, host-key pin, folder consent, direct first then relay (§5).
+- [x] Colab Base: official API, G0 spike first, honest labels (§6).
+- [x] Order of work: Waves 1–4 and the R/D/X phase tables (§7).
+- [x] Feature list: mark anything to cut, raise or move (§8).
+- [x] Answers to the questions in §10.
 
 When you approve, work starts with Wave 1: names in the UI, Rovers R0 and Drones D0,
 View tools V0, Mission Map M0, Bases screens and protocol doc, and the Colab G0 spike

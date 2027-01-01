@@ -410,6 +410,97 @@ fn scenario(name: &str) -> Option<MarsApp> {
             a.st.settings.crash_test = true;
         }
 
+        // ---- Wave 1: Rovers, Outposts, Drones, view tools, Mission Map, Bases ----
+        "90-outpost-rover-header" => {
+            a = fresh(false);
+            go(&mut a, Action::OpenChat("c1".into()));
+        }
+        "91-outpost-header-dark" => {
+            a = fresh(true);
+            go(&mut a, Action::OpenChat("c1".into()));
+        }
+        "92-view-workbench" => {
+            a = fresh(false);
+            go(&mut a, Action::OpenChat("c1".into()));
+            go(&mut a, Action::SetViewPreset("c1".into(), mars_desktop::viewplan::ViewPreset::Workbench));
+        }
+        "93-view-review-fit" => {
+            a = fresh(false);
+            go(&mut a, Action::OpenChat("c1".into()));
+            go(&mut a, Action::RoverFitView("c1".into()));
+            advance(&mut a, 0.4);
+        }
+        "94-view-board-dark" => {
+            a = fresh(true);
+            go(&mut a, Action::OpenChat("c2".into()));
+            go(&mut a, Action::SetViewPreset("c2".into(), mars_desktop::viewplan::ViewPreset::Board));
+        }
+        "95-view-focus" => {
+            a = fresh(false);
+            go(&mut a, Action::OpenChat("c2".into()));
+            go(&mut a, Action::SetViewPreset("c2".into(), mars_desktop::viewplan::ViewPreset::Focus));
+        }
+        "96-view-undo-toast" => {
+            a = fresh(false);
+            go(&mut a, Action::OpenChat("c1".into()));
+            go(&mut a, Action::SetViewPreset("c1".into(), mars_desktop::viewplan::ViewPreset::Workbench));
+            go(&mut a, Action::RoverFitView("c1".into()));
+            advance(&mut a, 0.4);
+            go(&mut a, Action::UndoView("c1".into()));
+            advance(&mut a, 0.2);
+        }
+        "97-map-live" => {
+            a = fresh(false);
+            go(&mut a, Action::OpenChat("c1".into()));
+            go(&mut a, Action::OpenMissionMap("c1".into()));
+            go(&mut a, Action::MapSelect(Some("drone-d1".into())));
+        }
+        "98-map-replay-dark" => {
+            a = fresh(true);
+            go(&mut a, Action::OpenChat("c1".into()));
+            go(&mut a, Action::OpenMissionMap("c1".into()));
+            go(&mut a, Action::MapStep(6));
+            go(&mut a, Action::MapSelect(Some("tool-edit-0".into())));
+        }
+        "99-map-plain-outpost" => {
+            a = fresh(false);
+            go(&mut a, Action::OpenChat("c4".into()));
+            go(&mut a, Action::OpenMissionMap("c4".into()));
+        }
+        "100-bases-list" => {
+            a = fresh(false);
+            go(&mut a, Action::OpenBases);
+        }
+        "101-bases-studio" => {
+            a = fresh(false);
+            go(&mut a, Action::OpenBases);
+            go(&mut a, Action::BasesSelect("studio".into()));
+        }
+        "102-bases-colab" => {
+            a = fresh(false);
+            go(&mut a, Action::OpenBases);
+            go(&mut a, Action::BasesSelect("colab".into()));
+        }
+        "103-bases-add-computer" => {
+            a = fresh(false);
+            go(&mut a, Action::OpenBases);
+            go(&mut a, Action::BasesAddMode(Some(BasesAdd::Computer)));
+            advance(&mut a, 43.0);
+        }
+        "104-bases-add-colab" => {
+            a = fresh(false);
+            go(&mut a, Action::OpenBases);
+            go(&mut a, Action::BasesAddMode(Some(BasesAdd::Colab)));
+        }
+        "105-bases-dark" => {
+            a = fresh(true);
+            go(&mut a, Action::OpenBases);
+        }
+        "106-settings-bases" => {
+            a = fresh(false);
+            go(&mut a, Action::OpenSettings(SettingsTab::Bases));
+        }
+
         _ => return None,
     }
     Some(a)
@@ -466,6 +557,23 @@ const ALL: &[&str] = &[
     "80-shortcuts",
     "81-about",
     "82-crash",
+    "90-outpost-rover-header",
+    "91-outpost-header-dark",
+    "92-view-workbench",
+    "93-view-review-fit",
+    "94-view-board-dark",
+    "95-view-focus",
+    "96-view-undo-toast",
+    "97-map-live",
+    "98-map-replay-dark",
+    "99-map-plain-outpost",
+    "100-bases-list",
+    "101-bases-studio",
+    "102-bases-colab",
+    "103-bases-add-computer",
+    "104-bases-add-colab",
+    "105-bases-dark",
+    "106-settings-bases",
 ];
 
 fn main() {

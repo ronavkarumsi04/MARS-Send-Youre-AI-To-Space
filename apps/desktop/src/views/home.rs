@@ -336,8 +336,54 @@ pub fn draw_home(c: &mut C, ui: &mut Ui, rect: Rect) {
     let sub_y = hero_y + g.size().y + 4.0;
     p.label_at(Pos2::new(rect.center().x, sub_y + 10.0), Align2::CENTER_CENTER, "Ask anything, or hand a whole task to the agent.", font(Weight::Regular, 14.0), pal.text_secondary);
 
+    // Rover picker: who runs the next Outpost.
+    let rovers = c.st.rovers.clone();
+    let sel_rover = c.st.new_outpost_rover.clone();
+    let lead = "Start an Outpost with";
+    let lead_f = font(Weight::Regular, 12.0);
+    let lw = p.measure(lead, lead_f.clone()).x;
+    let chip_h = 28.0;
+    let chip_gap = 6.0;
+    let mut widths: Vec<f32> = Vec::new();
+    for r in &rovers {
+        let tw = p.measure(&r.name, font(Weight::Medium, 12.0)).x;
+        widths.push(28.0 + tw + 14.0);
+    }
+    let total: f32 = lw + 10.0 + widths.iter().sum::<f32>() + chip_gap * (rovers.len().saturating_sub(1)) as f32;
+    let picker_h = 38.0;
+    let pick_y = sub_y + 34.0;
+    let comp_y = sub_y + 36.0 + picker_h + 4.0;
+    if total <= col_w && !rovers.is_empty() {
+        let base = [pal.clay, pal.info, pal.success, pal.warning];
+        let mut px = rect.center().x - total * 0.5;
+        p.label_at(Pos2::new(px, pick_y + chip_h * 0.5), Align2::LEFT_CENTER, lead, lead_f, pal.text_muted);
+        px += lw + 10.0;
+        for (i, r) in rovers.iter().enumerate() {
+            let w = widths[i];
+            let cr = Rect::from_min_size(Pos2::new(px, pick_y), Vec2::new(w, chip_h));
+            let id = Id::new(("home-rover", r.id.as_str()));
+            let resp = ui.interact(cr, id, Sense::click());
+            let selected = r.id == sel_rover;
+            let hv = ui.ctx().animate_bool_with_time(id.with("h"), resp.hovered(), 0.12);
+            let fill = if selected { pal.bg_selected } else { mix(pal.bg_card, pal.bg_hover, hv) };
+            let stroke = if selected { pal.clay } else if resp.hovered() { pal.border_strong } else { pal.border };
+            p.rect_filled(cr, 14.0, fill);
+            p.rect_stroke(cr.shrink(0.5), CornerRadius::same(14), Stroke::new(1.0, stroke), StrokeKind::Inside);
+            let col = base[r.color_idx % base.len()];
+            p.circle_filled(Pos2::new(cr.left() + 16.0, cr.center().y), 8.5, crate::theme::with_alpha(col, 0.22));
+            p.label_at(Pos2::new(cr.left() + 16.0, cr.center().y), Align2::CENTER_CENTER, &r.initial(), font(Weight::SemiBold, 9.5), col);
+            p.label_at(Pos2::new(cr.left() + 29.0, cr.center().y), Align2::LEFT_CENTER, &r.name, font(Weight::Medium, 12.0), pal.text_primary);
+            if resp.hovered() {
+                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            }
+            if resp.clicked() {
+                c.push(Action::SetNewOutpostRover(r.id.clone()));
+            }
+            px += w + chip_gap;
+        }
+    }
+
     // Composer.
-    let comp_y = sub_y + 36.0;
     let ch = composer_height(ui, c.st, col_w, CompKind::Chat);
     let comp_rect = Rect::from_min_size(Pos2::new(x, comp_y), Vec2::new(col_w, ch));
     composer(ui, c, comp_rect, CompKind::Chat);
@@ -402,17 +448,33 @@ pub fn draw_chat(c: &mut C, ui: &mut Ui, rect: Rect, chat_id: &str) {
     let pal = &th.pal;
     let now = c.now;
 
-    // Artifact side pane.
+    // Outpost header strip: Rover, model, Drones, Mission Map and Bases.
+    let header_rect = Rect::from_min_size(rect.min, Vec2::new(rect.width(), crate::views::viewpanel::HEADER_H));
+    crate::views::viewpanel::draw_header(c, ui, header_rect, &chat);
+    let body = Rect::from_min_max(Pos2::new(rect.left(), rect.top() + crate::views::viewpanel::HEADER_H), rect.max);
+
+    // Artifact side pane (takes priority over the View panel).
     let pane = match &c.st.right_pane {
         Some(RightPane::Artifact { id, chat_id: cid }) if cid == chat_id => Some(id.clone()),
         _ => None,
     };
-    let mut main_rect = rect;
+    let mut main_rect = body;
     if let Some(art_id) = pane {
-        let pw = c.st.right_pane_width.clamp(320.0, 680.0).min((rect.width() - 380.0).max(280.0));
-        let pane_rect = Rect::from_min_max(Pos2::new(rect.right() - pw, rect.top()), rect.max);
-        main_rect = Rect::from_min_max(rect.min, Pos2::new(rect.right() - pw, rect.bottom()));
+        let pw = c.st.right_pane_width.clamp(320.0, 680.0).min((body.width() - 380.0).max(280.0));
+        let pane_rect = Rect::from_min_max(Pos2::new(body.right() - pw, body.top()), body.max);
+        main_rect = Rect::from_min_max(body.min, Pos2::new(body.right() - pw, body.bottom()));
         library::artifact_pane(c, ui, pane_rect, rect, &art_id, true);
+    } else {
+        // View tools side panel (V0). Hidden in the plain Chat layout until it has cards or history.
+        let vw = crate::views::viewpanel::panel_width(body.width());
+        if vw > 0.0 {
+            let vs = c.st.view_state(&chat.id);
+            if vs.plan.preset.uses_panel() || !vs.plan.cards.is_empty() || !vs.history.is_empty() || !c.st.drones_for(&chat.id).is_empty() {
+                let panel_rect = Rect::from_min_max(Pos2::new(body.right() - vw, body.top()), body.max);
+                main_rect = Rect::from_min_max(body.min, Pos2::new(body.right() - vw, body.bottom()));
+                crate::views::viewpanel::draw_panel(c, ui, panel_rect, &chat);
+            }
+        }
     }
 
     let col_w = (main_rect.width() - 48.0).clamp(300.0, c.st.settings.chat_width.px());

@@ -270,7 +270,7 @@ pub fn sidebar_width(st: &AppState) -> f32 {
 pub fn view_title(st: &AppState) -> String {
     match &st.view {
         View::Home => String::new(),
-        View::Chat(id) => st.chat(id).map(|c| c.title.clone()).unwrap_or_else(|| "Chat".into()),
+        View::Chat(id) => st.chat(id).map(|c| c.title.clone()).unwrap_or_else(|| "Outpost".into()),
         View::Agent => "Agent".into(),
         View::Task(id) => st.task(id).map(|t| t.title.clone()).unwrap_or_else(|| "Task".into()),
         View::Artifacts => "Artifacts".into(),
@@ -463,8 +463,9 @@ mod titlebar {
     /// The application menu (title bar ellipsis).
     pub fn open_app_menu(c: &mut C, anchor: Pos2) {
         let items = vec![
-            MenuItem::icon(Icon::Plus, "New chat", Action::NewChat).shortcut("⌘N"),
+            MenuItem::icon(Icon::Plus, "New Outpost", Action::NewChat).shortcut("⌘N"),
             MenuItem::icon(Icon::Bot, "New agent task", Action::NewAgentTask).shortcut("⇧⌘A"),
+            MenuItem::icon(Icon::HardDrive, "Bases…", Action::OpenBases),
             MenuItem::sep_line(),
             MenuItem::icon(Icon::Search, "Command palette…", Action::OpenCommandPalette).shortcut("⌘K"),
             MenuItem::icon(Icon::Settings, "Settings…", Action::OpenSettings(SettingsTab::General)).shortcut("⌘,"),
@@ -484,7 +485,7 @@ mod titlebar {
 
 pub fn nav_items() -> [(Icon, &'static str, Action); 5] {
     [
-        (Icon::MessagesSquare, "Chats", Action::GoHome),
+        (Icon::MessagesSquare, "Outposts", Action::GoHome),
         (Icon::Bot, "Agent", Action::GoAgent),
         (Icon::Files, "Artifacts", Action::GoArtifacts),
         (Icon::Blocks, "Customize", Action::GoCustomize(ExtKind::Mcp)),
@@ -548,7 +549,7 @@ pub mod sidebar {
         // New chat + search
         let mut y = rect.top() + 96.0;
         for (icon, tip, action, id) in [
-            (Icon::Plus, "New chat", Action::NewChat, "rail-new"),
+            (Icon::Plus, "New Outpost", Action::NewChat, "rail-new"),
             (Icon::Search, "Search", Action::OpenCommandPalette, "rail-search"),
         ] {
             let r = Rect::from_center_size(Pos2::new(cx, y + 16.0), Vec2::splat(34.0));
@@ -656,7 +657,7 @@ pub mod sidebar {
         p.rect_filled(new_rect, 10.0, nbg);
         p.rect_stroke(new_rect.shrink(0.5), CornerRadius::same(10), Stroke::new(1.0, mix(pal.border, pal.border_strong, nhv)), egui::StrokeKind::Inside);
         icons::paint_at(ui, Icon::Plus, Pos2::new(new_rect.left() + 13.0 + 8.0, new_rect.center().y), 16.0, pal.text_primary);
-        p.label_at(Pos2::new(new_rect.left() + 39.0, new_rect.center().y), Align2::LEFT_CENTER, "New chat", font(Weight::Medium, 13.5), pal.text_primary);
+        p.label_at(Pos2::new(new_rect.left() + 39.0, new_rect.center().y), Align2::LEFT_CENTER, "New Outpost", font(Weight::Medium, 13.5), pal.text_primary);
         let kw = widgets::kbd_width(ui, "⌘N");
         widgets::kbd_at(ui, th, Pos2::new(new_rect.right() - 8.0 - kw * 0.5, new_rect.center().y), Align2::CENTER_CENTER, "⌘N", false);
         if nr.hovered() {
@@ -675,7 +676,7 @@ pub mod sidebar {
         p.rect_filled(search_rect, 9.0, mix(sbg, pal.bg_hover, shv * 0.6));
         p.rect_stroke(search_rect.shrink(0.5), CornerRadius::same(9), Stroke::new(1.0, mix(pal.border_faint, pal.border, shv)), egui::StrokeKind::Inside);
         icons::paint_at(ui, Icon::Search, Pos2::new(search_rect.left() + 10.0 + 7.5, search_rect.center().y), 15.0, mix(pal.text_muted, pal.text_primary, shv));
-        p.label_at(Pos2::new(search_rect.left() + 33.0, search_rect.center().y), Align2::LEFT_CENTER, "Search chats…", font(Weight::Regular, 13.0), pal.text_placeholder);
+        p.label_at(Pos2::new(search_rect.left() + 33.0, search_rect.center().y), Align2::LEFT_CENTER, "Search Outposts…", font(Weight::Regular, 13.0), pal.text_placeholder);
         let kw = widgets::kbd_width(ui, "⌘K");
         widgets::kbd_at(ui, th, Pos2::new(search_rect.right() - 7.0 - kw * 0.5, search_rect.center().y), Align2::CENTER_CENTER, "⌘K", false);
         if sr.hovered() {
@@ -827,7 +828,7 @@ pub mod sidebar {
                 let w = rect.width() - 6.0;
                 if groups.is_empty() {
                     let (r, _) = ui.allocate_exact_size(Vec2::new(w, 64.0), Sense::hover());
-                    let msg = if query.is_empty() { "No chats yet" } else { "No chats match your search" };
+                    let msg = if query.is_empty() { "No Outposts yet" } else { "No Outposts match your search" };
                     ui.painter().label_at(Pos2::new(r.left() + 10.0, r.top() + 14.0), Align2::LEFT_CENTER, msg, font(Weight::Regular, 12.5), pal.text_muted);
                     if !query.is_empty() {
                         let br = Rect::from_min_size(Pos2::new(r.left(), r.top() + 30.0), Vec2::new(120.0, 26.0));
@@ -977,7 +978,8 @@ pub mod sidebar {
 
     pub fn open_chat_menu(c: &mut C, chat: &Chat, anchor: Pos2) {
         let items = vec![
-            MenuItem::icon(Icon::MessagesSquare, "Open chat", Action::OpenChat(chat.id.clone())),
+            MenuItem::icon(Icon::MessagesSquare, "Open Outpost", Action::OpenChat(chat.id.clone())),
+            MenuItem::icon(Icon::Route, "Open Mission Map", Action::OpenMissionMap(chat.id.clone())),
             MenuItem::icon(if chat.starred { Icon::StarOff } else { Icon::Star }, if chat.starred { "Remove from starred" } else { "Add to starred" }, Action::StarChat(chat.id.clone())),
             MenuItem::icon(Icon::Pencil, "Rename…", Action::AskRenameChat(chat.id.clone())),
             MenuItem::icon(Icon::Copy, "Duplicate", Action::DuplicateChat(chat.id.clone())),

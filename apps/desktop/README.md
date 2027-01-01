@@ -5,8 +5,12 @@ software renderer (`egui_cpu`) for pixel-checked screenshots. The layout and pol
 cues from the Claude desktop app; the visual identity is the **MARS theme**: deep navy,
 ember orange and signal blue, with Manrope, Inter, Barlow Condensed and IBM Plex Mono.
 
-The app runs on bundled demo data today. Live model calls, keychain storage and installer
-downloads are modelled in the UI and state machine but do not leave the machine.
+The app runs on bundled demo data today. Live model calls, keychain storage, remote Bases,
+Google Colab and installer downloads are modelled in the UI and state machine but do not
+leave the machine. Wave 1 of [ROADMAP.md](../../documentation/ROADMAP.md) adds Rovers,
+Outposts, Drones, View tools, the Mission Map and Bases (demo); see
+[WAVE1_GATE_LOG.md](../../documentation/WAVE1_GATE_LOG.md) for what passed and what is
+still blocked.
 
 ## Run
 
@@ -26,8 +30,10 @@ the tests and the screenshot generator. This works on machines without a display
 - **Shell** — custom title bar (traffic lights, workspace switcher, update pill, search,
   overflow menu), collapsible sidebar with chats, views, recents, projects and profile
   menu, and a status line.
-- **Chats** — composer with model menu, effort control and attachments; streaming replies;
-  markdown, code blocks, tables and diff rendering; message actions; chat menus.
+- **Outposts** (the top-level sessions, formerly chats) — header strip with the Rover
+  (avatar, name, model, role), Drones running count, Mission Map and Bases buttons; the
+  View tools side panel; composer with model menu, effort control and attachments;
+  streaming replies; markdown, code blocks, tables and diff rendering; message actions.
 - **Command palette** (`Ctrl/Cmd+K`) and keyboard shortcuts (`Ctrl/Cmd+/`), plus a full
   shortcut sheet.
 - **Agent** — task home, task board, private workspace copy, approval gates for Read /
@@ -38,7 +44,59 @@ the tests and the screenshot generator. This works on machines without a display
 - **Sheets and dialogs** — onboarding (3 steps), first-run setup, update flow
   (available → downloading → ready → restart / failed → installing), shortcuts, about,
   delete confirmation and a crash screen.
-- **Settings** — 9 tabs of settings with a user-chosen customization level (below).
+- **Settings** — 10 tabs of settings (including Bases) with a user-chosen customization
+  level (below).
+
+## Wave 1 — Rovers, Outposts, Drones, View tools, Mission Map, Bases
+
+All of this is demo-visible and testable in the Rust desktop today. It runs on bundled
+records and does not open sockets or call a real model.
+
+- **Rovers (R0)** — Ember (everyday copilot, MARS Ember, standard), Scout (research,
+  MARS Comet), Fixer (code and checks, MARS Ember, high effort), Scribe (writing, MARS
+  Comet). The home screen has a "Start an Outpost with" picker; a new Outpost starts with
+  that Rover's model and effort. Each Outpost remembers its Rover and shows it in the
+  header. **New Outpost** replaces "New chat" in the sidebar, menu, search, shortcuts and
+  command palette. Seeded Outposts carry an owner (`c1` Ember, `c3` Scribe, `c4` Fixer,
+  `c5` Scout, `c6` Fixer).
+- **Drones (D0)** — the Outpost side panel lists the Drones for that Outpost (status,
+  exact brief, progress) and has **Stop all** while any Drone is running or waiting. Demo
+  data: c1 has Tests helper (Done) and Docs helper (Running); c3 has Release helper (Done).
+- **View tools (V0)** — pure logic in `src/viewplan.rs`, drawn by `src/views/viewpanel.rs`.
+  Five presets: Chat, Workbench, Review, Board, Focus. Cards are a fixed registry: plan,
+  steps, files, preview, checks, table, chart, note, links. Limits: 6 cards, 50 table rows,
+  6 columns, 40 chart points, 500 note characters, 12 links, 30 plan items; no HTML or
+  code in plan text. **Fit view** runs the demo Rover tool (`apply_demo_fit`): c1 (a
+  completed task with artifacts) becomes Review with plan, files, checks, steps and
+  preview; Outposts without a task get Workbench with a short note. Every Rover change is
+  one Undo step and is shown with who changed it; host-record cards show "From records".
+  **Let Rover adapt** is a per-Outpost switch the Rover cannot turn on itself; the Settings
+  toggle `Let Rovers adapt the view` (Agent tab, id `rover-adapt-view`, default on) sets
+  the default for Outposts without a saved plan.
+- **Mission Map (M0)** — `src/mission.rs` builds a deterministic, acyclic graph from
+  Outpost records only (request, Rover, Base, Drones, tools/checks/approval, artifacts,
+  answer). `src/views/mission_map.rs` draws a native sheet (no embedded Skydive): Live and
+  Replay states with a step counter, prev/play/next/Live controls, a clickable step track,
+  All/Drones/Tools/Bases filters (other groups dim; the request, Rover and answer stay
+  visible), node selection with incoming/outgoing flows, and an honest footer: "Built from
+  Outpost records. No external metrics." Open it from the Outpost header, the Outpost
+  menu, or the command palette. For c1 the live graph has 12 nodes and ends at step 11; a
+  plain Outpost (c4) ends at step 3. Playback advances one step every 0.8 s while the
+  sheet is open.
+- **Bases (B0)** — `src/views/bases.rs` draws the Bases sheet: list (This computer online,
+  Studio Mac offline, Colab Base not connected), detail with OS, folder, last seen, worker
+  version and policy, three policies (Read only, Read and write, Full with approvals),
+  Revoke access for paired computers, and two add flows. **Another computer** shows the
+  join command (`mars worker start mars-join-… --host 192.168.1.20:7443 --pin 9f3a-…`), a
+  live 15-minute countdown, the safety phrase `amber-fox-42`, the folder-consent step and
+  a clearly labelled **Simulate pairing (demo)** button. **Google Colab** is honest about
+  being not connected and about plan limits: MARS cannot read the user's Google AI plan
+  tier. Settings has a matching **Bases** tab with an **Open Bases** button. The protocol
+  and threat model are in [BASES_PROTOCOL.md](../../documentation/BASES_PROTOCOL.md).
+
+**Not built in Wave 1 (blocked or later waves):** desktop↔host bridge X0–X2, real worker
+and pairing B1–B5, Colab G0–G4 (G0 needs a Google Cloud project and a real Colab account),
+real delegated Drone sessions D1+, and Rover library/memory R1+.
 
 ## Settings and customization levels
 
@@ -71,6 +129,8 @@ the production flow. New controls added in this pass:
 - Privacy & data: Save drafts automatically (stored); Keep chat history (changes act:
   older chats are removed from the list).
 - About & updates: Download updates automatically (stored).
+- Agent & sandbox: Let Rovers adapt the view — sets the default for new Outposts; each
+  Outpost keeps its own switch.
 
 ## Theme
 
@@ -97,7 +157,7 @@ principles.
 
 ## Screenshots
 
-`docs/screenshots/` holds 50 renders at 1440×900, produced by the real UI code through
+`docs/screenshots/` holds 67 renders at 1440×900, produced by the real UI code through
 `mars-desktop-shots`:
 
 | Area | Files |
@@ -110,6 +170,7 @@ principles.
 | Library and team | `40-artifacts` … `44-team-dark` |
 | Updates, setup, onboarding | `50-update-available` … `54-update-installing`, `60-setup-running` … `62-setup-failed`, `70-onboarding-welcome` … `72-onboarding-ready` |
 | Sheets | `80-shortcuts`, `81-about`, `82-crash` |
+| Wave 1: Outposts, View tools, Mission Map, Bases | `90-outpost-rover-header`, `91-outpost-header-dark`, `92-view-workbench` … `96-view-undo-toast`, `97-map-live` … `99-map-plain-outpost`, `100-bases-list` … `105-bases-dark`, `106-settings-bases` |
 
 Example: `docs/screenshots/27-settings-simple.png`,
 `docs/screenshots/28-settings-everything.png`,
@@ -122,14 +183,17 @@ src/
   main.rs          eframe entry point (gui feature)
   app.rs           MarsApp, draw_all, title bar, sidebar, menus, shortcuts
   state.rs         AppState, Action, SettingChange, apply_setting, demo flows
-  model.rs         data model, Settings, DetailLevel, models, demo data
+  model.rs         data model, Settings, DetailLevel, models, demo data, Rovers/Drones/Bases
+  viewplan.rs      View tools: presets, card registry, limits, undo, Rover fit (pure logic)
+  mission.rs       Mission Map graph builder from Outpost records (pure logic)
   theme.rs         palettes, fonts, radius, spacing, contrast tests
   widgets.rs       buttons, toggles, segmented controls, shadows, tips
   overlays.rs      command palette, dialogs, toasts
   icons.rs         icon set (generated outlines in icons_generated.rs)
   markdown.rs      markdown, code blocks, tables, diff rendering
   update.rs        update state machine
-  views/           home, agent, library (artifacts/customize/team), settings, sheets
+  views/           home, agent, library (artifacts/customize/team), settings, sheets,
+                   viewpanel (Outpost header + View panel), mission_map, bases
   bin/shots.rs     headless screenshot generator
 assets/            fonts, icons, OFL licences
 scripts/           icon generation helper

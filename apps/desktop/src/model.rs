@@ -115,6 +115,8 @@ pub struct Settings {
     pub save_drafts: bool,
     /// Download updates in the background when one is available.
     pub auto_update_download: bool,
+    /// Let a Rover adapt the layout and cards of its Outpost. New Outposts start with this value.
+    pub rover_adapt_view: bool,
     pub show_thinking: bool,
     pub send_on_enter: bool,
     pub language: String,
@@ -159,6 +161,7 @@ impl Default for Settings {
             history_days: 90,
             save_drafts: true,
             auto_update_download: false,
+            rover_adapt_view: true,
             theme: ThemePref::Light,
             font_scale: 1.0,
             density: Density::Comfortable,
@@ -327,6 +330,176 @@ pub struct Project {
     pub path: String,
     pub branch: String,
     pub open_tasks: u32,
+}
+
+// ---------------------------------------------------------------------------
+// Rovers, Drones and Bases (demo data for Wave 1)
+// ---------------------------------------------------------------------------
+
+/// A bot you can talk to: a name, a model, tool gates and a view style.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Rover {
+    pub id: String,
+    pub name: String,
+    pub role: String,
+    pub tagline: String,
+    /// Model preset id from [`MODELS`].
+    pub model: String,
+    /// Default effort for new Outposts: "low", "standard" or "high".
+    pub effort: String,
+    /// Avatar colour index.
+    pub color_idx: usize,
+    pub can_write: bool,
+    pub can_execute: bool,
+}
+
+impl Rover {
+    /// Initial for the round avatar.
+    pub fn initial(&self) -> String {
+        self.name.chars().next().map(|c| c.to_string()).unwrap_or_else(|| "R".into())
+    }
+}
+
+pub fn demo_rovers() -> Vec<Rover> {
+    vec![
+        Rover { id: "ember".into(), name: "Ember".into(), role: "Everyday copilot".into(), tagline: "Talk, plan and fix with a free default model.".into(), model: "mars-ember".into(), effort: "standard".into(), color_idx: 0, can_write: true, can_execute: true },
+        Rover { id: "scout".into(), name: "Scout".into(), role: "Research".into(), tagline: "Reads widely and brings back sources and a short brief.".into(), model: "mars-comet".into(), effort: "standard".into(), color_idx: 1, can_write: false, can_execute: false },
+        Rover { id: "fixer".into(), name: "Fixer".into(), role: "Code and checks".into(), tagline: "Edits a private copy, runs checks and keeps a receipt.".into(), model: "mars-ember".into(), effort: "high".into(), color_idx: 2, can_write: true, can_execute: true },
+        Rover { id: "scribe".into(), name: "Scribe".into(), role: "Writing".into(), tagline: "Drafts, shortens and shapes text without touching code.".into(), model: "mars-comet".into(), effort: "standard".into(), color_idx: 3, can_write: true, can_execute: false },
+    ]
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DroneStatus {
+    Running,
+    Waiting,
+    Done,
+    Failed,
+    Stopped,
+}
+
+impl DroneStatus {
+    pub fn label(self) -> &'static str {
+        match self {
+            DroneStatus::Running => "Running",
+            DroneStatus::Waiting => "Waiting",
+            DroneStatus::Done => "Done",
+            DroneStatus::Failed => "Failed",
+            DroneStatus::Stopped => "Stopped",
+        }
+    }
+    pub fn active(self) -> bool {
+        matches!(self, DroneStatus::Running | DroneStatus::Waiting)
+    }
+}
+
+/// A sub-session that an Outpost starts for one piece of work.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Drone {
+    pub id: String,
+    /// The Outpost this Drone belongs to.
+    pub chat_id: String,
+    pub name: String,
+    /// The exact job text shown to the user in plain words.
+    pub brief: String,
+    pub model: String,
+    pub status: DroneStatus,
+    pub progress: String,
+}
+
+pub fn demo_drones() -> Vec<Drone> {
+    vec![
+        Drone { id: "d1".into(), chat_id: "c1".into(), name: "Tests helper".into(), brief: "Run the unit tests and the protected CSV fixtures on the candidate fix.".into(), model: "mars-ember".into(), status: DroneStatus::Done, progress: "6 tests passed · 2.4 s".into() },
+        Drone { id: "d2".into(), chat_id: "c1".into(), name: "Docs helper".into(), brief: "Write the Outpost summary and list what changed.".into(), model: "mars-comet".into(), status: DroneStatus::Running, progress: "Writing the summary".into() },
+        Drone { id: "d3".into(), chat_id: "c3".into(), name: "Release helper".into(), brief: "Shorten the release notes to five bullets and keep the version number.".into(), model: "mars-comet".into(), status: DroneStatus::Done, progress: "5 bullets drafted".into() },
+    ]
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BaseKind {
+    ThisComputer,
+    RemoteComputer,
+    Colab,
+}
+
+impl BaseKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            BaseKind::ThisComputer => "This computer",
+            BaseKind::RemoteComputer => "Computer",
+            BaseKind::Colab => "Google Colab",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BaseStatus {
+    Online,
+    Offline,
+    NotConnected,
+}
+
+impl BaseStatus {
+    pub fn label(self) -> &'static str {
+        match self {
+            BaseStatus::Online => "Online",
+            BaseStatus::Offline => "Offline",
+            BaseStatus::NotConnected => "Not connected",
+        }
+    }
+}
+
+/// What a Base may do when a Rover asks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BasePolicy {
+    ReadOnly,
+    ReadWrite,
+    FullApprovals,
+}
+
+impl BasePolicy {
+    pub const ALL: [BasePolicy; 3] = [BasePolicy::ReadOnly, BasePolicy::ReadWrite, BasePolicy::FullApprovals];
+    pub fn label(self) -> &'static str {
+        match self {
+            BasePolicy::ReadOnly => "Read only",
+            BasePolicy::ReadWrite => "Read and write",
+            BasePolicy::FullApprovals => "Full, with approvals",
+        }
+    }
+    pub fn desc(self) -> &'static str {
+        match self {
+            BasePolicy::ReadOnly => "Rovers can read granted folders. Nothing changes.",
+            BasePolicy::ReadWrite => "Rovers can edit files in granted folders. Commands need approval.",
+            BasePolicy::FullApprovals => "Files and approved commands. Each Execute action still asks first.",
+        }
+    }
+}
+
+/// A computer or cloud GPU that runs work for Rovers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BaseInfo {
+    pub id: String,
+    pub name: String,
+    pub kind: BaseKind,
+    pub status: BaseStatus,
+    pub detail: String,
+    pub os: String,
+    pub folder: String,
+    pub policy: BasePolicy,
+    pub last_seen: String,
+    pub version: String,
+}
+
+pub fn demo_bases() -> Vec<BaseInfo> {
+    vec![
+        BaseInfo { id: "local".into(), name: "This computer".into(), kind: BaseKind::ThisComputer, status: BaseStatus::Online, detail: "Built-in worker · runs on this machine".into(), os: "macOS · arm64".into(), folder: "~/code/mars-workbench".into(), policy: BasePolicy::FullApprovals, last_seen: "Now".into(), version: crate::update::CURRENT_VERSION.into() },
+        BaseInfo { id: "studio".into(), name: "Studio Mac".into(), kind: BaseKind::RemoteComputer, status: BaseStatus::Offline, detail: "Last seen 2 hours ago".into(), os: "macOS 15 · arm64".into(), folder: "~/Projects".into(), policy: BasePolicy::ReadWrite, last_seen: "2 h ago".into(), version: crate::update::CURRENT_VERSION.into() },
+        BaseInfo { id: "colab".into(), name: "Colab Base".into(), kind: BaseKind::Colab, status: BaseStatus::NotConnected, detail: "Google account not connected".into(), os: "Google Colab (beta)".into(), folder: "—".into(), policy: BasePolicy::ReadOnly, last_seen: "Never".into(), version: "—".into() },
+    ]
 }
 
 // ---------------------------------------------------------------------------

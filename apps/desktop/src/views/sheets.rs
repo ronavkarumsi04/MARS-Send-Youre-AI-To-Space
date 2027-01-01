@@ -159,6 +159,8 @@ pub fn draw_sheet(ui: &mut Ui, st: &mut AppState, th: &Theme, acts: &mut Vec<Act
         Sheet::Update => update(ui, st, th, acts, now, screen),
         Sheet::Shortcuts => shortcuts(ui, st, th, acts, now, screen),
         Sheet::About => about(ui, st, th, acts, now, screen),
+        Sheet::MissionMap => crate::views::mission_map::sheet(ui, st, th, acts, now, screen),
+        Sheet::Bases => crate::views::bases::sheet(ui, st, th, acts, now, screen),
         Sheet::None => {}
     }
 }
@@ -765,8 +767,8 @@ fn channel_label(c: UpdateChannel) -> &'static str {
 
 pub fn shortcut_groups() -> Vec<(&'static str, Vec<(&'static str, &'static str)>)> {
     vec![
-        ("General", vec![("Command palette", "⌘ K"), ("New chat", "⌘ N"), ("New agent task", "⇧ ⌘ A"), ("Toggle sidebar", "⌘ B"), ("Toggle light and dark", "⇧ ⌘ L"), ("Settings", "⌘ ,"), ("Keyboard shortcuts", "⌘ /"), ("Show shortcuts", "?"), ("Close dialog, menu or panel", "Esc")]),
-        ("Go to", vec![("Chats", "⌘ 1"), ("Agent", "⌘ 2"), ("Artifacts", "⌘ 3"), ("Customize", "⌘ 4"), ("Team", "⌘ 5")]),
+        ("General", vec![("Command palette", "⌘ K"), ("New Outpost", "⌘ N"), ("New agent task", "⇧ ⌘ A"), ("Toggle sidebar", "⌘ B"), ("Toggle light and dark", "⇧ ⌘ L"), ("Settings", "⌘ ,"), ("Keyboard shortcuts", "⌘ /"), ("Show shortcuts", "?"), ("Close dialog, menu or panel", "Esc")]),
+        ("Go to", vec![("Outposts", "⌘ 1"), ("Agent", "⌘ 2"), ("Artifacts", "⌘ 3"), ("Customize", "⌘ 4"), ("Team", "⌘ 5")]),
         ("Writing a message", vec![("Send", "↩"), ("New line", "⇧ ↩"), ("Send from inside a field", "⌘ ↩"), ("Stop generating", "⌘ .")]),
         ("Agent tasks", vec![("Start the task", "⌘ ↩"), ("Approve the open dialog", "↩"), ("Cancel the open dialog", "Esc"), ("Open the inspector", "⇧ ⌘ I")]),
         ("Lists and menus", vec![("Move through items", "↑ ↓"), ("Open a submenu", "→"), ("Close a submenu or menu", "←"), ("Jump to the first result", "Home" )]),

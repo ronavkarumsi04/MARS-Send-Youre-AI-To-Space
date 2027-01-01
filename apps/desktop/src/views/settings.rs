@@ -135,6 +135,7 @@ pub fn draw_modal(ui: &mut Ui, st: &mut AppState, th: &Theme, acts: &mut Vec<Act
                             SettingsTab::Agent => tab_agent(ui, &mut c, col_w),
                             SettingsTab::Extensions => tab_extensions(ui, &mut c, col_w),
                             SettingsTab::Notifications => tab_notifications(ui, &mut c, col_w),
+                            SettingsTab::Bases => tab_bases(ui, &mut c, col_w),
                             SettingsTab::Shortcuts => tab_shortcuts(ui, th, col_w),
                             SettingsTab::Privacy => tab_privacy(ui, &mut c, col_w),
                             SettingsTab::About => tab_about(ui, &mut c, col_w),
@@ -270,7 +271,7 @@ fn show(c: &Ctx, lvl: DetailLevel) -> bool {
 fn tab_has_more(tab: SettingsTab, lvl: DetailLevel) -> bool {
     match lvl {
         DetailLevel::Complete => false,
-        DetailLevel::Simple => !matches!(tab, SettingsTab::Shortcuts | SettingsTab::About),
+        DetailLevel::Simple => !matches!(tab, SettingsTab::Shortcuts | SettingsTab::About | SettingsTab::Bases),
         DetailLevel::Balanced => matches!(tab, SettingsTab::Appearance | SettingsTab::Models | SettingsTab::Agent | SettingsTab::Privacy | SettingsTab::About),
     }
 }
@@ -313,7 +314,7 @@ fn simple_tab(ui: &mut Ui, c: &mut Ctx, col_w: f32, tab: SettingsTab) -> bool {
                 "team" => 3,
                 _ => 0,
             };
-            if let Some(i) = choice_row(ui, c, col_w, "Open on launch", "The view MARS shows when it starts.", &["Chats", "Agent", "Artifacts", "Team"], sel, "s-start") {
+            if let Some(i) = choice_row(ui, c, col_w, "Open on launch", "The view MARS shows when it starts.", &["Outposts", "Agent", "Artifacts", "Team"], sel, "s-start") {
                 c.acts.push(Action::SetStartView(["home", "agent", "artifacts", "team"][i].to_string()));
             }
         }
@@ -406,7 +407,7 @@ fn tab_general(ui: &mut Ui, c: &mut Ctx, col_w: f32) {
     toggle_row(ui, c, col_w, "Open MARS at login", "Start with your computer and stay in the menu bar.", c.st.settings.open_at_login, SettingChange::OpenAtLogin(!c.st.settings.open_at_login), "open-login");
 
     let cur = c.st.settings.start_view.clone();
-    let options = ["Chats", "Agent", "Artifacts", "Team"];
+    let options = ["Outposts", "Agent", "Artifacts", "Team"];
     let sel = match cur.as_str() {
         "agent" => 1,
         "artifacts" => 2,
@@ -752,6 +753,29 @@ fn tab_models(ui: &mut Ui, c: &mut Ctx, col_w: f32) {
 // Agent & sandbox
 // ---------------------------------------------------------------------------
 
+fn tab_bases(ui: &mut Ui, c: &mut Ctx, col_w: f32) {
+    let th = c.th;
+    let pal = &th.pal;
+    section(ui, th, "Bases", col_w);
+    let desc = "A Base is a computer or GPU that runs work for your Rovers: this computer, another computer with a one-line worker, or a Colab GPU from your Google account.";
+    let r = panel(ui, th, col_w, 96.0, None, None);
+    let g = ui.painter().layout_job(markdown::plain_job(desc, font(Weight::Regular, 12.5), pal.text_secondary, col_w - 36.0 - 146.0, 1.5, 12.5));
+    ui.painter().galley(Pos2::new(r.left() + 18.0, r.top() + 16.0), g, pal.text_secondary);
+    let br = Rect::from_min_size(Pos2::new(r.right() - 16.0 - 124.0, r.center().y - 15.0), Vec2::new(124.0, 30.0));
+    if widgets::button_at(ui, th, br, BtnKind::Primary, "Open Bases", Some(Icon::HardDrive), None, BtnSize::Sm, false, "open-bases-tab").clicked() {
+        c.acts.push(Action::OpenBases);
+    }
+    ui.add_space(14.0);
+    section(ui, th, "On this computer", col_w);
+    for b in c.st.bases.clone() {
+        let r = panel(ui, th, col_w, 54.0, None, None);
+        ui.painter().label_at(Pos2::new(r.left() + 18.0, r.center().y - 8.0), Align2::LEFT_CENTER, &b.name, font(Weight::Medium, 13.0), pal.text_primary);
+        let sub = format!("{} · {} · {}", b.kind.label(), b.status.label(), b.folder);
+        let sub = ui.painter().ellipsize(&sub, font(Weight::Regular, 12.0), col_w - 36.0);
+        ui.painter().label_at(Pos2::new(r.left() + 18.0, r.center().y + 9.0), Align2::LEFT_CENTER, &sub, font(Weight::Regular, 12.0), pal.text_muted);
+    }
+}
+
 fn tab_agent(ui: &mut Ui, c: &mut Ctx, col_w: f32) {
     let th = c.th;
     let pal = &th.pal;
@@ -785,6 +809,9 @@ fn tab_agent(ui: &mut Ui, c: &mut Ctx, col_w: f32) {
     section(ui, th, "Defaults for new tasks", col_w);
     toggle_row(ui, c, col_w, "Start with Write approved", "New tasks may edit their private workspace copy without a second prompt. Your checkout is never touched.", c.st.settings.approve_write_default, SettingChange::ApproveWriteDefault(!c.st.settings.approve_write_default), "def-write");
     toggle_row(ui, c, col_w, "Start with Execute approved", "New tasks may run the selected host checks in the offline sandbox.", c.st.settings.approve_execute_default, SettingChange::ApproveExecuteDefault(!c.st.settings.approve_execute_default), "def-exec");
+    ui.add_space(18.0);
+    section(ui, th, "Outpost view", col_w);
+    toggle_row(ui, c, col_w, "Let Rovers adapt the view", "A Rover can pick the layout and pin cards for its Outpost. Each change has an Undo, and you can turn this off for one Outpost.", c.st.settings.rover_adapt_view, SettingChange::RoverAdaptView(!c.st.settings.rover_adapt_view), "rover-view");
     if show(c, DetailLevel::Complete) {
         ui.add_space(18.0);
         section(ui, th, "Advanced sandbox", col_w);

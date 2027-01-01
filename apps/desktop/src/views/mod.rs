@@ -1,10 +1,13 @@
 //! View dispatch, shared scroll layout and the crash-recovery screen.
 
 pub mod agent;
+pub mod bases;
 pub mod home;
 pub mod library;
+pub mod mission_map;
 pub mod settings;
 pub mod sheets;
+pub mod viewpanel;
 
 use egui::{Align, Align2, Color32, CornerRadius, Id, Layout, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2};
 

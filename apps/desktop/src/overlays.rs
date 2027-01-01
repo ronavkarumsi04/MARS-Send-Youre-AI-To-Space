@@ -224,7 +224,8 @@ fn palette_items(st: &AppState) -> Vec<PalItem> {
     let mut push = |group: &'static str, label: &str, hint: &str, icon: Icon, action: Action| {
         v.push(PalItem { group, label: label.to_string(), hint: hint.to_string(), icon, action });
     };
-    push("Actions", "New chat", "⌘N", Icon::Plus, Action::NewChat);
+    push("Actions", "New Outpost", "⌘N", Icon::Plus, Action::NewChat);
+    push("Actions", "Open Bases", "", Icon::HardDrive, Action::OpenBases);
     push("Actions", "New agent task", "⇧⌘A", Icon::Bot, Action::NewAgentTask);
     push("Actions", "Open settings", "⌘,", Icon::Settings, Action::OpenSettings(SettingsTab::General));
     push("Actions", "Change appearance", "Theme, density, chat width", Icon::Palette, Action::OpenSettings(SettingsTab::Appearance));
@@ -237,7 +238,8 @@ fn palette_items(st: &AppState) -> Vec<PalItem> {
     push("Actions", "Run onboarding again", "", Icon::Rocket, Action::OpenOnboarding);
     push("Actions", "Set up workbench components", "", Icon::Package, Action::OpenSetup);
     for ch in &st.chats {
-        push("Chats", &ch.title, if ch.starred { "Starred chat" } else { "Chat" }, Icon::MessagesSquare, Action::OpenChat(ch.id.clone()));
+        push("Outposts", &ch.title, if ch.starred { "Starred Outpost" } else { "Outpost" }, Icon::MessagesSquare, Action::OpenChat(ch.id.clone()));
+        push("Outposts", &format!("Mission Map · {}", ch.title), "Map", Icon::Route, Action::OpenMissionMap(ch.id.clone()));
     }
     for t in &st.tasks {
         let hint = match t.status {
@@ -362,7 +364,7 @@ fn draw_palette(ui: &mut Ui, st: &mut AppState, th: &Theme, acts: &mut Vec<Actio
             .text_color(pal.text_primary)
             .desired_width(edit_rect.width())
             .margin(egui::Margin::symmetric(0, 0))
-            .hint_text(egui::RichText::new("Search chats, tasks, artifacts, settings…").font(font(Weight::Regular, 15.5)).color(pal.text_placeholder));
+            .hint_text(egui::RichText::new("Search Outposts, tasks, artifacts, settings…").font(font(Weight::Regular, 15.5)).color(pal.text_placeholder));
         let resp = ui.put(edit_rect, edit);
         let _ = resp;
     }
