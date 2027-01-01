@@ -2,9 +2,10 @@
 
 **Status:** Draft for approval · 1 January 2027 · No app code changed by this plan.
 
-This is the mega plan. It gives the new names, four big features, the order of work, and a large list of features for now and later. Read it, then approve it or mark what to change (§11).
+This is the mega plan. It gives the new names, four big features, the order of work, and
+a large list of features for now and later. Read it, then approve it or mark what to change (§11).
 
-Short answers to the three questions in the request:
+Short answers to the open questions in the request:
 
 - **Are we ready to build a Skydive-like feature?** Yes, if we build a MARS-native
   Mission Map. No, if we embed the open-source Skydive analyzer: it is a server/network
@@ -72,8 +73,8 @@ feature below must obey them.
 The Rust desktop (`apps/desktop`) runs on bundled demo data today. Live model calls and
 live services do not leave the machine yet. Demo versions of the new UI can be built and
 checked now. Live versions need a **desktop ↔ workbench host bridge** (loopback RPC, token
-in the OS keychain, same schemas). That bridge is Wave 2 and is the unlock for every live
-feature in this plan.
+in the OS keychain, same schemas). The bridge is a workstream with phases in §7 (X0–X2)
+and is the unlock for every live feature in this plan.
 
 ---
 
@@ -100,21 +101,26 @@ host validates every tool call before the UI sees it.
 
 **Side-panel cards (from a registry):**
 
-| Card | Shows | Limits |
-| --- | --- | --- |
-| `plan` | Checklist with todo / doing / done. | 30 items, 120 chars each. |
-| `steps` | Timeline of Outpost events. | 50 events. |
-| `files` | Changed files and +/- counts; a diff opens in the preview card. | 200 files. |
-| `preview` | One host-verified artifact (markdown, code, JSON, patch; later image, PDF, table). | One artifact. |
-| `checks` | Required host checks, state and duration. | 20 checks; log opens in the normal inspector. |
-| `table` | Small typed table. | 50 rows × 6 columns. |
-| `chart` | Bar or line chart from typed numbers. | 40 points. |
-| `note` | Short text. | 500 chars. |
-| `links` | Links to artifacts or internal routes only. | 12 links. |
+| Card | Shows | Data source | Limits |
+| --- | --- | --- | --- |
+| `plan` | Checklist with todo / doing / done. | Rover content. | 30 items, 120 chars each. |
+| `steps` | Timeline of Outpost events. | Host event records. | 50 events. |
+| `files` | Changed files and +/- counts; a diff opens in the preview card. | Host workspace diff record. | 200 files. |
+| `preview` | One artifact (markdown, code, JSON, patch; later image, PDF, table). | Host-verified artifact by id. | One artifact. |
+| `checks` | Required host checks, state and duration. | Host check runs. | 20 checks; log opens in the normal inspector. |
+| `table` | Small typed table. | Rover content. | 50 rows × 6 columns. |
+| `chart` | Bar or line chart from typed numbers. | Rover content. | 40 points. |
+| `note` | Short text. | Rover content. | 500 chars. |
+| `links` | Links to artifacts or internal routes only. | Rover content. | 12 links. |
 
-The first card components already exist as the Generative UI registry in the Electron
-shell (`PlanChecklist`, `CommandPreview`, `VerificationSummary`, `FileChangeSummary`).
-The Rust desktop gets one renderer for the same typed cards.
+**Provenance rule.** The four host-record cards (`steps`, `files`, `checks`, `preview`)
+take their data only from host-owned records: events, workspace diff records, check runs
+and hash-verified artifacts. They never take data from the model's tool arguments. The
+five Rover content cards (`plan`, `note`, `table`, `chart`, `links`) carry a small
+"From Rover" label, use content styling and never look like system chrome. The existing
+Electron Generative UI cards (`PlanChecklist`, `CommandPreview`, `VerificationSummary`,
+`FileChangeSummary`) are decision feedback only; they do not grant or run anything. The
+Rust desktop gets one renderer for the same typed cards.
 
 **Tools (working names):**
 
@@ -123,7 +129,7 @@ The Rust desktop gets one renderer for the same typed cards.
 | `mars_view_read` | Read | Returns the current preset, open slots, card registry and limits. |
 | `mars_view_layout` | Write | Sets the preset and the order of cards in the panel. |
 | `mars_view_pin` | Write | Adds or replaces one card by kind and typed data. |
-| `mars_view_unpin` | Write | Removes one card. |
+| `mars_view_unpin` | Write | Removes one Rover card. |
 | `mars_view_open` | Write | Opens a named artifact in the preview. |
 | `mars_view_reset` | Write | Returns the Outpost to the user's default view. |
 
@@ -131,6 +137,22 @@ All view writes are Outpost-scoped. They need no file approval, but each one is 
 in the Outpost event log with a plain summary ("Rover pinned the plan and opened the
 diff"). Limit: 4 changes per reply, coalesced into one transition. One undo step per
 reply.
+
+### Where the view plan lives and who writes it
+
+- **Owner.** The Outpost record in the host store owns the current view plan: a
+  validated JSON value with a `version` field (starts at 1). The desktop renders a
+  validated copy and keeps no second writer. In the demo, the Outpost model holds it.
+- **Writer.** Only the Outpost's own Rover, through the six tools above, while that
+  Outpost runs. A Drone cannot change its parent's view; it returns a card suggestion in
+  its result and the parent Rover may pin it. A promoted Outpost keeps its own view.
+- **The user always wins.** Pins, unpins and preset changes by hand are final for that
+  item. Cards carry a small origin mark (you / Rover). The Rover cannot unpin or replace
+  a user-pinned card.
+- **Undo.** Every accepted change appends an event. Undo applies the previous valid plan
+  from the event log. Reset returns to the user's default view.
+- **Versioning.** An unknown version or invalid value falls back to the default view
+  with no error. Changes to the format are additive.
 
 ### What the agent cannot change
 
@@ -196,18 +218,20 @@ and tests first).
 **Which Skydive I mean.** The open-source
 [skydive-project/skydive](https://github.com/skydive-project/skydive): a real-time
 network topology and protocol analyzer (Apache-2.0). Agents on each host collect network
-nodes and packet flows; an analyzer stores them (Elasticsearch) and serves a live graph
-that you query with Gremlin ([docs](https://skydive.network/documentation)). Its latest
-tagged release is v0.28.0 (August 2021); the repository is not archived but moves slowly.
-If you meant a different product, say so; the recommendation below does not depend on it.
+nodes and packet flows; an analyzer stores them (in memory, Elasticsearch or OrientDB)
+and serves a live graph that you query with Gremlin
+([docs](https://skydive.network/documentation)). Its latest tagged release is v0.28.0
+(August 2021); the repository is not archived but moves slowly. If you meant a different
+product, say so; the recommendation below does not depend on it.
 
 ### Should we embed Skydive?
 
 **No.** Three reasons:
 
-1. **Wrong stack for a desktop app.** It needs an analyzer, an agent per host, etcd,
-   Elasticsearch, libpcap and elevated privileges. That is an operator stack, and the
-   desktop app should not carry it.
+1. **Wrong stack for a desktop app.** It runs an analyzer and an agent per host, uses
+   etcd for coordination, stores topology and flows in memory, Elasticsearch or OrientDB,
+   and captures packets with libpcap/eBPF, usually with elevated privileges. That is an
+   operator stack, and the desktop app should not carry it.
 2. **Wrong layer.** It maps interfaces, bridges, namespaces and packets (L2–L4). Our users
    want to see what Rovers and Drones are doing, which Base ran what, and where a result
    came from. That is a graph of work, not a graph of packets.
@@ -290,24 +314,35 @@ Outposts and Drones read and write granted folders and run approved commands the
 the agent ran locally. The Outpost's brain and state stay in the MARS host. A new Outpost
 or Drone can choose a Base the way it chooses a model.
 
-### The command and the key
+### The join key and the command
 
 The example key in the request (`2081mars7163example9key9284`) is readable and short.
-That is not safe for remote control. The real key is generated, high entropy and
-one-time:
+That is not safe for remote control. A real join line carries a generated one-time key of
+at least 128 bits (the example below is 160 bits), the host address and the host's
+identity fingerprint. The desktop copies the whole line, so the user never types it by
+hand:
 
 ```text
-> mars worker start mars-join-7kq2-x9fd-3mzp-8rtw
+> mars worker start mars-join-7kq2-x9fd-3mzp-8rtw-6hvc-2nbx --host 192.168.1.20:7443 --pin 9f3a-c21e-7b04-58ad-2e61-0c73-94bb-16df
 ```
 
-- The join key has at least 128 bits of randomness, is grouped for reading, expires after
-  15 minutes and works once. After the exchange the worker gets its own credential and
-  the join key is burned. The desktop can cancel a key.
+- **The key** (`mars-join-…`) is the one-time secret. It expires after 15 minutes and
+  works once. After the exchange the worker gets its own credential and the join key is
+  burned; the desktop can cancel it. Until it is used, treat it like a password.
+- **`--host`** is where the worker connects. The worker connects outbound; nothing listens
+  on the Base computer.
+- **`--pin`** is the fingerprint of the host's long-lived identity key. The host makes
+  this key on first run and shows it in Settings → Bases. The worker checks the host's
+  key against the pin **before** it sends the join secret. A wrong pin stops the worker
+  before any file or command access. A Base remembers the host key it paired with; if
+  the host key changes, the Base refuses to connect until it is paired again.
+- For the relay (B3) the line carries a relay address in place of the direct host
+  address. The pin check and the one-time secret stay the same.
 - If MARS is not installed on that computer, the desktop also shows a one-line bootstrap
-  (downloads the signed worker, then starts it with the key):
+  (downloads the signed worker, then starts it with the same arguments):
 
   ```text
-  curl -fsSL https://<mars-download-host>/worker.sh | sh -s -- mars-join-7kq2-x9fd-3mzp-8rtw
+  curl -fsSL https://<mars-download-host>/worker.sh | sh -s -- mars-join-7kq2-x9fd-3mzp-8rtw-6hvc-2nbx --host 192.168.1.20:7443 --pin 9f3a-c21e-7b04-58ad-2e61-0c73-94bb-16df
   ```
 
   The final domain and the signed binaries are part of B3 (below). Windows gets a
@@ -315,18 +350,21 @@ one-time:
   only downloads and checks the worker; the worker binary's signature and digest are
   verified before it runs. A stricter path (download, check the published SHA-256, then
   run) is printed beside it.
-- Both screens show a short safety phrase after the exchange ("amber-fox-42"). If the
-  phrases differ, stop and revoke the Base.
 
 ### Pairing flow
 
-1. Desktop: **Settings → Bases → Add a Base → Another computer**. The host creates a join
-   key and shows the one line and a countdown.
+1. Desktop: **Settings → Bases → Add a Base → Another computer**. The host creates the
+   join key and shows the line and a countdown.
 2. On the other computer: run the line. The worker starts in the current folder and checks
    OS, architecture and its signed build.
-3. The worker connects **outbound** to the host. Nothing listens on the other computer.
-4. The desktop shows the Base as **Online**, with name, OS and the granted folder.
-5. In an Outpost or new task, pick **Run on: Studio Mac**. Rovers and Drones get the
+3. The worker connects to `--host` and verifies the host key against `--pin` before it
+   sends the one-time secret. The host then issues the worker its own credential.
+4. Both screens show the same short safety phrase, derived from the exchanged keys
+   ("amber-fox-42"). The worker asks the person at that computer to confirm it matches
+   the desktop **before** any folder is shared or a command is allowed. If the phrases
+   differ, stop and revoke the Base.
+5. The desktop shows the Base as **Online**, with name, OS and the granted folder.
+6. In an Outpost or new task, pick **Run on: Studio Mac**. Rovers and Drones get the
    normal Read / Write / Execute tools, routed to that Base with the normal approval
    gates.
 
@@ -348,7 +386,8 @@ one-time:
 ### Transport and the relay
 
 - **B1–B2 (direct):** the worker connects to the MARS host directly, over loopback or the
-  local network with TLS. This works on the same Wi-Fi and for tests.
+  local network with TLS pinned to the host identity key. This works on the same Wi-Fi
+  and for tests.
 - **B3 (any network):** a small MARS relay pairs the Base and the host with
   end-to-end encryption. The relay forwards ciphertext only; it cannot read files,
   commands or results. The user can self-host the relay, and the desktop can also connect
@@ -363,6 +402,9 @@ one-time:
   revision fencing, full tree hash verification after every change, journaled restore,
   checkpoints, path confinement, symlink refusal, bounded output, never retry a lost
   command start, fail closed on a mismatch.
+- Each host has a long-lived identity key. The join line pins its fingerprint. The worker
+  verifies the host before it reveals the secret, and the safety phrase is checked before
+  any access. A changed host key stops the Base until it is paired again.
 - The worker enforces policy locally too. It does not trust the host to send safe paths
   or commands.
 - Execute only with the existing Execute approval. If Docker is present on the Base, offer
@@ -395,8 +437,8 @@ one-time:
 
 | Phase | Scope | Exit check |
 | --- | --- | --- |
-| **B0** (Wave 1) | Desktop Bases settings and Add-a-Base flow on demo data; protocol + threat-model doc. | Shots and state tests; protocol doc reviewed. |
-| **B1** (Wave 2) | Host + worker, join key, direct connect; Read/Write/diff with hash-verified trees; audit log. | Two local processes attach; shared conformance suite passes; lost start is not retried. |
+| **B0** (Wave 1) | Desktop Bases settings and Add-a-Base flow on demo data; protocol + threat-model doc (token format, host identity key, pin check, safety phrase). | Shots and state tests; protocol doc reviewed. |
+| **B1** (Wave 2) | Host + worker, join key, host pin check, direct connect; Read/Write/diff with hash-verified trees; audit log. | Two local processes attach; shared conformance suite passes; a wrong pin gives zero access; lost start is not retried. |
 | **B2** (Wave 2) | Execute with approvals, limits, local consent, pause and stop, reconnect; macOS and Linux worker builds. | Fake-host tests; stop-everything test; no secret in logs. |
 | **B3** (Wave 3) | Relay, end-to-end encryption, signed one-line install, Windows worker. | Relay sees ciphertext only; revoke cuts access at once. |
 | **B4** (Wave 3) | Run on: picker; Drones on Bases; parallel Bases; map Base layer. | Two Bases run two Drones in one Outpost. |
@@ -422,15 +464,20 @@ Since **22 September 2026**, eligible Google AI plans include Google Colab compu
 
 | Plan (US price) | Colab compute units per month | Colab notes |
 | --- | --- | --- |
+| Google AI Plus — $4.99 | 50 | Where offered; Google lists the benefit as available on the web. |
 | Google AI Pro — $19.99 | 200 | Expanded accelerator access, longer runtimes |
 | Google AI Ultra 5x — $99.99 | 1,000 | Premium GPU access, longer background runs |
 | Google AI Ultra 20x — $199.99 | 2,000 | Same Ultra benefits |
 
-Important limits, in Google's own documents: these are **shared managed Colab runtimes,
-not a reserved GPU**. Accelerator type, capacity and machine lifetime can vary and are
-not guaranteed. Compute units are not visible through the public API. The Colab benefits
-do not apply to free trials, storage-only plans, or places where paid Colab is not
-available.
+Prices are US prices; plan availability, prices and benefits vary by country. Important
+limits, in Google's own documents: these are **shared managed Colab runtimes, not a
+reserved GPU**. Accelerator type, capacity and machine lifetime can vary and are not
+guaranteed. There is no documented endpoint for the compute-unit balance. Google's help
+pages list the Colab benefit as **available on the web**, for users 18 and older, on paid
+plans only (not free trials), and only in countries where paid Colab exists. The
+16 November API announcement says the API inherits subscription benefits; whether
+Google AI plan compute works through a third-party API client is not documented. G0 must
+prove it.
 
 ### What the official API allows
 
@@ -443,9 +490,9 @@ available.
   scope `https://www.googleapis.com/auth/colaboratory`. MARS needs its own Google Cloud
   project with the Colab API enabled and quotas.
 - **No public API reports the user's Google AI plan tier.** `getSubscription` returns
-  only the Colab tier (free / Pro / Pro+), not AI Pro or Ultra, and there is no
-  compute-unit balance endpoint. So MARS must gate on **eligibility the API reports**
-  (runtime specs and create) and must never claim "you are on Google AI Pro".
+  only the Colab tier (free / Pro / Pro+), not AI Plus, AI Pro or Ultra, and there is no
+  documented compute-unit balance endpoint. So MARS must gate on **eligibility the API
+  reports** (runtime specs and create) and must never claim "you are on Google AI Pro".
 - Beta risks: the API is v1beta; the official CLI repository notes that OAuth/ADC quota
   projects may need to be allowlisted for `colaboratory.googleapis.com` and that custom
   OAuth clients can get HTTP 403. Confirm this with Google before shipping.
@@ -479,16 +526,16 @@ available.
 
 | Phase | Scope | Exit check |
 | --- | --- | --- |
-| **G0** (spike first) | Command-line spike with the official Colab API: sign in, `runtimespecs.list`, create a runtime, connect through `connectionInfo`, run `nvidia-smi`, stop. | Works from our Google Cloud project on a normal AI-plan account, or we park this feature and report why. This gate runs before any G1 promise. |
+| **G0** (spike first) | Command-line spike with the official Colab API: sign in, `runtimespecs.list`, create a runtime, connect through `connectionInfo`, run `nvidia-smi`, stop. | Works from our Google Cloud project on a normal AI-plan account; the AI-plan Colab benefit is honored through the API (not only the web); allowlist and quota needs are known. If any of this fails, park the feature and report why. This gate runs before any G1 promise. |
 | **G1** (Wave 2) | Desktop account UI, eligibility list, connect/disconnect, Bases card (demo with a fake Colab API in tests). | Fake-server tests; tokens never in logs or state; disconnect removes access. |
 | **G2** (Wave 2) | Host client: start/stop, code run with output, file transfer, idle stop, limits, audit. | Fake API end-to-end; a lost start is not retried; stop always works. |
 | **G3** (Wave 3) | Rover tools on the Colab Base (run, upload, download, list) with approvals; map node. | Offline tests with fake Jupyter; approval gate test. |
 | **G4** (later) | Training and specialist bridge: `@mars/training` and vLLM on the Colab Base. | Offline tests; one live plumbing run when a GPU is available. |
 
-**Are we ready?** The UI and harness are normal work. The open item is Google's side:
-the allowlist/quota check, the beta API, and the entitlement gap. G0 answers all three in
-days, not weeks. Start with G0. If it fails, the rest of Bases still works and the Colab
-Base waits.
+**Are we ready?** The UI and harness are normal work. The open items are on Google's
+side: the allowlist/quota check, the beta API, the web-only wording and the entitlement
+gap. G0 answers those before we make the feature a promise. Start with G0. If it fails,
+the rest of Bases still works and the Colab Base waits.
 
 ---
 
@@ -498,23 +545,63 @@ Waves are order, not dates. Each wave ends with tests, screenshots for UI, and a
 
 | Wave | Name | Contents |
 | --- | --- | --- |
-| **1** | Names and windows | New names in UI copy and docs; View tools V0 (presets, cards, undo, switch); Mission Map M0 (demo graph, replay); Bases B0 (screens + protocol doc); Colab G0 spike beside the rest. All demo-visible and testable now. |
-| **2** | First real connections | Desktop ↔ host bridge; View V1 (contract + tools); Mission Map M1 (live projection); Bases B1–B2 (worker, join key, files, execute, local consent); Colab G1–G2 if G0 passes. |
-| **3** | Anywhere | Bases B3–B4 (relay, installers, Run on picker, parallel Bases); Map M2 (Bases layer, Fleet view); Colab G3; View V2 (Rover preferences); approval inbox; Outpost search. |
-| **4** | Fleet | Schedules and triggers, Fleet alerts, richer cards, training/serving on a Colab Base, shared Outposts, and the highest-value items from §8 marked Later. |
+| **1** | Names and windows | New names in UI copy and docs; Rovers R0 and Drones D0 (demo Rover, Drone list, Stop all); View tools V0 (presets, cards, undo, switch); Mission Map M0 (demo graph, replay); Bases B0 (screens + protocol doc); Colab G0 spike beside the rest. All demo-visible and testable now. |
+| **2** | First real connections | Desktop ↔ host bridge X0–X1; Rovers R1, Drones D1 (real delegated children in the tree); View V1 (contract + tools); Mission Map M1 (live projection); Bases B1–B2 (worker, join check, files, execute, local consent); Colab G1–G2 if G0 passes. |
+| **3** | Anywhere | Bases B3–B4 (relay, installers, Run on picker, parallel Bases); Map M2 (Bases layer, Fleet view); Colab G3; View V2; Rovers R2–R3, Drones D2; bridge X2; approval inbox; Outpost search. |
+| **4** | Fleet | Schedules and triggers, Fleet alerts, richer cards (V3), Colab training G4, shared Outposts, Drones D3, and the highest-value items marked Later in §8. |
 
-Wave 1 needs no live service. Waves 2–3 depend on the desktop ↔ host bridge and, for the
-relay, a hosting decision.
+### Rovers and Drones (`R` and `D` phases)
+
+| Phase | Scope | Exit check |
+| --- | --- | --- |
+| **R0** (Wave 1) | Rust desktop: Rover model (name, icon, model, tools, approval defaults, view style); Rover picker on New Outpost; the Outpost header shows its Rover; demo Rovers. | Shots and state tests; a new Outpost starts with its Rover's defaults. |
+| **R1** (Wave 2) | Host Rover config (`mars.rovers/v1`) in host state. Tools and approval defaults map onto the existing task launch options. No new loop. | Offline tests; new Outposts get the defaults; existing Outposts keep their snapshot. |
+| **D0** (Wave 1) | Rust desktop: Drones list in the Outpost and in the board preset; Stop all (demo). | Shots and state tests. |
+| **D1** (Wave 2) | Drone tree from real delegated child sessions: status, link to the brief, stop. Read-only projection over existing data. | A delegated child session shows under its Outpost; stop calls the existing cancel path. |
+| **R2** (Wave 3) | Rover library (starter Rovers), Save as Rover, Rover handoff. | A saved Rover reproduces its model, tools, defaults and view style. |
+| **R3** (Wave 3) | Rover memory (visible and editable), Rover inbox for results that need you. | Every stored Rover fact can be seen, edited and deleted. |
+| **D2** (Wave 3) | Drone briefs, per-Drone budget and time caps, promote a Drone to an Outpost, parallel Drones on Bases. | Two Drones run on two Bases; budget holds come from the shared Outpost budget. |
+| **D3** (Wave 4) | Drone to Drone messages, Drone replay on the Mission Map. | Bounded handoffs; no runaway chatter. |
+
+### Desktop ↔ host bridge (`X` phases)
+
+The bridge is how the Rust desktop talks to the local workbench host. It follows the
+existing client rules: loopback bind only, bearer token, no `Origin` header, strict
+schemas from `packages/contracts` mirrored with a schema-hash test, no remote binding.
+The token lives in the OS keychain (or a 0600 connection file) and never in logs, state or
+error text.
+
+| Phase | Scope | Exit check |
+| --- | --- | --- |
+| **X0** (Wave 2) | Loopback RPC client; read the token; `workbench.describe`; read methods (`tasks.list/inspect/events/artifact/diff`); schema version check. | The desktop lists real Outposts from the local host; the token never appears in logs. |
+| **X1** (Wave 2) | Mutations the new features need (create/start/steer/cancel); event stream with a resume cursor. | An Outpost is created and watched end to end against the local host. |
+| **X2** (Wave 3) | Failure states and reconnect: host offline, token rejected, version mismatch, host restarted. Each says what to do next. | Kill and restart tests; stale data is never shown as live. |
+
+Wave 1 needs no live service. Waves 2–3 depend on X0–X1 and, for the relay, a hosting
+decision.
 
 ---
 
 ## 8. The big feature list
 
-Horizons: **Now** = Waves 1–2 · **Next** = Wave 3 · **Later** = after the four big
-features work end to end · **Beyond** = moonshot or needs a new service or team.
+Horizons are targets and match the wave numbers: **Now** = Waves 1–2, **Next** = Wave 3,
+**Later** = Wave 4 or after, **Beyond** = moonshot or needs a new service or team. Where a
+phase table exists (§3–§7), the phase table decides the order.
 Sizes: S (< 1 day), M (2–4 days), L (1–2 weeks), XL (> 2 weeks). Sizes are rough relative
-effort, not dates. "(exists)" means the repo already has a backend for it, usually with
-offline tests only; the work is to surface it in the Rust desktop or make it live.
+effort, not dates.
+Markers: **(exists)** = the repo has a backend with offline tests; the UI or live wiring
+is the work. **(partly exists)** = some pieces exist, others do not.
+
+The main workstreams are detailed with phases in §3–§7. They are not repeated here, so
+there is one place to update them.
+
+| Main workstream | Phases and exit checks | Waves |
+| --- | --- | --- |
+| **Rovers and Drones** (names §1) | §7, R and D phases | R0/D0 Wave 1 · R1/D1 Wave 2 · R2–R3/D2 Wave 3 · D3 later |
+| **View tools** (layout, cards, undo, consent) | §3 | V0 Wave 1 · V1 Wave 2 · V2 Wave 3 · V3 later |
+| **Mission Map** (map, replay, Fleet, alerts, optional Skydive layer) | §4 | M0 Wave 1 · M1 Wave 2 · M2 Wave 3 · M3 later · M4 beyond |
+| **Bases** (one-line attach, folders, execute, relay, installers) | §5 | B0 Wave 1 · B1–B2 Wave 2 · B3–B4 Wave 3 · B5 later |
+| **Colab Base** (Google sign-in, eligibility, start/stop, code run, tools, training) | §6 | G0 Wave 1 · G1–G2 Wave 2 · G3 Wave 3 · G4 later |
 
 ### A. Names and identity
 
@@ -533,11 +620,11 @@ offline tests only; the work is to surface it in the Rust desktop or make it liv
 | # | Feature | What it gives | When | Size |
 | --- | --- | --- | --- | --- |
 | 8 | Per-Rover tool permissions and approval defaults | A Rover that only reads cannot write by accident. | Now | M |
-| 9 | Per-Rover model, effort and fallback list | Each Rover has its own brain and cheap backup. | Next | S |
+| 9 | Per-Rover model, effort and fallback list | Each Rover has its own brain and a cheap backup. | Next | S |
 | 10 | Rover memory | Private notes plus shared team memory; visible and editable. | Next | L |
 | 11 | Rover handoff | Pass an Outpost or artifact to another Rover with a short brief. | Next | M |
 | 12 | Rover inbox | Results that need you: approvals, questions, finished drafts. | Next | M |
-| 13 | Rover skills | Attach skills from the store; suggest one when it fits. (exists, needs UI) | Later | M |
+| 13 | Rover skills | Attach skills from the store; suggest one when it fits. (exists) | Later | M |
 | 14 | Rover schedules | "Every Monday 9:00, write my release notes." | Later | M |
 | 15 | Rover triggers | Watch a folder, repo or feed and start an Outpost. | Later | L |
 | 16 | Rover voice | Push-to-talk talk with the Rover; text stays the source. | Later | L |
@@ -565,7 +652,7 @@ offline tests only; the work is to surface it in the Rust desktop or make it liv
 
 | # | Feature | What it gives | When | Size |
 | --- | --- | --- | --- | --- |
-| 31 | Drone tree under the Outpost | See each helper, its status, cost and result. | Next | M |
+| 31 | Drone tree under the Outpost | See each helper, its status, cost and result. | Now | M |
 | 32 | Parallel Drones | Research, code and tests at the same time. | Next | L |
 | 33 | Drone brief | The exact job text shown to the user in plain words. | Next | S |
 | 34 | Drone budget and time caps | Shared Outpost budget; each Drone has a ceiling. | Next | M |
@@ -574,217 +661,150 @@ offline tests only; the work is to surface it in the Rust desktop or make it liv
 | 37 | Drone to Drone messages | Bounded handoffs; no runaway chatter. | Later | L |
 | 38 | Drone replay | Replay one Drone's steps on the Mission Map. | Later | S |
 
-### E. View tools and the interface
+### E. Models, context and cost
 
 | # | Feature | What it gives | When | Size |
 | --- | --- | --- | --- | --- |
-| 39 | View presets (chat, workbench, review, board, focus) | The Outpost fits the job. | Now | M |
-| 40 | Pinned cards (9 kinds) | Plan, files, checks and more beside the chat. | Now | L |
-| 41 | Undo, reset and the "View set by Rover" chip | The user stays in control. | Now | S |
-| 42 | Per-Outpost "Let this Rover adapt the view" switch | Consent, visible and reversible. | Now | S |
-| 43 | View change history | Who changed what, when, with a link to the event. | Now | S |
-| 44 | Pin a reply or artifact by hand | The user can pin too. | Next | S |
-| 45 | "Use this layout for this Rover" | Remember a layout the user likes. | Next | S |
-| 46 | More cards: image, PDF, side-by-side diff, dataset, terminal | More jobs fit on screen. | Later | L |
-| 47 | Board preset | Outpost kanban of tasks and Drones. | Later | M |
-| 48 | Presentation walk | Turn an Outpost into a read-only slide walk. | Later | M |
-| 49 | Content-fit widths | Wide diff or table opens in the review preset automatically. | Later | M |
-| 50 | View tool tests and golden shots | Every preset stays pixel-checked. | Now | S |
+| 39 | Model picker in the desktop | Per Outpost, with the Rover default and fallbacks. | Next | S |
+| 40 | Auto routing with a reason | "Picked the free route because…" in plain words. | Next | M |
+| 41 | Context meter and one-click compact | See how full the window is before it overflows. | Next | M |
+| 42 | Cost ledger and caps | Per Outpost, Rover and Base; alerts before a cap. | Next | M |
+| 43 | Local model health | Ollama now; llama.cpp later; hardware check. (partly exists) | Next | S |
+| 44 | Image and screenshot input | Ask about a picture or a screen. | Next | M |
+| 45 | Provider health page | Quotas, rate limits, retry state; no secrets. | Next | S |
+| 46 | Keys in the OS keychain | Add, replace and test a key safely. | Next | M |
+| 47 | Paid consent per Outpost | Price preview; consent never global. | Next | M |
+| 48 | Side-by-side model compare | Ask two models the same question. | Later | M |
+| 49 | Response cache toggle | Reuse repeated questions on request. | Later | M |
+| 50 | Specialist answers, labeled | "Answered by your specialist." (exists) | Later | M |
 
-### F. Mission Map (Skydive-style)
-
-| # | Feature | What it gives | When | Size |
-| --- | --- | --- | --- | --- |
-| 51 | Outpost map | Live graph of one Outpost: Rovers, Drones, tools, checks. | Now | L |
-| 52 | Replay scrubber | Move through time and watch the Outpost again. | Now | L |
-| 53 | Flow inspector | Click an edge: what, when, how long, tokens, cost. | Now | M |
-| 54 | Filters and search | By Rover, Base, tool, status or label text. | Now | S |
-| 55 | Live "Now" mode | Optional follow of current work, motion-safe. | Next | M |
-| 56 | Fleet map | All Outposts, grouped by Base and Rover; clusters above 200 nodes. | Next | L |
-| 57 | Map alerts | Stuck Drone, failed check, Base offline, budget near cap. | Later | M |
-| 58 | Map export | PNG, SVG or JSON, redacted like events. | Later | S |
-| 59 | Optional Skydive layer | Show a user-run Skydive server's network topology, read-only. | Beyond | L |
-| 60 | Opt-in Base network metadata | Flow metadata from a Base; never packet payloads. | Beyond | XL |
-
-### G. Bases
+### F. Tools and integrations
 
 | # | Feature | What it gives | When | Size |
 | --- | --- | --- | --- | --- |
-| 61 | Add a Base with one line and a one-time key | Attach a computer in a minute. | Now (UI) / Next | L |
-| 62 | Bases settings | Status, OS, folders, policy, last seen, Revoke. | Now | M |
-| 63 | Folder grants with local consent | The person at that computer says yes. | Next | M |
-| 64 | Run on picker | Choose This computer, a Base or a Colab Base. | Next | M |
-| 65 | Hash-verified remote files | Read, write, diff, checkpoints; the host never trusts the Base's word. | Next | L |
-| 66 | Execute with desktop approval | Commands run only through the Execute gate. | Next | L |
-| 67 | "Ask on this computer" mode | A second yes on the Base for sensitive actions. | Next | M |
-| 68 | Stop everything on a Base | One button stops all commands and pauses the Base. | Next | S |
-| 69 | Relay for any network | Outbound-only connection, end-to-end encrypted, self-host option. | Next | XL |
-| 70 | Signed one-line installer | macOS, Linux, Windows worker builds. | Next | L |
-| 71 | Parallel Bases | Two Drones, two computers, one Outpost. | Next | L |
-| 72 | Base activity and audit | What ran there, when, by which Outpost. | Later | M |
-| 73 | Docker sandbox on a Base | When Docker exists; honest "no OS isolation" otherwise. | Later | L |
-| 74 | Copy between Bases | Explicit, approved, hash-checked file copy. | Later | M |
-| 75 | SSH Base | Attach a server without installing a worker. | Beyond | L |
-| 76 | See a Base's screen | Opt-in screen view through Watch. | Beyond | XL |
+| 51 | MCP server manager | Add, allow per Rover, health, revoke. | Next | L |
+| 52 | Browser worker, live view | A Rover browses with a guard; you see the page and action. (exists) | Later | M |
+| 53 | Screen and video watch | "Look at this" with a recorded check. (exists) | Later | M |
+| 54 | Terminal panel per Outpost | History, approval state and output in one place. | Next | M |
+| 55 | Git panel | Branch, diff, commit (approval), open PR (explicit approval). | Next | L |
+| 56 | GitHub issues as Outposts | Import an issue; link the PR back. | Next | L |
+| 57 | Open in editor | Hand a file and a line to VS Code or the system editor. | Later | M |
+| 58 | Drag-and-drop files | Add files, folders or screenshots to an Outpost. | Next | S |
+| 59 | Calendar, mail and docs connectors | With per-Rover grants and the integration gate. | Later | L |
+| 60 | Push and email notifications | Phone push; a morning digest. | Later | M |
+| 61 | Signed webhooks | "Outpost finished" → POST to your URL. | Later | M |
+| 62 | `mars` CLI parity | Every new feature has a CLI path. | Next | M |
+| 63 | Data viewer | CSV, JSON, SQLite tables and small charts. | Next | M |
+| 64 | Document writer | Markdown and PDF export; later Word. | Next | M |
 
-### H. Google Colab Base
+### G. Memory, skills and knowledge
 
 | # | Feature | What it gives | When | Size |
 | --- | --- | --- | --- | --- |
-| 77 | Google account connect (official OAuth) | A safe sign-in; tokens in the keychain. | Next | M |
-| 78 | Eligibility view | What Google says this account can run. | Next | S |
-| 79 | Start and stop Colab Base | A GPU Base in one click; idle auto-stop; kill switch. | Next | L |
-| 80 | Run code and files on the Colab Base | Outputs and artifacts come back to the Outpost. | Next | L |
-| 81 | Rover tools on the Colab Base | Run, upload, download, list, with approvals. | Later | M |
-| 82 | One-click training job | `@mars/training` on the Colab Base. | Later | L |
-| 83 | Specialist serving on the Colab Base | vLLM on a GPU Base. (exists, offline only) | Beyond | XL |
-| 84 | GPU job queue and caps | Time and spend limits, honest status labels. | Later | M |
-| 85 | Other GPU clouds with your own key | Same Base contract, other providers. | Beyond | XL |
+| 65 | Visible memory | See, edit and delete what MARS remembers. (exists) | Next | M |
+| 66 | Memory proposal review | Accept or reject with a diff. (exists) | Next | S |
+| 67 | Skills library | Installed, drafts, proposals, undo. (exists) | Next | M |
+| 68 | Project conventions viewer | AGENTS.md, CLAUDE.md and skills found in a project. (exists) | Next | S |
+| 69 | "Remember this" / "Forget this" | One-click control from chat. | Next | S |
+| 70 | Outpost recaps kept over time | A short history of where the work stood. | Next | M |
+| 71 | Cross-Outpost recall with sources | "Where did I see this?" with citations. | Later | M |
+| 72 | Learning digest | A short weekly summary of suggested memories and skills; accept or reject only. | Later | S |
+| 73 | Project knowledge graph | Ask about code structure. (exists) | Later | M |
 
-### I. Models, context and cost
-
-| # | Feature | What it gives | When | Size |
-| --- | --- | --- | --- | --- |
-| 86 | Model picker in the desktop | Per Outpost, with the Rover default and fallbacks. | Next | S |
-| 87 | Auto routing with a reason | "Picked the free route because…" shown in plain words. | Next | M |
-| 88 | Context meter and one-click compact | See how full the window is before it overflows. | Next | M |
-| 89 | Cost ledger and caps | Per Outpost, Rover and Base; alerts before a cap. | Next | M |
-| 90 | Local model health | Ollama now; llama.cpp later; hardware check. (partly exists) | Next | S |
-| 91 | Image and screenshot input | Ask about a picture or a screen. | Next | M |
-| 92 | Provider health page | Quotas, rate limits, retry state; no secrets. | Next | S |
-| 93 | Keys in the OS keychain | Add, replace and test a key safely. | Next | M |
-| 94 | Paid consent per Outpost | Price preview; consent never global. | Next | M |
-| 95 | Side-by-side model compare | Ask two models the same question. | Later | M |
-| 96 | Response cache toggle | Reuse repeated questions on request. | Later | M |
-| 97 | Specialist answers, labeled | "Answered by your specialist." (exists, offline only) | Later | M |
-
-### J. Tools and integrations
+### H. Verification, safety and trust
 
 | # | Feature | What it gives | When | Size |
 | --- | --- | --- | --- | --- |
-| 98 | MCP server manager | Add, allow per Rover, health, revoke. | Next | L |
-| 99 | Browser worker, live view | A Rover browses with a guard; you see the page and action. (exists, needs UI) | Later | M |
-| 100 | Screen and video watch | "Look at this" with a recorded check. (exists, needs UI) | Later | M |
-| 101 | Terminal panel per Outpost | History, approval state and output in one place. | Next | M |
-| 102 | Git panel | Branch, diff, commit (approval), open PR (explicit approval). | Next | L |
-| 103 | GitHub issues as Outposts | Import an issue; link the PR back. | Next | L |
-| 104 | Open in VS Code | Jump to the exact file and line. (exists, needs UI) | Next | S |
-| 105 | Drag-and-drop files | Add files, folders or screenshots to an Outpost. | Next | S |
-| 106 | Calendar, mail and docs connectors | With per-Rover grants and the integration gate. | Later | L |
-| 107 | Push and email notifications | Phone push; a morning digest. | Later | M |
-| 108 | Signed webhooks | "Outpost finished" → POST to your URL. | Later | M |
-| 109 | `mars` CLI parity | Every new feature has a CLI path. | Next | M |
-| 110 | Data viewer | CSV, JSON, SQLite tables and small charts. | Next | M |
-| 111 | Document writer | Markdown and PDF export; later Word. | Next | M |
+| 74 | Dry-run mode | Plan only, no tools, no changes. | Next | S |
+| 75 | Permission receipts | Why a gate opened, what changed, by which tool. | Next | S |
+| 76 | Sandbox chooser with honest labels | Docker, Base or Colab; what isolation is real. | Next | M |
+| 77 | Secret scanner before remote runs | Block keys and tokens before they reach a Base or Colab. | Next | M |
+| 78 | Untrusted-content labels | Mark web, file and Base text; ignore instructions inside it. | Next | L |
+| 79 | Kill switch | Stop all Rovers, Drones and Bases; revoke tokens. | Next | M |
+| 80 | Audit log export | JSONL of every action and approval. | Later | S |
+| 81 | Sandboxed link opening | Open links from chat in a safe viewer. | Later | M |
+| 82 | Signed receipt sharing | Share a verified receipt that anyone can check. (partly exists) | Later | M |
+| 83 | Two-device approval | A second device confirms a dangerous action. | Beyond | L |
 
-### K. Memory, skills and knowledge
+### I. Automation and orchestration
 
 | # | Feature | What it gives | When | Size |
 | --- | --- | --- | --- | --- |
-| 112 | Visible memory | See, edit and delete what MARS remembers. (exists, needs UI) | Next | M |
-| 113 | Memory proposal review | Accept or reject with a diff. (exists, needs UI) | Next | S |
-| 114 | Skills library | Installed, drafts, proposals, undo. (exists, needs UI) | Next | M |
-| 115 | Project conventions viewer | AGENTS.md, CLAUDE.md and skills found in a project. (exists) | Next | S |
-| 116 | "Remember this" / "Forget this" | One-click control from chat. | Next | S |
-| 117 | Outpost recaps kept over time | A short history of where the work stood. | Next | M |
-| 118 | Cross-Outpost recall with sources | "Where did I see this?" with citations. | Later | M |
-| 119 | Weekly learning digest | Suggested skills and memories; proposals only. (exists, needs UI) | Later | M |
-| 120 | Project knowledge graph | Ask about code structure. (exists, offline only) | Later | M |
+| 84 | Schedules for Outposts | Run a Rover or template on a cron. | Later | M |
+| 85 | Triggers | File changed, git push, webhook, mail. | Later | L |
+| 86 | Watchdog | Retry a failed Drone once with a new approach. | Later | M |
+| 87 | Batch mode | Same prompt over many files or issues, with a results table. | Later | L |
+| 88 | Workflow cards | Steps as cards, no code. | Beyond | XL |
+| 89 | Team chat to Outpost | Turn a channel decision into an Outpost. (exists as fixtures) | Later | M |
 
-### L. Verification, safety and trust
+### J. Collaboration
 
 | # | Feature | What it gives | When | Size |
 | --- | --- | --- | --- | --- |
-| 121 | Dry-run mode | Plan only, no tools, no changes. | Next | S |
-| 122 | Permission receipts | Why a gate opened, what changed, by which tool. | Next | S |
-| 123 | Sandbox chooser with honest labels | Docker, Base or Colab; what isolation is real. | Next | M |
-| 124 | Secret scanner before remote runs | Block keys and tokens before they reach a Base or Colab. | Next | M |
-| 125 | Untrusted-content labels | Mark web, file and Base text; ignore instructions inside it. | Next | L |
-| 126 | Kill switch | Stop all Rovers, Drones and Bases; revoke tokens. | Next | M |
-| 127 | Audit log export | JSONL of every action and approval. | Later | S |
-| 128 | Sandboxed link opening | Open links from chat in a safe viewer. | Later | M |
-| 129 | Signed receipt sharing | Share a verified receipt that anyone can check. (partly exists) | Later | M |
-| 130 | Two-device approval | A second device confirms a dangerous action. | Beyond | L |
+| 90 | Handoff notes | What I tried, what is left, for the next person or Rover. | Next | S |
+| 91 | Comments with @Rover | Talk on a diff or artifact; a Rover can act on request. | Later | M |
+| 92 | Shared Outposts with roles | View, comment, approve. | Beyond | XL |
+| 93 | Rovers in team channels | Mention a Rover in a channel; it works in an Outpost. | Beyond | XL |
+| 94 | Shared Bases | Team computers with scoped permissions. | Beyond | XL |
 
-### M. Automation and orchestration
+### K. Desktop feel and accessibility
 
 | # | Feature | What it gives | When | Size |
 | --- | --- | --- | --- | --- |
-| 131 | Schedules for Outposts | Run a Rover or template on a cron. | Later | M |
-| 132 | Triggers | File changed, git push, webhook, mail. | Later | L |
-| 133 | Watchdog | Retry a failed Drone once with a new approach. | Later | M |
-| 134 | Batch mode | Same prompt over many files or issues, with a results table. | Later | L |
-| 135 | Workflow cards | Steps as cards, no code. | Beyond | XL |
-| 136 | Team chat to Outpost | Turn a channel decision into an Outpost. (exists as fixtures) | Later | M |
+| 95 | Settings search and per-setting reset | Find a control; go back to the default. | Next | S |
+| 96 | Keyboard path for every new feature | Commands in the palette; no mouse-only action. | Now | M |
+| 97 | Screen-reader labels and focus order | Cards, map, Bases and view changes are announced. | Next | L |
+| 98 | High-contrast theme | A third theme with stricter contrast. | Later | M |
+| 99 | Localization framework | Strings extracted; right-to-left support. | Later | L |
+| 100 | Reduce data options | Motion, transparency and sound in one place. | Now | S |
+| 101 | Menu bar extra / tray | Status, attention count, quick "New Outpost". | Later | M |
+| 102 | Native notifications with actions | Open, Approve, Stop. | Next | M |
+| 103 | Multi-window and state restore | Reopen exactly where you were. | Later | M |
+| 104 | Onboarding for the new features | One short tour of View tools, Map and Bases. | Next | S |
+| 105 | In-app help deep links | "Learn more" opens the right doc. | Later | S |
+| 106 | Settings import and export | Move your setup to another computer. | Later | M |
 
-### N. Collaboration
-
-| # | Feature | What it gives | When | Size |
-| --- | --- | --- | --- | --- |
-| 137 | Handoff notes | What I tried, what is left, for the next person or Rover. | Next | S |
-| 138 | Comments with @Rover | Talk on a diff or artifact; a Rover can act on request. | Later | M |
-| 139 | Shared Outposts with roles | View, comment, approve. | Beyond | XL |
-| 140 | Rovers in team channels | Mention a Rover in a channel; it works in an Outpost. | Beyond | XL |
-| 141 | Shared Bases | Team computers with scoped permissions. | Beyond | XL |
-
-### O. Desktop feel and accessibility
+### L. Platform, reliability and performance
 
 | # | Feature | What it gives | When | Size |
 | --- | --- | --- | --- | --- |
-| 142 | Settings search and per-setting reset | Find a control; go back to the default. | Next | S |
-| 143 | Keyboard path for every new feature | Commands in the palette; no mouse-only action. | Now | M |
-| 144 | Screen-reader labels and focus order | Cards, map, Bases and view changes are announced. | Next | L |
-| 145 | High-contrast theme | A third theme with stricter contrast. | Later | M |
-| 146 | Localization framework | Strings extracted; right-to-left support. | Later | L |
-| 147 | Reduce data options | Motion, transparency and sound in one place. | Now | S |
-| 148 | Menu bar extra / tray | Status, attention count, quick "New Outpost". | Later | M |
-| 149 | Native notifications with actions | Open, Approve, Stop. | Next | M |
-| 150 | Multi-window and state restore | Reopen exactly where you were. | Later | M |
-| 151 | Onboarding for the new features | One short tour of View tools, Map and Bases. | Next | S |
-| 152 | In-app help deep links | "Learn more" opens the right doc. | Later | S |
-| 153 | Settings import and export | Move your setup to another computer. | Later | M |
+| 107 | Desktop ↔ host bridge | Live data in the Rust desktop; the unlock for everything live. | Now | L |
+| 108 | Offline mode | Read cached Outposts and artifacts; queue new ones. | Later | M |
+| 109 | Encrypted backup and restore | Move state between computers safely. | Later | M |
+| 110 | Diagnostics in the app | `mars doctor` results with clear next steps. | Next | M |
+| 111 | Windows parity | Paths, worker, sandbox, installer. | Next | XL |
+| 112 | Linux polish | Packaging, Wayland, tray. | Later | M |
+| 113 | Performance budgets | Cold start under 1 s; map 60 fps at 500 nodes; 60 fps streaming. | Now | M |
+| 114 | Opt-in crash reports | Preview before send; off by default. | Next | S |
+| 115 | Feature flags per feature | Beta channel for new features. | Next | M |
 
-### P. Platform, reliability and performance
+### M. Training, specialists and evaluation
 
 | # | Feature | What it gives | When | Size |
 | --- | --- | --- | --- | --- |
-| 154 | Desktop ↔ host bridge | Live data in the Rust desktop. The unlock for everything live. | Now | L |
-| 155 | Offline mode | Read cached Outposts and artifacts; queue new ones. | Later | M |
-| 156 | Encrypted backup and restore | Move state between computers safely. | Later | M |
-| 157 | Diagnostics in the app | `mars doctor` results with clear next steps. | Next | M |
-| 158 | Windows parity | Paths, worker, sandbox, installer. | Next | XL |
-| 159 | Linux polish | Packaging, Wayland, tray. | Later | M |
-| 160 | Performance budgets | Cold start under 1 s; map 60 fps at 500 nodes; 60 fps streaming. | Now | M |
-| 161 | Opt-in crash reports | Preview before send; off by default. | Next | S |
-| 162 | Feature flags per feature | Beta channel for new features. | Next | M |
+| 116 | Dataset from verified Outposts | Build a training set from verified patches. (exists) | Later | M |
+| 117 | Train a specialist on a GPU Base | LoRA job from the UI. (partly exists) | Later | L |
+| 118 | Adapter vs base verdict | A plain-language evaluation result. (exists) | Later | M |
+| 119 | Prompt optimization job | GEPA from the UI. (exists) | Beyond | M |
+| 120 | Benchmark runs | Harbor / Terminal-Bench from the UI. (exists) | Beyond | M |
+| 121 | Harness evolution archive | Versions, champion history, rollback. (exists) | Beyond | L |
 
-### Q. Training, specialists and evaluation
+### N. Enterprise and self-hosting
 
 | # | Feature | What it gives | When | Size |
 | --- | --- | --- | --- | --- |
-| 163 | Dataset from verified Outposts | Build a training set from verified patches. (exists, offline only) | Later | M |
-| 164 | Train a specialist on a GPU Base | LoRA job from the UI. (partly exists) | Later | L |
-| 165 | Adapter vs base verdict | A plain-language evaluation result. (exists, offline only) | Later | M |
-| 166 | Prompt optimization job | GEPA from the UI. (exists, offline only) | Beyond | M |
-| 167 | Benchmark runs | Harbor / Terminal-Bench from the UI. (exists, offline only) | Beyond | M |
-| 168 | Harness evolution archive | Versions, champion history, rollback. (exists, offline only) | Beyond | L |
+| 122 | Self-hosted relay and team server | Keep all traffic in your own network. | Beyond | L |
+| 123 | Single sign-on and roles | Teams with approval policies. | Beyond | XL |
+| 124 | Retention and data-residency controls | Choose where data lives and how long. | Beyond | XL |
+| 125 | Compliance audit export | Evidence for auditors. | Beyond | XL |
 
-### R. Enterprise and self-hosting
+### O. Fun and identity
 
 | # | Feature | What it gives | When | Size |
 | --- | --- | --- | --- | --- |
-| 169 | Self-hosted relay and team server | Keep all traffic in your own network. | Beyond | L |
-| 170 | Single sign-on and roles | Teams with approval policies. | Beyond | XL |
-| 171 | Retention and data-residency controls | Choose where data lives and how long. | Beyond | XL |
-| 172 | Compliance audit export | Evidence for auditors. | Beyond | XL |
-
-### S. Fun and identity
-
-| # | Feature | What it gives | When | Size |
-| --- | --- | --- | --- | --- |
-| 173 | Mission patches | A small collectible badge for verified Outposts. | Later | S |
-| 174 | Base name suggestions | Mars place names for new Bases. | Next | S |
-| 175 | Optional mission-control ambience | Off by default; quiet. | Beyond | S |
+| 126 | Mission patches | A small collectible badge for verified Outposts. | Later | S |
+| 127 | Base name suggestions | Mars place names for new Bases. | Next | S |
+| 128 | Optional mission-control ambience | Off by default; quiet. | Beyond | S |
 
 ---
 
@@ -797,6 +817,8 @@ offline tests only; the work is to surface it in the Rust desktop or make it liv
 - Do not let an agent change the theme, text size, permissions, checks or verdicts.
 - Do not render agent-authored HTML, CSS or JavaScript in the app.
 - Do not give a Base the whole disk by default, and never run worker commands as root.
+- Do not accept a Base connection that did not pass the host-key pin check from the join
+  line.
 - Do not start cloud GPU runtimes automatically or hide their cost or limits.
 - Do not show a compute-unit meter or an AI-plan tier the API cannot verify.
 
@@ -809,9 +831,10 @@ offline tests only; the work is to surface it in the Rust desktop or make it liv
 | Risk | Answer |
 | --- | --- |
 | View tools flicker or hide evidence. | Fixed primitives, one transition per reply, no hiding of messages or gates, undo, golden shots. |
-| Remote code execution on a Base is the highest-risk feature. | Reuse the verified remote-workspace contract; local consent; least-privilege folders; kill switch; audits; no root. |
+| Remote code execution on a Base is the highest-risk feature. | Reuse the verified remote-workspace contract; host-key pin in the join line; folder consent on the Base; least-privilege folders; kill switch; audits; no root. |
+| A fake host on a local network tricks a new Base. | The join line pins the host identity key; the worker checks it before sending the secret; the safety phrase is checked before any access; a changed host key needs a new pairing. |
 | Relay becomes a hosted service to run and pay for. | Decide in Q4. Direct/LAN plus user tunnels work in B1–B2; the relay is a later option. |
-| Colab API allowlist or quota blocks third-party clients. | G0 spike first, before any promise; park cleanly if blocked. |
+| Colab API allowlist, quota or web-only benefits block third-party clients. | G0 spike first, before any promise; it includes whether AI-plan Colab benefits work through the API; park cleanly if blocked. |
 | "Google AI plan GPU" is not guaranteed or visible. | Gate on API eligibility; honest labels; no balance meter; link to Google. |
 | Map becomes unreadable at scale. | Stable layered layout, clusters, filters, a real benchmark in M0. |
 | Scope is large. | Waves, small PRs, and a strict "demo first, live after the bridge" order. |
@@ -845,14 +868,15 @@ offline tests only; the work is to surface it in the Rust desktop or make it liv
 - [ ] Names: Rovers, Outposts, Drones, Bases, Mission Map — as defined in §1.
 - [ ] View tools: scope, tools, limits and the quality bar in §3.
 - [ ] Mission Map: native build, no embedded Skydive (§4).
-- [ ] Bases: one-time join key, folder consent, direct first then relay (§5).
+- [ ] Bases: one-time join key, host-key pin, folder consent, direct first then relay (§5).
 - [ ] Colab Base: official API, G0 spike first, honest labels (§6).
-- [ ] Order of work: Waves 1–4 (§7).
+- [ ] Order of work: Waves 1–4 and the R/D/X phase tables (§7).
 - [ ] Feature list: mark anything to cut, raise or move (§8).
 - [ ] Answers to the questions in §10.
 
-When you approve, work starts with Wave 1: names in the UI, View tools V0, Mission Map
-M0, Bases screens and protocol doc, and the Colab G0 spike beside them.
+When you approve, work starts with Wave 1: names in the UI, Rovers R0 and Drones D0,
+View tools V0, Mission Map M0, Bases screens and protocol doc, and the Colab G0 spike
+beside them.
 
 ---
 
@@ -867,7 +891,9 @@ Checked 1 January 2027.
 - Google Colab in Google AI plans:
   [Google Developers Blog, 22 September 2026](https://developers.googleblog.com/colab-is-now-part-of-your-google-ai-plan),
   [Google AI plans](https://one.google.com/about/google-ai-plans),
+  [Google AI Plus benefits](https://support.google.com/googleone/answer/16882689),
   [Google AI Pro benefits](https://support.google.com/googleone/answer/14534406),
+  [Google One benefit restrictions](https://support.google.com/googleone/answer/16105039),
   [Colab FAQ](https://research.google.com/colaboratory/faq.html).
 - Colab API:
   [REST reference (v1beta)](https://developers.google.com/colab/api/reference/rest),
