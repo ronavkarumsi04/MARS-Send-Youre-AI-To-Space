@@ -6,7 +6,7 @@ use crate::icons::{self, Icon};
 use crate::markdown;
 use crate::model::*;
 use crate::state::*;
-use crate::theme::{with_alpha, alpha, font, mix, mono, motion, num, radius, Theme, ThemePref, Weight};
+use crate::theme::{with_alpha, alpha, font, mix, mono, motion, num, radius, Palette, Theme, ThemePref, Weight};
 use crate::update::CURRENT_VERSION;
 use crate::widgets::{self, BtnKind, BtnSize, FieldOpts, Paint, PillTone};
 use crate::views::sheets::shortcut_groups;
@@ -32,16 +32,20 @@ pub fn draw_modal(ui: &mut Ui, st: &mut AppState, th: &Theme, acts: &mut Vec<Act
     let w = (screen.width() - 72.0).clamp(760.0, 980.0).min(screen.width() - 24.0);
     let h = (screen.height() - 84.0).clamp(520.0, 680.0).min(screen.height() - 24.0);
     let rect = Rect::from_min_size(Pos2::new(screen.center().x - w * 0.5, screen.center().y - h * 0.5 + (1.0 - e) * 10.0), Vec2::new(w, h));
-    p.soft_shadow(rect, 16, 48.0, 16.0, alpha(Color32::BLACK, if pal.dark { 110.0 } else { 30.0 }));
-    p.soft_shadow(rect, 16, 14.0, 3.0, alpha(Color32::BLACK, if pal.dark { 76.0 } else { 16.0 }));
+    // Continuous-feeling 18 px corners and a deep, soft two-part shadow (Apple sheet depth).
+    p.soft_shadow(rect, 18, 54.0, 20.0, alpha(Color32::BLACK, if pal.dark { 124.0 } else { 36.0 }));
+    p.soft_shadow(rect, 18, 14.0, 3.0, alpha(Color32::BLACK, if pal.dark { 82.0 } else { 18.0 }));
     let _ = ui.interact(rect, Id::new("ov.settings.panel"), Sense::click());
 
     let nav_w = 220.0f32.min(w * 0.3);
     let nav = Rect::from_min_size(rect.min, Vec2::new(nav_w, h));
     let nav_bg = pal.bg_sidebar;
-    p.rect_filled(rect, radius::DIALOG, pal.bg_popover);
-    p.rect_filled(nav, CornerRadius { nw: radius::DIALOG, ne: 0, sw: radius::DIALOG, se: 0 }, nav_bg);
-    p.hairline(rect, radius::DIALOG, pal.border_strong);
+    // Grouped canvas: cards float on a slightly deeper cool surface in daylight, page navy at night.
+    let content_bg = if pal.dark { pal.bg_main } else { mix(pal.bg_sidebar, pal.text_primary, 0.045) };
+    p.rect_filled(rect, 18, content_bg);
+    p.rect_filled(nav, CornerRadius { nw: 18, ne: 0, sw: 18, se: 0 }, nav_bg);
+    let rim = if pal.dark { mix(pal.border, pal.border_strong, 0.35) } else { alpha(pal.text_primary, 0.12) };
+    p.hairline(rect, 18, rim);
     p.vline(nav.right() - 0.5, nav.y_range(), Stroke::new(1.0, pal.divider));
 
     // ---- Left navigation ----
@@ -54,9 +58,9 @@ pub fn draw_modal(ui: &mut Ui, st: &mut AppState, th: &Theme, acts: &mut Vec<Act
         let active = t_ == tab;
         let hv = ui.ctx().animate_bool_with_time(id.with("h"), resp.hovered(), 0.1);
         if active {
-            p.rect_filled(r, 8.0, if pal.dark { pal.bg_selected } else { Color32::from_rgba_unmultiplied(20, 19, 18, 20) });
+            p.rect_filled(r, 9.0, if pal.dark { pal.bg_selected } else { mix(pal.bg_sidebar, pal.text_primary, 0.075) });
         } else if hv > 0.0 {
-            p.rect_filled(r, 8.0, with_alpha(pal.bg_hover, hv));
+            p.rect_filled(r, 9.0, with_alpha(pal.bg_hover, hv));
         }
         let ic = if active { c_accent(th) } else { pal.text_secondary };
         icons::paint_at(ui, t_.icon(), Pos2::new(r.left() + 12.0 + 8.0, r.center().y), 17.0, ic);
@@ -80,8 +84,8 @@ pub fn draw_modal(ui: &mut Ui, st: &mut AppState, th: &Theme, acts: &mut Vec<Act
 
     // ---- Right content ----
     let content = Rect::from_min_max(Pos2::new(nav.right(), rect.top()), rect.max);
-    let hdr = Rect::from_min_size(content.min, Vec2::new(content.width(), 58.0));
-    p.label_at(Pos2::new(hdr.left() + 26.0, hdr.center().y), Align2::LEFT_CENTER, tab.label(), font(Weight::SemiBold, 17.5), pal.text_primary);
+    let hdr = Rect::from_min_size(content.min, Vec2::new(content.width(), 60.0));
+    p.label_at(Pos2::new(hdr.left() + 26.0, hdr.center().y), Align2::LEFT_CENTER, tab.label(), font(Weight::SemiBold, 18.0), pal.text_primary);
     let xr = Rect::from_center_size(Pos2::new(hdr.right() - 26.0, hdr.center().y), Vec2::splat(30.0));
     if widgets::icon_button_at(ui, th, xr, Icon::X, 17.0, BtnKind::Ghost, false, "set-close").clicked() {
         acts.push(Action::CloseSettings);
@@ -166,14 +170,20 @@ pub struct Ctx<'a> {
 
 fn section(ui: &mut Ui, th: &Theme, text: &str, col_w: f32) -> f32 {
     let (r, _) = ui.allocate_exact_size(Vec2::new(col_w, 28.0), Sense::hover());
-    ui.painter().label_at(Pos2::new(r.left(), r.bottom() - 10.0), Align2::LEFT_CENTER, text, font(Weight::SemiBold, 12.5), th.pal.text_secondary);
+    ui.painter().label_at(Pos2::new(r.left() + 2.0, r.bottom() - 10.0), Align2::LEFT_CENTER, text, font(Weight::SemiBold, 12.0), th.pal.text_muted);
     28.0
+}
+
+/// Hairline used on cards: a whisper of ink in daylight, a whisper of light at night.
+fn card_line(pal: &Palette, dark: bool) -> Color32 {
+    if dark { alpha(Color32::WHITE, 0.065) } else { alpha(pal.text_primary, 0.06) }
 }
 
 fn panel(ui: &mut Ui, th: &Theme, col_w: f32, h: f32, fill: Option<Color32>, border: Option<Color32>) -> Rect {
     let (r, _) = ui.allocate_exact_size(Vec2::new(col_w, h), Sense::hover());
-    ui.painter().rect_filled(r, 12.0, fill.unwrap_or(th.pal.bg_card));
-    ui.painter().rect_stroke(r.shrink(0.5), CornerRadius::same(12), Stroke::new(1.0, border.unwrap_or(th.pal.border)), StrokeKind::Inside);
+    let pal = &th.pal;
+    ui.painter().rect_filled(r, 14.0, fill.unwrap_or(pal.bg_card));
+    ui.painter().rect_stroke(r.shrink(0.5), CornerRadius::same(14), Stroke::new(1.0, border.unwrap_or_else(|| card_line(pal, pal.dark))), StrokeKind::Inside);
     r
 }
 
@@ -185,16 +195,25 @@ fn para(ui: &mut Ui, w: f32, text: &str, size: f32, color: Color32, weight: Weig
     (r, h)
 }
 
+fn card_hover(pal: &Palette, base: Color32, hv: f32) -> Color32 {
+    let to = if pal.dark { mix(base, pal.bg_hover, 0.6) } else { mix(base, pal.bg_table_head, 0.8) };
+    mix(base, to, hv)
+}
+
 fn toggle_row(ui: &mut Ui, c: &mut Ctx, col_w: f32, title: &str, desc: &str, on: bool, change: SettingChange, id_salt: &str) {
     let th = c.th;
     let pal = &th.pal;
-    let desc_g = ui.painter().layout_job(markdown::plain_job(desc, font(Weight::Regular, 12.5), pal.text_muted, col_w - 28.0 - 60.0, 1.45, 12.5));
-    let h = (desc_g.size().y + 22.0 + 26.0).max(62.0);
-    let r = panel(ui, th, col_w, h, None, None);
-    ui.painter().label_at(Pos2::new(r.left() + 16.0, r.top() + 22.0), Align2::LEFT_CENTER, title, font(Weight::Medium, 13.5), pal.text_primary);
-    ui.painter().galley(Pos2::new(r.left() + 16.0, r.top() + 36.0), desc_g, pal.text_muted);
-    let sw = Rect::from_center_size(Pos2::new(r.right() - 16.0 - 19.0, r.center().y), Vec2::new(38.0, 22.0));
-    let guard = ui.interact(r, Id::new(("setrow", id_salt)), Sense::click());
+    let desc_g = ui.painter().layout_job(markdown::plain_job(desc, font(Weight::Regular, 12.5), pal.text_muted, col_w - 36.0 - 68.0, 1.45, 12.5));
+    let h = (desc_g.size().y + 22.0 + 26.0).max(64.0);
+    let (r, _) = ui.allocate_exact_size(Vec2::new(col_w, h), Sense::hover());
+    let row_id = Id::new(("setrow", id_salt));
+    let guard = ui.interact(r, row_id, Sense::click());
+    let hv = ui.ctx().animate_bool_with_time(row_id.with("h"), guard.hovered(), 0.12);
+    ui.painter().rect_filled(r, 14.0, card_hover(pal, pal.bg_card, hv));
+    ui.painter().rect_stroke(r.shrink(0.5), CornerRadius::same(14), Stroke::new(1.0, card_line(pal, pal.dark)), StrokeKind::Inside);
+    ui.painter().label_at(Pos2::new(r.left() + 18.0, r.top() + 22.0), Align2::LEFT_CENTER, title, font(Weight::Medium, 13.5), pal.text_primary);
+    ui.painter().galley(Pos2::new(r.left() + 18.0, r.top() + 36.0), desc_g, pal.text_muted);
+    let sw = Rect::from_center_size(Pos2::new(r.right() - 18.0 - 19.0, r.center().y), Vec2::new(38.0, 22.0));
     let sresp = widgets::switch_at(ui, th, sw, on, false, id_salt);
     let ptr = ui.input(|i| i.pointer.interact_pos()).unwrap_or(Pos2::new(f32::NEG_INFINITY, f32::NEG_INFINITY));
     if sresp.clicked() || (guard.clicked() && !sw.expand(4.0).contains(ptr)) {
@@ -213,11 +232,16 @@ fn choice_row(ui: &mut Ui, c: &mut Ctx, col_w: f32, title: &str, desc: &str, opt
 fn choice_row_w(ui: &mut Ui, c: &mut Ctx, col_w: f32, title: &str, desc: &str, options: &[&str], selected: usize, id_salt: &str, seg_w: f32) -> Option<usize> {
     let th = c.th;
     let pal = &th.pal;
-    let desc_g = ui.painter().layout_job(markdown::plain_job(desc, font(Weight::Regular, 12.5), pal.text_muted, col_w - 28.0 - seg_w - 24.0, 1.45, 12.5));
+    let desc_g = ui.painter().layout_job(markdown::plain_job(desc, font(Weight::Regular, 12.5), pal.text_muted, col_w - 36.0 - seg_w - 24.0, 1.45, 12.5));
     let h = (desc_g.size().y + 44.0).max(64.0);
-    let r = panel(ui, th, col_w, h, None, None);
-    ui.painter().label_at(Pos2::new(r.left() + 16.0, r.top() + 22.0), Align2::LEFT_CENTER, title, font(Weight::Medium, 13.5), pal.text_primary);
-    ui.painter().galley(Pos2::new(r.left() + 16.0, r.top() + 36.0), desc_g, pal.text_muted);
+    let (r, _) = ui.allocate_exact_size(Vec2::new(col_w, h), Sense::hover());
+    let row_id = Id::new(("setrow", id_salt));
+    let guard = ui.interact(r, row_id, Sense::hover());
+    let hv = ui.ctx().animate_bool_with_time(row_id.with("h"), guard.hovered(), 0.12);
+    ui.painter().rect_filled(r, 14.0, card_hover(pal, pal.bg_card, hv));
+    ui.painter().rect_stroke(r.shrink(0.5), CornerRadius::same(14), Stroke::new(1.0, card_line(pal, pal.dark)), StrokeKind::Inside);
+    ui.painter().label_at(Pos2::new(r.left() + 18.0, r.top() + 22.0), Align2::LEFT_CENTER, title, font(Weight::Medium, 13.5), pal.text_primary);
+    ui.painter().galley(Pos2::new(r.left() + 18.0, r.top() + 36.0), desc_g, pal.text_muted);
     let seg = Rect::from_min_size(Pos2::new(r.right() - 16.0 - seg_w, r.center().y - 15.0), Vec2::new(seg_w, 30.0));
     let res = widgets::segmented_at(ui, th, seg, options, selected, id_salt);
     ui.add_space(8.0);
@@ -247,8 +271,9 @@ fn depth_footer(ui: &mut Ui, c: &mut Ctx, col_w: f32, tab: SettingsTab) {
     let th = c.th;
     let pal = &th.pal;
     ui.add_space(14.0);
-    let r = panel(ui, th, col_w, 56.0, Some(pal.bg_sidebar), Some(pal.border));
-    icons::paint_at(ui, Icon::SlidersHorizontal, Pos2::new(r.left() + 16.0 + 8.0, r.center().y), 16.0, pal.text_muted);
+    let tint = if pal.dark { 0.08 } else { 0.05 };
+    let r = panel(ui, th, col_w, 56.0, Some(mix(pal.bg_card, pal.brand, tint)), Some(alpha(pal.brand, 0.22)));
+    icons::paint_at(ui, Icon::SlidersHorizontal, Pos2::new(r.left() + 18.0 + 8.0, r.center().y), 16.0, c_accent(th));
     let msg = format!("Showing {} settings. More controls are hidden at this level.", cur.label().to_lowercase());
     let mg = ui.painter().layout_job(markdown::plain_job(&msg, font(Weight::Regular, 12.5), pal.text_secondary, col_w - 46.0 - 190.0, 1.4, 12.5));
     let label = if cur == DetailLevel::Simple { "Show more settings" } else { "Show everything" };

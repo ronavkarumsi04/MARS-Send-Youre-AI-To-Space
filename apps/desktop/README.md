@@ -86,6 +86,11 @@ Typography: Manrope SemiBold / ExtraBold for display text, Inter for interface t
 Condensed for numerals and badges, IBM Plex Mono for code. All fonts ship with their OFL
 licences in `assets/fonts/`.
 
+Interaction and depth follow Apple-inspired craft (clarity, deference, depth): settings
+cards float on a quiet grouped canvas with hairline edges, segmented thumbs and switch
+knobs carry small shadows and spring between states, filled buttons have a soft accent
+glow, and rows tint on hover.
+
 See `documentation/desktop-rs/DESIGN_SYSTEM.md` for tokens, type scale, radii, shadows and
 component rules, and `documentation/desktop-rs/UX_PRINCIPLES.md` for interaction
 principles.

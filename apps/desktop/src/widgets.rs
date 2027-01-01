@@ -239,7 +239,7 @@ pub fn button_at(ui: &mut Ui, th: &Theme, rect: Rect, kind: BtnKind, label: &str
 
     let (mut fg, mut bg_fill, mut border) = match kind {
         BtnKind::Primary => (pal.text_on_brand, Some(pal.brand), None),
-        BtnKind::Secondary => (pal.text_primary, Some(pal.bg_card), Some(pal.border_strong)),
+        BtnKind::Secondary => (pal.text_primary, Some(if pal.dark { crate::theme::mix(pal.bg_card, Color32::WHITE, 0.05) } else { pal.bg_card }), Some(pal.border)),
         BtnKind::Ghost | BtnKind::Link => (pal.text_primary, None, None),
         BtnKind::Outline => (pal.text_primary, None, Some(pal.border_strong)),
         BtnKind::Danger => (Color32::WHITE, Some(danger_fill), None),
@@ -264,6 +264,11 @@ pub fn button_at(ui: &mut Ui, th: &Theme, rect: Rect, kind: BtnKind, label: &str
             _ => None,
         };
     }
+    if enabled && matches!(kind, BtnKind::Primary | BtnKind::Danger) {
+        // Soft accent glow under filled buttons (iOS-style tactile depth).
+        let glow = if kind == BtnKind::Primary { pal.brand } else { danger_fill };
+        p.soft_shadow(r, size.radius(), 9.0, 2.5, alpha(glow, if pal.dark { 0.34 } else { 0.24 }));
+    }
     if let Some(fill) = bg_fill {
         let mut c = fill;
         if let Some(hf) = hover_fill {
@@ -277,8 +282,12 @@ pub fn button_at(ui: &mut Ui, th: &Theme, rect: Rect, kind: BtnKind, label: &str
             p.rect_filled(r, size.radius(), alpha(hf, hover_t));
         }
     }
+    if bg_fill.is_some() && enabled && matches!(kind, BtnKind::Primary | BtnKind::Danger) {
+        // Top sheen: a 1 px inner highlight that lifts the filled surface.
+        p.rect_stroke(r.shrink(0.5), CornerRadius::same(size.radius()), Stroke::new(1.0, alpha(Color32::WHITE, 0.16)), StrokeKind::Inside);
+    }
     if let Some(bc) = border {
-        let bc = if resp.has_focus() && kb_mode(ui.ctx()) { pal.focus_ring } else { bc };
+        let bc = if resp.has_focus() && kb_mode(ui.ctx()) { pal.focus_ring } else if matches!(kind, BtnKind::Secondary | BtnKind::Outline) && enabled { crate::theme::mix(bc, pal.border_strong, hover_t) } else { bc };
         p.rect_stroke(r, CornerRadius::same(size.radius()), Stroke::new(1.0, bc), StrokeKind::Inside);
     }
     if kind == BtnKind::Link && enabled && hover_t > 0.0 {
@@ -405,7 +414,7 @@ pub fn switch_at(ui: &mut Ui, th: &Theme, rect: Rect, on: bool, disabled: bool, 
     let id = ui.id().with(("switch", id_salt));
     let resp = ui.interact(rect, id, if disabled { Sense::hover() } else { Sense::click() });
     let pal = &th.pal;
-    let t = ui.ctx().animate_bool_with_time(id.with("t"), on, 0.18);
+    let t = ui.ctx().animate_bool_with_time(id.with("t"), on, 0.2);
     let ease = motion::ease_out_back(t);
     let track = rect.shrink2(Vec2::new(0.0, 1.0));
     let off = pal.over(pal.border_strong, pal.bg_card);
@@ -415,12 +424,17 @@ pub fn switch_at(ui: &mut Ui, th: &Theme, rect: Rect, on: bool, disabled: bool, 
     let hover_t = if disabled { 0.0 } else { ui.ctx().animate_bool_with_time(id.with("hv"), resp.hovered(), 0.12) };
     let fill = if on { fill } else { crate::theme::mix(fill, pal.text_muted, hover_t * 0.25) };
     ui.painter().rect_filled(track, 11.0, fill);
-    let r = 8.0;
-    let x0 = track.left() + 3.0 + r;
-    let x1 = track.right() - 3.0 - r;
+    // Fine inner edge keeps the track crisp on both themes.
+    ui.painter().rect_stroke(track, CornerRadius::same(11), Stroke::new(0.5, if pal.dark { alpha(Color32::WHITE, 0.08) } else { alpha(Color32::BLACK, 0.05) }), StrokeKind::Inside);
+    // The knob grows a touch on hover, like a finger resting on it.
+    let r = 8.5 + hover_t * if on { 0.3 } else { 0.5 };
+    let x0 = track.left() + 11.0;
+    let x1 = track.right() - 11.0;
     let cx = x0 + (x1 - x0) * ease.clamp(0.0, 1.08);
     let c = Pos2::new(cx, track.center().y);
-    ui.painter().circle_filled(c + Vec2::new(0.0, 1.0), r + 0.5, alpha(Color32::BLACK, 0.16));
+    // Layered knob shadow: a tight contact shadow plus a soft drop.
+    ui.painter().circle_filled(c + Vec2::new(0.0, 1.4), r + 1.0, alpha(Color32::BLACK, 0.13));
+    ui.painter().circle_filled(c + Vec2::new(0.0, 0.5), r + 0.4, alpha(Color32::BLACK, 0.11));
     ui.painter().circle_filled(c, r, if disabled { pal.bg_main } else { Color32::WHITE });
     if resp.has_focus() && kb_mode(ui.ctx()) {
         focus_ring(ui.painter(), track, 11, th);
@@ -442,22 +456,24 @@ pub fn segmented(ui: &mut Ui, th: &Theme, options: &[&str], selected: usize, id_
 
 pub fn segmented_at(ui: &mut Ui, th: &Theme, rect: Rect, options: &[&str], selected: usize, id_salt: impl std::hash::Hash + std::fmt::Debug) -> Option<usize> {
     let pal = &th.pal;
-    let f = font(Weight::Medium, 12.5);
     let base = ui.id().with(("seg", id_salt));
-    let pad = 3.0;
+    let pad = 2.5;
     let track = rect;
-    ui.painter().rect_filled(track, radius::PILL, if pal.dark { alpha(Color32::WHITE, 0.07) } else { alpha(Color32::BLACK, 0.055) });
+    let track_line = if pal.dark { alpha(Color32::WHITE, 0.05) } else { alpha(Color32::BLACK, 0.04) };
+    ui.painter().rect_filled(track, radius::PILL, if pal.dark { alpha(Color32::WHITE, 0.075) } else { alpha(Color32::BLACK, 0.06) });
+    ui.painter().rect_stroke(track, CornerRadius::same(radius::PILL), Stroke::new(1.0, track_line), StrokeKind::Inside);
     let n = options.len().max(1);
     let seg_w = (track.width() - pad * 2.0) / n as f32;
     let thumb_x = track.left() + pad + seg_w * selected as f32;
-    let cx = ui.ctx().animate_value_with_time(base.with("thumb_x"), thumb_x, 0.18);
+    let cx = ui.ctx().animate_value_with_time(base.with("thumb_x"), thumb_x, 0.22);
     let thumb = Rect::from_min_size(Pos2::new(cx, track.top() + pad), Vec2::new(seg_w, track.height() - pad * 2.0));
-    let thumb_bg = if pal.dark { rgb_mix(pal.bg_popover, Color32::WHITE, 0.04) } else { Color32::WHITE };
-    ui.painter().soft_shadow(thumb, 12, 6.0, 1.0, alpha(Color32::BLACK, if pal.dark { 90.0 } else { 36.0 }));
+    let thumb_r = ((thumb.height() * 0.5).round() as u8).min(255);
+    let thumb_bg = if pal.dark { rgb_mix(pal.bg_popover, Color32::WHITE, 0.06) } else { Color32::WHITE };
+    ui.painter().soft_shadow(thumb, thumb_r, 10.0, 4.0, alpha(Color32::BLACK, if pal.dark { 100.0 } else { 36.0 }));
+    ui.painter().soft_shadow(thumb, thumb_r, 6.0, 1.5, alpha(Color32::BLACK, if pal.dark { 70.0 } else { 22.0 }));
     ui.painter().rect_filled(thumb, radius::PILL, thumb_bg);
-    if pal.dark {
-        ui.painter().rect_stroke(thumb, CornerRadius::same(radius::PILL), Stroke::new(0.5, alpha(Color32::WHITE, 0.10)), StrokeKind::Inside);
-    }
+    let thumb_line = if pal.dark { alpha(Color32::WHITE, 0.10) } else { alpha(Color32::BLACK, 0.06) };
+    ui.painter().rect_stroke(thumb, CornerRadius::same(radius::PILL), Stroke::new(0.5, thumb_line), StrokeKind::Inside);
     let mut clicked = None;
     for (i, opt) in options.iter().enumerate() {
         let r = Rect::from_min_size(Pos2::new(track.left() + pad + seg_w * i as f32, track.top() + pad), Vec2::new(seg_w, track.height() - pad * 2.0));
@@ -466,10 +482,13 @@ pub fn segmented_at(ui: &mut Ui, th: &Theme, rect: Rect, options: &[&str], selec
             clicked = Some(i);
         }
         let hover_t = ui.ctx().animate_bool_with_time(base.with(("h", i)), resp.hovered() && i != selected, 0.12);
+        if hover_t > 0.0 && i != selected {
+            ui.painter().rect_filled(r.shrink(2.0), radius::PILL, if pal.dark { alpha(Color32::WHITE, 0.05 * hover_t) } else { alpha(Color32::BLACK, 0.04 * hover_t) });
+        }
         let color = if i == selected { pal.text_primary } else { crate::theme::mix(pal.text_secondary, pal.text_primary, hover_t * 0.7) };
-        ui.painter().label_at(r.center(), Align2::CENTER_CENTER, opt, f.clone(), color);
+        let f = if i == selected { font(Weight::SemiBold, 12.5) } else { font(Weight::Medium, 12.5) };
+        ui.painter().label_at(r.center(), Align2::CENTER_CENTER, opt, f, color);
     }
-    let _ = f;
     clicked
 }
 
