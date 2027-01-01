@@ -149,8 +149,10 @@ Full evidence, limits and the gate decisions are in
   the real TypeScript demo host (`bun packages/workbench/scripts/demo-host.ts`), performs
   the full create → start → steer → events → cancel flow over loopback, and checks the
   raw token never appears in the host log. 24 bridge tests, 7 host state tests, 1 E2E
-  test. The Local host connected screenshots inject host state for the headless layout
-  render only; the network path is covered by the E2E test.
+  test. The Start button approves read, write and execute in one click (its tooltip and
+  hint say so); there is no per-approval picker yet. The Local host connected
+  screenshots inject host state for the headless layout render only; the network path is
+  covered by the E2E test.
 - **Host modules (TypeScript, in `packages/workbench/src`)** — R1 Rovers
   (`rovers.ts`, `mars.rovers/v1`, approvals clamped by tool grants, existing Outpost
   snapshots kept), D1 Drone tree (`drone-tree.ts`, read-only projection over child
@@ -161,20 +163,23 @@ Full evidence, limits and the gate decisions are in
   projection (`mission-projection.ts`, event-only deterministic graph, gap-free cursor
   pages, live follow helper, no writers), Bases B1–B2 modules
   (`bases/pairing.ts`, `worker.ts`, `execute.ts`, `conformance.test.ts`; join key now 8
-  groups of 4 = 160 bits). 317 JS/TS tests across 11 files pass; `tsc --noEmit` is clean.
+  groups of 4 = 160 bits). 318 JS/TS tests across 11 files pass; `tsc --noEmit` is clean.
   These modules are not yet wired into the running workbench server or a model loop.
-- **Skydive (S0–S1)** — `src/skydive.rs` (40 tests) is the live computer-use session
+- **Skydive (S0–S1)** — `src/skydive.rs` (45 tests) is the live computer-use session
   engine: explicit per-session consent, status machine, one-slot latest-frame mailbox
   (bytes never serialized, logged or audited), action validation, blocked apps and secure
   fields, fresh user confirmation before send / share / pay / delete / install / run /
   account actions, 240 actions/min limit, overlays, pause/resume, Esc twice within
-  600 ms stops, 30-minute limit, audit bounded at 500, and a memory-only approved-action
-  queue for the future OS driver. `src/views/skydive.rs` and `state.rs` add the Skydive
+  600 ms stops (also while paused), 30-minute limit, audit bounded at 500, and a
+  memory-only approved-action queue for the future OS driver. The session limit and
+  screen context are re-checked before an action is handed out or an approval is
+  granted, and queued actions blocked by a new app or secure field are dropped. `src/views/skydive.rs` and `state.rs` add the Skydive
   launcher and surface with consent toggles, session bar, confirmation card, overlay
   preview (Ring, Arrow, Box, Label), instruction log and 8 state tests. **Not built:**
   real screen capture, input injection, overlay window, microphone/voice, and the model
-  loop (S2–S3). The preview panel says "live capture not connected yet" and draws no
-  fake feed. Design and threat model: [SKYDIVE.md](../../documentation/SKYDIVE.md).
+  loop (S2–S3). The microphone toggle is stored consent only (no audio path yet). The
+  preview panel says "live capture not connected yet" and draws no fake feed. Design and
+  threat model: [SKYDIVE.md](../../documentation/SKYDIVE.md).
 
 **Not built in Wave 2:** B1 two-process attach (no sockets, no worker CLI) and B2 worker
 builds (no worker binary) — both stay partial; R1/D1/V1/M1 wiring into the host server;

@@ -794,14 +794,69 @@ impl SkydiveEngine {
         self.queued.0.front()
     }
 
+    /// Why the current screen context blocks this action, if it does.
+    fn context_block_reason(&self, action: &Action) -> Option<&'static str> {
+        if self.context.blocked_app && is_input_action(action) {
+            return Some("Input is blocked in this app.");
+        }
+        if self.context.secure_input
+            && matches!(action, Action::Type { .. } | Action::Key { .. })
+        {
+            return Some("Typing into a secret field is blocked.");
+        }
+        None
+    }
+
+    fn session_limit_reached(&self, now_ms: u64) -> bool {
+        self.started_at_ms
+            .map(|started| now_ms.saturating_sub(started) >= self.policy.max_session_ms)
+            .unwrap_or(false)
+    }
+
     /// Pull the next approved action for the OS driver. Actions are handed out
     /// only while the status is `Acting`; while waiting for the user or paused,
     /// items stay queued for Resume. Full payloads live in memory only.
     pub fn take_action(&mut self) -> Option<ActionRequest> {
+        let now = self.started_at_ms.unwrap_or(0);
+        self.take_action_at(now)
+    }
+
+    /// Like `take_action`, with the current time. The session limit and the
+    /// screen context are re-checked here, right before an action can reach
+    /// the OS driver: a queued action that is blocked now is dropped, audited
+    /// and never handed out, and an expired session stops at once.
+    pub fn take_action_at(&mut self, now_ms: u64) -> Option<ActionRequest> {
         if self.status != SkydiveStatus::Acting {
             return None;
         }
-        self.queued.0.pop_front()
+        if self.session_limit_reached(now_ms) {
+            self.stop(now_ms, "Session time limit reached.");
+            return None;
+        }
+        loop {
+            let blocked = self
+                .queued
+                .0
+                .front()
+                .and_then(|front| self.context_block_reason(&front.action));
+            match blocked {
+                None => return self.queued.0.pop_front(),
+                Some(reason) => {
+                    let Some(dropped) = self.queued.0.pop_front() else {
+                        return None;
+                    };
+                    let summary = dropped.summary.clone();
+                    self.counters.actions_rejected =
+                        self.counters.actions_rejected.saturating_add(1);
+                    self.push_audit(
+                        now_ms,
+                        "action",
+                        &format!("dropped ({reason}): {summary}"),
+                        AuditOutcome::Denied,
+                    );
+                }
+            }
+        }
     }
 
     pub fn counters(&self) -> SkydiveCounters {
@@ -925,6 +980,33 @@ impl SkydiveEngine {
             self.context = clean;
             let label = self.context_label();
             self.push_audit(now_ms, "context", &format!("Active app: {label}"), AuditOutcome::Info);
+            // Queued actions that the new context blocks are dropped now, so
+            // they cannot run after the user moves to a password field or a
+            // blocked app. Each drop is counted and noted without its payload.
+            let blocked: Vec<bool> = self
+                .queued
+                .0
+                .iter()
+                .map(|req| self.context_block_reason(&req.action).is_some())
+                .collect();
+            if blocked.iter().any(|b| *b) {
+                let before = self.queued.0.len();
+                let mut index = 0usize;
+                self.queued.0.retain(|_| {
+                    let keep = !blocked.get(index).copied().unwrap_or(false);
+                    index += 1;
+                    keep
+                });
+                let dropped = before - self.queued.0.len();
+                self.counters.actions_rejected =
+                    self.counters.actions_rejected.saturating_add(dropped as u64);
+                self.push_audit(
+                    now_ms,
+                    "context",
+                    &format!("removed {dropped} queued action(s) blocked by the new screen"),
+                    AuditOutcome::Denied,
+                );
+            }
         }
     }
 
@@ -1023,6 +1105,10 @@ impl SkydiveEngine {
         let Some(pending) = self.pending.clone() else {
             return Err("There is nothing to confirm.".to_string());
         };
+        if self.session_limit_reached(now_ms) {
+            self.stop(now_ms, "Session time limit reached.");
+            return Err("Session time limit reached.".to_string());
+        }
         if now_ms >= pending.expires_at_ms {
             self.pending = None;
             self.pending_request.0 = None;
@@ -1055,6 +1141,21 @@ impl SkydiveEngine {
                     "The approved action is no longer available. Please ask again.".to_string(),
                 );
             };
+            // The screen may have changed while the user was reading the card.
+            if let Some(reason) = self.context_block_reason(&request.action) {
+                self.status = SkydiveStatus::Listening;
+                self.counters.confirmations_declined = self
+                    .counters
+                    .confirmations_declined
+                    .saturating_add(1);
+                self.push_audit(
+                    now_ms,
+                    "confirmation",
+                    &format!("blocked ({reason}): {}", pending.request_summary),
+                    AuditOutcome::Denied,
+                );
+                return Err(reason.to_string());
+            }
             if self.queued.0.len() >= MAX_QUEUED_ACTIONS {
                 self.status = SkydiveStatus::Listening;
                 self.push_audit(
@@ -1209,7 +1310,9 @@ impl SkydiveEngine {
     /// Feed one Escape key press. A single press only arms the guard; a second
     /// press within 600 ms stops the session and returns true.
     pub fn escape_pressed(&mut self, now_ms: u64) -> bool {
-        if !self.status.is_active() {
+        // Stop must always work while a session is alive, including while the
+        // user has taken control (Paused).
+        if !(self.status.is_active() || self.status == SkydiveStatus::Paused) {
             self.last_escape_ms = None;
             return false;
         }
@@ -1384,6 +1487,139 @@ mod tests {
             text: Some("here".to_string()),
             ttl_ms,
         }
+    }
+
+    #[test]
+    fn escape_twice_stops_a_paused_session() {
+        let mut engine = started(SkydivePolicy::default());
+        engine.user_interrupt(1_100);
+        assert_eq!(engine.status(), SkydiveStatus::Paused);
+        assert!(!engine.escape_pressed(1_200));
+        assert_eq!(engine.status(), SkydiveStatus::Paused);
+        assert!(engine.escape_pressed(1_300));
+        assert_eq!(engine.status(), SkydiveStatus::Stopped);
+        assert_eq!(engine.frame_bytes_len(), 0);
+    }
+
+    #[test]
+    fn take_action_at_stops_at_the_session_limit_and_wipes_the_queue() {
+        let policy = SkydivePolicy {
+            max_session_ms: 10_000,
+            ..SkydivePolicy::default()
+        };
+        let mut engine = started(policy);
+        assert!(matches!(
+            engine.submit_action(click_request(), 1_100),
+            ActionOutcome::Queued { .. }
+        ));
+        assert_eq!(engine.queued_len(), 1);
+        assert!(engine.take_action_at(12_000).is_none());
+        assert_eq!(engine.status(), SkydiveStatus::Stopped);
+        assert_eq!(engine.queued_len(), 0);
+        assert!(engine
+            .audit_log()
+            .iter()
+            .any(|entry| entry.detail.contains("Session time limit reached")));
+    }
+
+    #[test]
+    fn queued_actions_are_rechecked_against_the_screen_context() {
+        let mut engine = started(SkydivePolicy::default());
+        let type_req = request(
+            Action::Type {
+                text: "hello".to_string(),
+            },
+            Effect::ReadOnly,
+            "type a greeting",
+        );
+        assert!(matches!(
+            engine.submit_action(type_req, 1_100),
+            ActionOutcome::Queued { .. }
+        ));
+        engine.set_context(
+            ScreenContext {
+                app_id: "com.apple.Safari".to_string(),
+                app_name: "Safari".to_string(),
+                secure_input: true,
+                blocked_app: false,
+            },
+            1_200,
+        );
+        assert_eq!(engine.queued_len(), 0);
+        assert!(engine.take_action().is_none());
+        assert!(engine.audit_log().iter().any(|entry| {
+            entry.outcome == AuditOutcome::Denied
+                && entry.detail.contains("removed 1 queued action")
+        }));
+        // A blocked app drops a queued click too.
+        assert!(matches!(
+            engine.submit_action(click_request(), 1_300),
+            ActionOutcome::Queued { .. }
+        ));
+        engine.set_context(
+            ScreenContext {
+                app_id: "com.example.Bank".to_string(),
+                app_name: "Bank".to_string(),
+                secure_input: false,
+                blocked_app: true,
+            },
+            1_400,
+        );
+        assert_eq!(engine.queued_len(), 0);
+        assert!(engine.take_action().is_none());
+    }
+
+    #[test]
+    fn confirm_rechecks_the_screen_context_before_queuing() {
+        let mut engine = started(SkydivePolicy::default());
+        let type_req = request(
+            Action::Type {
+                text: "secret body".to_string(),
+            },
+            Effect::SendMessage,
+            "send the message",
+        );
+        assert!(matches!(
+            engine.submit_action(type_req, 1_100),
+            ActionOutcome::NeedsConfirmation { .. }
+        ));
+        engine.set_context(
+            ScreenContext {
+                app_id: "com.apple.Safari".to_string(),
+                app_name: "Safari".to_string(),
+                secure_input: true,
+                blocked_app: false,
+            },
+            1_200,
+        );
+        let err = engine.confirm(1_300, true).expect_err("blocked");
+        assert_eq!(err, "Typing into a secret field is blocked.");
+        assert_eq!(engine.status(), SkydiveStatus::Listening);
+        assert_eq!(engine.queued_len(), 0);
+        assert!(engine.audit_log().iter().any(|entry| {
+            entry.outcome == AuditOutcome::Denied && entry.detail.contains("blocked")
+        }));
+        // The payload was discarded; changing the context later cannot revive it.
+        engine.set_context(ScreenContext::default(), 1_400);
+        assert!(engine.confirm(1_500, true).is_err());
+    }
+
+    #[test]
+    fn confirm_refuses_an_approval_past_the_session_limit() {
+        let policy = SkydivePolicy {
+            max_session_ms: 10_000,
+            ..SkydivePolicy::default()
+        };
+        let mut engine = started(policy);
+        assert!(matches!(
+            engine.submit_action(send_request(), 1_100),
+            ActionOutcome::NeedsConfirmation { .. }
+        ));
+        let err = engine.confirm(12_000, true).expect_err("limit");
+        assert_eq!(err, "Session time limit reached.");
+        assert_eq!(engine.status(), SkydiveStatus::Stopped);
+        assert_eq!(engine.queued_len(), 0);
+        assert!(engine.pending_confirmation().is_none());
     }
 
     #[test]

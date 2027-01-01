@@ -111,9 +111,17 @@ export class ViewStore {
 
   /**
    * Silently sanitize a record before storing it (strict schema + plan
-   * validation + host-record checks). Invalid data becomes the default view.
+   * validation + host-record checks). A valid bare plan (or a record with a
+   * valid plan but bad other fields) keeps its cards and preset. Invalid data
+   * becomes the default view. The owner's switch is never flipped back on by
+   * a reload: an existing Outpost keeps its switch_on, a new one uses the
+   * host default.
    */
-  private sanitize(raw: unknown): ViewPlanRecord {
+  private sanitize(raw: unknown, outpostId?: string): ViewPlanRecord {
+    const existingSwitch =
+      (outpostId !== undefined
+        ? this.records.get(outpostId)?.switch_on
+        : undefined) ?? this.defaultSwitchOn;
     if (isObject(raw)) {
       const parsed = ViewPlanRecordSchema.safeParse(raw);
       if (parsed.success) {
@@ -137,13 +145,18 @@ export class ViewStore {
       }
     }
     const rawPlan = isObject(raw) && "plan" in raw ? raw.plan : raw;
+    const planCheck = validateViewPlan(rawPlan, this.artifactExists);
+    if (planCheck.ok) {
+      const base = createViewRecord(planCheck.plan.preset, existingSwitch);
+      return { ...base, plan: planCheck.plan };
+    }
     const fallback = fallbackViewPlan(rawPlan, this.artifactExists, "chat");
-    return createViewRecord(fallback.preset, this.defaultSwitchOn);
+    return createViewRecord(fallback.preset, existingSwitch);
   }
 
   /** Store a record after validation. Returns the stored (sanitized) record. */
   putRecord(outpostId: string, rawRecord: unknown): ViewPlanRecord {
-    const sanitized = this.sanitize(rawRecord);
+    const sanitized = this.sanitize(rawRecord, outpostId);
     this.records.set(outpostId, sanitized);
     return structuredClone(sanitized);
   }
@@ -157,7 +170,7 @@ export class ViewStore {
     rawSaved: unknown,
     now = 0,
   ): ViewPlanRecord {
-    const sanitized = this.sanitize(rawSaved);
+    const sanitized = this.sanitize(rawSaved, outpostId);
     const rawPlan =
       isObject(rawSaved) && "plan" in rawSaved ? rawSaved.plan : rawSaved;
     const valid = validateViewPlan(rawPlan, this.artifactExists).ok;

@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { canonicalPlanHash, type ViewPlanRecord } from "@mars/contracts";
+import {
+  canonicalPlanHash,
+  type ViewPlan,
+  type ViewPlanRecord,
+} from "@mars/contracts";
 import { VIEW_STORE_ERRORS, ViewStore } from "./view-store";
 import {
   type AcceptedViewChange,
@@ -1004,6 +1008,52 @@ describe("view store", () => {
       preset: "review",
     });
     expect(event?.plan_hash).toBe(canonicalPlanHash(saved.plan));
+  });
+
+  test("reloadFromSaved keeps the owner's switch and a valid bare plan's cards", () => {
+    const store = new ViewStore({ artifactExists });
+    // Owner turns Rover view changes off on an existing Outpost.
+    store.setSwitch("o-off", false, NOW);
+    const corrupt = store.reloadFromSaved(
+      "o-off",
+      { version: 9, preset: "workbench", cards: [] },
+      NOW + 1,
+    );
+    expect(corrupt.switch_on).toBe(false);
+    expect(corrupt.plan).toEqual({ version: 1, preset: "chat", cards: [] });
+
+    // A record with a valid plan but bad fields keeps the plan and the switch.
+    const badSwitch = store.reloadFromSaved(
+      "o-off",
+      { plan: { version: 1, preset: "board", cards: [] }, switch_on: "yes" },
+      NOW + 2,
+    );
+    expect(badSwitch.switch_on).toBe(false);
+    expect(badSwitch.plan).toEqual({ version: 1, preset: "board", cards: [] });
+
+    // A valid bare plan keeps its cards and preset, and does not turn the
+    // owner's switch back on.
+    const barePlan: ViewPlan = {
+      version: 1,
+      preset: "review",
+      cards: [
+        {
+          id: "note-1",
+          title: "Note",
+          origin: "rover",
+          data: { kind: "note", text: "Keep me" },
+        },
+      ],
+    };
+    const loaded = store.reloadFromSaved("o-off", barePlan, NOW + 3);
+    expect(loaded.switch_on).toBe(false);
+    expect(loaded.plan).toEqual(barePlan);
+    expect(store.getRecord("o-off").plan).toEqual(barePlan);
+
+    // A brand-new Outpost with no record still uses the host default switch.
+    const fresh = store.reloadFromSaved("o-new", barePlan, NOW + 4);
+    expect(fresh.switch_on).toBe(true);
+    expect(fresh.plan).toEqual(barePlan);
   });
 
   test("putRecord sanitizes invalid data to default and keeps valid records", () => {

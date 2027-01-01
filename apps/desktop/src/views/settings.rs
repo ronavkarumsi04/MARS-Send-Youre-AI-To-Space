@@ -952,6 +952,7 @@ fn tab_host(ui: &mut Ui, c: &mut Ctx, col_w: f32) {
             if widgets::button_at(ui, th, s_rect, BtnKind::Primary, "Start", Some(Icon::Play), None, BtnSize::Sm, !can_start, "host-start").clicked() && can_start {
                 c.acts.push(Action::HostStartSelected);
             }
+            widgets::tip(&mut c.st.tooltip, ui, "host-start", s_rect, "Start this Outpost on the host with read, write and execute approved.", None);
             ax += w_start + 8.0;
             let st_rect = Rect::from_min_size(Pos2::new(ax, ar.center().y - 15.0), Vec2::new(w_steer, 30.0));
             if widgets::button_at(ui, th, st_rect, BtnKind::Secondary, "Steer", Some(Icon::Send), None, BtnSize::Sm, !can_steer, "host-steer").clicked() && can_steer {
@@ -962,7 +963,7 @@ fn tab_host(ui: &mut Ui, c: &mut Ctx, col_w: f32) {
             if widgets::button_at(ui, th, sp_rect, BtnKind::Secondary, "Stop", Some(Icon::Square), None, BtnSize::Sm, !can_stop, "host-stop").clicked() && can_stop {
                 c.acts.push(Action::HostCancelSelected);
             }
-            let steer_hint = if c.st.host_draft.trim().is_empty() { "Write a draft above to steer." } else { "Steer sends the draft above." };
+            let steer_hint = if c.st.host_draft.trim().is_empty() { "Write a draft above to steer. Start approves read, write and execute." } else { "Steer sends the draft above. Start approves read, write and execute." };
             let hint_w = (col_w - (sp_rect.right() - ar.left()) - 28.0).max(0.0);
             let steer_hint = ui.painter().ellipsize(steer_hint, font(Weight::Regular, 11.5), hint_w);
             ui.painter().label_at(Pos2::new(sp_rect.right() + 12.0, ar.center().y), Align2::LEFT_CENTER, &steer_hint, font(Weight::Regular, 11.5), pal.text_muted);

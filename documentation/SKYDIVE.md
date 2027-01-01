@@ -16,8 +16,8 @@ MARS copies as ideas, with its own implementation:
 | Live video of the whole screen streams to the model, not repeated screenshots. | A capture driver feeds a continuous frame stream into a one-slot in-memory mailbox; the model always gets the latest frame. |
 | The model clicks, types, scrolls and moves between apps with its own cursor. | Typed `ActionRequest`s in a fixed 0–1000 coordinate space; an input driver performs them through OS permissions. |
 | It draws text, rings, arrows and simple visuals on an overlay above your apps (for example circling a control). | Search-free overlay layer: Ring, Arrow, Box and Label annotations drawn above apps, plus a session bar with status and Stop. |
-| You can watch, interrupt, give new instructions, or take over; user input has priority. | Mouse or keyboard input pauses the agent and gives control to the user; Resume returns it. |
-| Stop button, Escape twice (within 1 s in ChatGPT; 600 ms here), or the shortcut ends the task at once. | Same: Stop button, Esc twice within 600 ms, or the shortcut. Session also stops at a hard time limit. |
+| You can watch, interrupt, give new instructions, or take over; user input has priority. | User input pauses the agent and gives control to the user (S2 input watcher; the engine has user interrupt and resume); Resume returns it. |
+| Stop button, Escape twice (within 1 s in ChatGPT; 600 ms here), or the shortcut ends the task at once. | Stop button or Esc twice within 600 ms (also while paused). Session also stops at a hard time limit. Keyboard shortcut: S4. |
 | It asks for review and pauses before actions like sending a message or deleting files. | `Waiting for you` card with a plain summary and Approve / Decline before send, share, pay, delete, install, run command or account change. Nothing else runs until you answer. |
 | Images, video and audio are never stored or kept; no training on Skydive data. | Frames stay in one in-memory slot; bytes never enter logs, events, audit, serialization or disk. Typed text is never audited (only "typed N chars"). |
 | Screen Recording, Accessibility and Microphone permissions are asked for by the OS. | S2 adds the per-OS permission flow. Until then the UI labels capture as not connected. |
@@ -77,7 +77,14 @@ Pure Rust state machine with no OS calls. Public API summary:
 - **`status_line(now_ms)`** returns short plain text for the UI; `tick(now_ms)` expires
   overlays and confirmations and auto-stops at the session limit.
 
-Tests: 40 in `skydive.rs` (`cargo test --no-default-features --lib skydive`).
+Tests: 45 in `skydive.rs` (`cargo test --no-default-features --lib skydive`).
+
+S0 notes (checked against the safety rules, not hidden): the engine has no audio path yet
+(`allow_audio` and `consent.audio` are stored only; the microphone toggle is UI-only until
+S3), there is no OS input watcher yet (user input pauses from S2), and "honest labels"
+and "local first" are UI and process rules checked by shots and review, not engine
+tests. The input driver must pull actions with `take_action_at(now_ms)` so the session
+limit and screen context are re-checked right before each action.
 
 ### S1: desktop surface (`apps/desktop/src/views/skydive.rs`, `state.rs`)
 
@@ -126,7 +133,8 @@ OS permission layer.
 | Agent types a password or into a password manager / banking app | `secure_input` blocks Type and Key; `blocked_app` refuses input; secret fields are never read as text. |
 | Agent sends a message, pays, deletes or installs without the user seeing it | Non-ReadOnly effects require a fresh Approve; pending blocks all other actions; approvals expire; decline discards the payload. |
 | Agent floods actions or hides what it does | 240 actions/min, 16-item queue, bounded summaries, bounded audit (500), full overlay text bounded and plain. |
-| User needs control back now | Moving the mouse or typing pauses (S2 driver watcher); Stop button, Esc twice within 600 ms, shortcut; session time limit. Pause keeps queued actions held until Resume. |
+| Screen changes while an action is queued or a confirmation is open | `set_context` drops queued actions that the new app or secure field blocks; `take_action_at` and `confirm` re-check the screen context and the 30-minute limit before anything is handed to the driver. |
+| User needs control back now | Moving the mouse or typing pauses (S2 driver watcher); Stop button; Esc twice within 600 ms (also while paused); session time limit. Pause keeps queued actions held until Resume. Keyboard shortcut: S4. |
 | Screen frames or typed text leak into logs, events, crash reports or training | Frames stay in one in-memory slot, never serialized or audited; typed text only as `typed N chars`; memory-only action queue; no frame path in the Mission Map or audit; S2 must prove with a test hook that no frame bytes touch disk. |
 | Overlay becomes a place to hide or spoof | Only Ring/Arrow/Box/Label with short plain text; no HTML/CSS/JS; overlay never covers Stop; user can dismiss overlays; overlay window is click-through (S2). |
 | Screen capture keeps running after the session ends | Stop, timeout and close wipe frames, overlays, pending and queue; capture driver must stop on `Stopped` (S2); overlay and capture must stop on screen lock or user logout (S2). |

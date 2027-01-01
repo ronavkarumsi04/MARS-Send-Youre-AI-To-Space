@@ -114,7 +114,7 @@ pub fn draw(c: &mut C, ui: &mut Ui, rect: Rect) {
     p.rect_filled(panel, 18.0, pal.bg_popover);
     p.hairline(panel, 18, pal.border_strong);
     let _card = ui.interact(panel, Id::new("skydive-card"), Sense::click());
-    if scrim.clicked() && !rect.contains(ui.ctx().pointer_interact_pos().unwrap_or(Pos2::ZERO)) {
+    if scrim.clicked() && !panel.contains(ui.ctx().pointer_interact_pos().unwrap_or(Pos2::ZERO)) {
         c.acts.push(Action::CloseSkydive);
         return;
     }
@@ -245,7 +245,7 @@ fn draw_active(c: &mut C, ui: &mut Ui, panel: Rect, left: f32, inner_w: f32, bod
     let lf = font(Weight::Medium, 14.0);
     let shown = p.ellipsize(&line, lf.clone(), (esc_r.left() - left - 12.0).max(80.0));
     p.label_at(Pos2::new(left, by + 14.0), Align2::LEFT_CENTER, &shown, lf, pal.text_primary);
-    let sub = if status == SkydiveStatus::Paused { "You have control. Skydive will not act until you resume." } else { "You can take over at any time — move the mouse or pause." };
+    let sub = if status == SkydiveStatus::Paused { "You have control. Skydive will not act until you resume." } else { "You can take over at any time — Pause, or press Stop." };
     let sf = font(Weight::Regular, 11.5);
     let sub_shown = p.ellipsize(sub, sf.clone(), (esc_r.left() - left - 12.0).max(80.0));
     p.label_at(Pos2::new(left, by + 34.0), Align2::LEFT_CENTER, &sub_shown, sf, pal.text_muted);

@@ -27,7 +27,7 @@ S0–S1.
 | M1 | Gap-free cursor tests; map rebuilds from events alone; no new writers. | **Approved with notes** |
 | B1 | Two local processes attach; shared conformance suite passes; a wrong pin gives zero access; lost start is not retried. | **Partial — not met** |
 | B2 | Fake-host tests; stop-everything test; no secret in logs. | **Partial — not met** |
-| S0 | Offline unit tests for every rule in "Safety and privacy rules"; no OS capture or input code. | **Approved** |
+| S0 | Offline unit tests for every rule in "Safety and privacy rules"; no OS capture or input code. | **Approved with notes** |
 | S1 | State tests and shots; no fake live feed. | **Approved with notes** |
 | G1–G2 | Fake-server tests; tokens never in logs or state; disconnect removes access. / Fake API end-to-end; a lost start is not retried; stop always works. | **Blocked** (G0: no Google Cloud project or Colab account) |
 
@@ -55,6 +55,10 @@ S0–S1.
   `HostUi`, ten `Action` variants and seven state tests (missing file, closed port, token
   not in debug/status/toasts, disconnect reset, sanitizers, poll no-op, injected
   render-ready state).
+  Notes: the Start button sends read, write and execute approvals in one click (the
+  button tooltip and the hint beside it say so); there is no per-approval picker yet.
+  The host state handler tests are offline; the same client methods are covered by
+  `host_e2e`.
 - `apps/desktop/tests/host_e2e.rs`: starts the real TypeScript demo host
   (`packages/workbench/scripts/demo-host.ts`, built on `serveWorkbench`) as a child
   process, waits for its 0600 connection file, then through `HostClient` performs
@@ -145,28 +149,36 @@ S0–S1.
 
 ### Skydive S0–S1 (see [SKYDIVE.md](SKYDIVE.md))
 
-- **S0** — `apps/desktop/src/skydive.rs`, 40 tests: per-session consent (screen + input
+- **S0** — `apps/desktop/src/skydive.rs`, 45 tests: per-session consent (screen + input
   required), status machine, one-slot latest-frame mailbox (bytes never serialized,
   logged or audited), action validation, blocked apps and secure fields, fresh user
   confirmation for send/share/pay/delete/install/run/account effects, 240 actions/min
   rate limit, overlays (8 active, 0.5–10 s TTL, bounded sanitized text), pause/resume,
-  Esc twice within 600 ms stops, 30-minute time limit, audit bounded at 500 with typed
-  text only as "typed N chars", memory-only approved-action FIFO queue (16) that only
-  the future input driver can pull while status is `Acting`.
+  Esc twice within 600 ms stops (also while paused), 30-minute time limit, audit bounded
+  at 500 with typed text only as "typed N chars", memory-only approved-action FIFO
+  queue (16) that only the future driver can pull while status is `Acting`, with the
+  session limit and screen context re-checked in `take_action_at` and `confirm` and
+  queued actions dropped when `set_context` switches to a blocked app or secure field.
+  Notes: there is no audio path yet (`allow_audio` and `consent.audio` are stored only;
+  the microphone toggle is UI-only until S3), there is no OS input watcher yet (user
+  input pauses from S2), and "honest labels" and "local first" are UI and process rules
+  checked by shots and review, not engine tests. No keyboard shortcut exists yet.
 - **S1** — `apps/desktop/src/views/skydive.rs`, `state.rs` (8 new tests), floating
   `Skydive` launcher and sheet: consent card with three toggles and Start gating,
   session bar (status, Esc Esc, Pause/Resume, Stop), pending-confirmation card with
   Approve/Decline, "You have control" banner, preview canvas drawing real engine
   overlays (Ring, Box, Arrow, Label) and labelled "Screen preview (live capture not
   connected yet)", instruction row and session log that state plainly that no model
-  loop is connected. Shots: `124-skydive-consent`, `125-skydive-active`,
-  `126-skydive-confirm`, `127-skydive-active-dark`, `128-skydive-consent-narrow`
-  (1100×800).
+  loop is connected. The active subtitle says "Pause, or press Stop" (not mouse move).
+  Shots: `124-skydive-consent`, `125-skydive-active`, `126-skydive-confirm`,
+  `127-skydive-active-dark`, `128-skydive-consent-narrow` (1100×800). Notes: no
+  keyboard shortcut in this build; the launcher floats bottom-right; the windowed app
+  was not run.
 
 ## Checks run
 
-1. Rust library tests: `cargo test --no-default-features --lib` — **155 passed, 0 failed**
-   (hostbridge 24, viewplan_parity 3, viewplan 14, skydive 40, state 47, mission 8, icons
+1. Rust library tests: `cargo test --no-default-features --lib` — **160 passed, 0 failed**
+   (hostbridge 24, viewplan_parity 3, viewplan 14, skydive 45, state 47, mission 8, icons
    2, theme 6, update 10, views 1).
 2. Rust bridge end-to-end test: `cargo test --no-default-features --test host_e2e` —
    **1 passed, 0 failed** (about 5.2 s; spawns `bun packages/workbench/scripts/demo-host.ts`).
@@ -184,9 +196,10 @@ S0–S1.
    `noUncheckedIndexedAccess` / `exactOptionalPropertyTypes` issues in new files).
 7. TypeScript tests for the Wave 2 modules:
    `bun test packages/workbench/src/bases packages/workbench/src/rovers.test.ts packages/workbench/src/drone-tree.test.ts packages/workbench/src/mission-projection.test.ts packages/workbench/src/view-host.test.ts packages/workbench/src/demo-host.test.ts packages/contracts/src/view-plan.test.ts packages/contracts/src/view-plan-parity.test.ts`
-   — **317 passed, 0 failed** across 11 files (pairing 35, conformance 12, worker 29,
-   execute 28, rovers 26, drone-tree 19, mission-projection 20, view-host 38, demo-host
-   12, view-plan 25, view-plan-parity 73).
+   — **318 passed, 0 failed** across 11 files (pairing 35, conformance 12, worker 29,
+   execute 28, rovers 26, drone-tree 19, mission-projection 20, view-host 39, demo-host
+   12, view-plan 25, view-plan-parity 73); plus `server.test.ts` (20) and
+   `contracts.test.ts` (9): 347 passed across 13 files.
 8. Manual smoke: `cargo build --no-default-features --example host_smoke`, demo host
    started in the background with `--connection`, `host_smoke` printed the scope line and
    one line per demo task; the host log had no token and the connection file was removed
@@ -220,6 +233,29 @@ S0–S1.
 - No full `bun test apps packages scripts` run and no `biome check` over the whole repo
   was done; checks were limited to the changed areas listed above.
 
+## Second-pass audit fixes
+
+A review after the first commit found the following issues; all were fixed and
+re-checked in the follow-up commit:
+
+1. **Esc twice now stops a paused session.** `escape_pressed` accepts `Paused` as well
+   as active states (test `escape_twice_stops_a_paused_session`).
+2. **Queued and approved actions are re-checked.** `set_context` drops queued actions
+   that the new app or secure field blocks and logs the drop; `take_action_at(now_ms)`
+   re-checks the screen context and the session limit right before an action is handed
+   to the driver; `confirm` refuses approval past the session limit (stopping the
+   session) or when the current context blocks the pending action, discarding the
+   payload (four new tests).
+3. **Reloading a saved view no longer flips the owner's switch or drops cards.**
+   `ViewStore` keeps the existing `switch_on` on a bad reload and wraps a valid bare plan
+   (or a record whose plan is valid but whose other fields are not) instead of replacing
+   it with an empty default (`view-host.test.ts`, 39 tests).
+4. **Copy and docs aligned with what exists.** No keyboard shortcut is claimed; the UI
+   subtitle says "Pause, or press Stop" instead of mouse movement; S0 is "Approved with
+   notes" (no audio path, no input watcher yet); the Local host Start button tooltip and
+   hint state that it approves read, write and execute; the Skydive scrim closes the
+   sheet when the click is outside the panel.
+
 ## Known gaps and carry-forward
 
 1. **Bases B1 transport and worker CLI (Wave 3 entry):** pinned-TLS direct attach for
@@ -246,8 +282,8 @@ S0–S1.
 
 ## Gate decision
 
-Wave 2 is **approved with notes** for X0–X1, R1, D1, V1, M1 and S0–S1, with the limits
-and carry-forward items above. **B1 and B2 are partial and not approved**: the offline
+Wave 2 is **approved with notes** for X0–X1, R1, D1, V1, M1 and S0–S1 (S0 with notes:
+no audio path, no input watcher yet), with the limits and carry-forward items above. **B1 and B2 are partial and not approved**: the offline
 pairing, worker, execute and conformance suites pass, including wrong-pin, lost-start,
 stop-everything and no-secret checks, but two real local processes do not attach yet and
 no worker binary is built. G1–G2 remain blocked by G0. Wave 2 therefore does not close

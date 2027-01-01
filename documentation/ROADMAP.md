@@ -329,8 +329,10 @@ plus a small session bar with status and Stop. Overlays are plain text and shape
 agent-authored HTML, CSS or JavaScript. Text is bounded and sanitized. The user can
 dismiss a drawing or ask to clear them. The overlay never covers the Stop control.
 - **Watch, steer, take over.** Moving the mouse or typing pauses the agent and gives the
-user control; Resume returns it. **Stop** (button, Esc twice within 600 ms, or the
-shortcut) ends the session at once and wipes frames, overlays and pending actions.
+user control (S2 input watcher; the engine has user interrupt and resume); Resume
+returns it. **Stop** (button, or Esc twice within 600 ms, also while paused) ends the
+session at once and wipes frames, overlays and pending actions. A keyboard shortcut
+comes with the S2 drivers.
 - **Ask first.** Before a step that sends a message, shares, pays, deletes, installs, runs
 a command or changes an account, the engine pauses in **Waiting for you** with a plain
 summary and Approve / Decline. Nothing else runs until you answer. Password fields and
@@ -344,9 +346,9 @@ password-manager or banking apps block typing and input outright.
 2. **No retention.** Screen frames and microphone audio are never written to disk and
    never enter logs, events, the Mission Map or the audit log. Audit entries hold plain
    summaries only: typed text appears only as "typed N chars".
-3. **User input wins.** Mouse or keyboard input pauses the agent. Stop always works:
-   on-screen Stop, Esc twice within 600 ms, or the shortcut. A session also stops at a
-   hard time limit (30 minutes by default).
+3. **User input wins.** Mouse or keyboard input pauses the agent (input watcher, S2).
+   Stop always works: on-screen Stop, or Esc twice within 600 ms (also while paused). A
+   session also stops at a hard time limit (30 minutes by default).
 4. **Confirm outward and destructive steps.** Send, share, pay, delete, install, run
    command and account change need a fresh user approval per action; approvals are
    single-use and expire (120 s by default).
@@ -381,11 +383,11 @@ queues. This keeps the safety rules testable without a screen.
 
 | Phase | Scope | Exit check |
 | --- | --- | --- |
-| **S0** (Wave 2) | Plan, threat model and safety rules in this section; session engine API in `skydive.rs`: consent, state machine, frame mailbox, action guard, confirmations, overlays, rate limits, audit, approved-action queue. | Offline unit tests for every rule in "Safety and privacy rules"; no OS capture or input code. **Done.** |
+| **S0** (Wave 2) | Plan, threat model and safety rules in this section; session engine API in `skydive.rs`: consent, state machine, frame mailbox, action guard, confirmations, overlays, rate limits, audit, approved-action queue. | Offline unit tests for every rule in "Safety and privacy rules"; no OS capture or input code. **Done with notes**: no audio path yet, input watcher is S2; see [WAVE2_GATE_LOG.md](WAVE2_GATE_LOG.md). |
 | **S1** (Wave 2) | Desktop Skydive surface: consent card, session bar, confirmation card, overlay preview with Ring/Arrow/Box/Label, Stop, Esc Esc, Pause/Resume, instruction log; light, dark and narrow shots. | State tests and shots; no fake live feed. **Done with notes (preview layer only).** |
 | **S2** (Wave 3) | Real OS drivers: capture stream, input injection, overlay window, permission flow, screen-lock stop, action-speed setting; first platform (macOS 26+, then Windows). | On a real Mac and Windows PC: start with consent, live frames arrive, a scripted click and type work, overlay draws above apps, Stop and Esc twice end input at once, frames never touch disk (verified by test hook). |
 | **S3** (Wave 4) | Live loop with a Rover: streaming screen, voice and typed instructions to the model, tool calls as ActionRequests, "waiting for you" confirmations, teaching mode (point and explain) and acting mode. | A real task completes end to end while the user watches; every outward or destructive step asks first; interrupt and resume work mid-task. |
-| **S4** (later) | Polish: voice streaming, action-speed presets (Deliberate / Balanced / Fast), custom instructions, multi-app flows, benchmark (time to first action, actions per second), richer teaching overlays. | Benchmark recorded; no regression in safety tests; user study notes. |
+| **S4** (later) | Polish: voice streaming, action-speed presets (Deliberate / Balanced / Fast), custom instructions, keyboard shortcut, multi-app flows, benchmark (time to first action, actions per second), richer teaching overlays. | Benchmark recorded; no regression in safety tests; user study notes. |
 
 MARS already has parts that Skydive mode reuses: the Rust desktop, Rover model and
 approvals, the Outpost session, the host bridge, and the Mission Map (Skydive actions
@@ -677,7 +679,7 @@ overlays, confirmations, instant Stop). Full design, safety rules and architectu
 
 | Phase | Wave | Scope | Exit check |
 | --- | --- | --- | --- |
-| **S0** | 2 | Session engine core in Rust (`skydive.rs`): consent, state machine, frame mailbox, action guard, confirmations, overlays, rate limits, audit, approved-action queue. | Offline tests for every safety rule; no OS capture/input. |
+| **S0** | 2 | Session engine core in Rust (`skydive.rs`): consent, state machine, frame mailbox, action guard, confirmations, overlays, rate limits, audit, approved-action queue. | Offline tests for the engine safety rules; no OS capture/input; audio and input watcher are S2–S3. |
 | **S1** | 2 | Desktop Skydive surface: consent, session bar, confirmation card, overlay preview, Stop/Esc Esc/Pause/Resume, instruction log. | State tests and golden shots; no fake live feed. |
 | **S2** | 3 | Real OS capture, input and overlay drivers; permission flow; screen-lock stop; action speed. | Real Mac and Windows run: live frames, scripted click/type, overlays, Stop and Esc twice; frames never on disk. |
 | **S3** | 4 | Live model loop with a Rover: streaming screen + voice/typed input, tool calls as ActionRequests, teaching and acting modes. | One real task end to end with confirmations, interrupt and resume. |
@@ -963,7 +965,7 @@ there is one place to update them.
 | "Google AI plan GPU" is not guaranteed or visible. | Gate on API eligibility; honest labels; no balance meter; link to Google. |
 | Map becomes unreadable at scale. | Stable layered layout, clusters, filters, a real benchmark in M0. |
 | Scope is large. | Waves, small PRs, and a strict "demo first, live after the bridge" order. |
-| Skydive controls the wrong app or clicks the wrong control. | Deterministic bounds in the engine; user input pauses the agent; Stop always works (button, Esc twice, shortcut); fresh confirmation before outward or destructive steps; blocked apps and secure fields; the driver only executes queued engine-approved actions. |
+| Skydive controls the wrong app or clicks the wrong control. | Deterministic bounds in the engine; user input pauses the agent (S2 watcher); Stop always works (button, Esc twice also while paused); fresh confirmation before outward or destructive steps; blocked apps and secure fields; queued and approved actions are re-checked against context and the time limit before the driver sees them. |
 | Screen frames or audio leak or are retained. | Frames live in one in-memory mailbox and are never serialized, logged, audited or persisted; tests assert bytes are absent from Debug, serde and audit; the UI labels the capture state. |
 | OS screen-capture or accessibility permission is refused or differs by OS. | S2 adds a per-OS permission flow; without permission Skydive stays in preview mode and says so. |
 
