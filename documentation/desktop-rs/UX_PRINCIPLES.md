@@ -15,7 +15,8 @@ common path.
 - Each level has a plain description of what it shows. Changing level never loses saved
   values; it only hides or shows controls.
 - When a tab hides controls, a quiet note says so and offers one button to raise the
-  level. No dead ends and no "advanced" mazes.
+  level. The note appears only on tabs that really hide rows at the current level. No dead
+  ends and no "advanced" mazes.
 
 ## 2. The user chooses how much customization they want
 
@@ -26,8 +27,9 @@ common path.
 | Everything | Wants full control | Advanced appearance, routing, sandbox and local-data controls. |
 
 The level appears in two places: the Settings header (`Detail` segmented control, always
-reachable) and the top of General (`How much control do you want?`). Keyboard and About
-tabs are never trimmed.
+reachable) and the top of General (`How much control do you want?`). The Keyboard tab is
+never trimmed. Privacy & data hides its Local data group at Simple and the history limit
+at Balanced; About & updates adds one automatic-download control at Everything.
 
 ## 3. Trust is visible
 

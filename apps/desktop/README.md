@@ -51,21 +51,26 @@ header (`Detail`) and at the top of General (`How much control do you want?`).
 | **Balanced** (default) | Everyday settings: the full Appearance, Models, Agent, Extensions and Notifications tabs, plus timestamps, free-first routing, default approvals for new tasks and notification sound. |
 | **Everything** | Every control, adding advanced groups: interface sounds, streaming and default effort, sandbox launch check, kept failed-task copies, automatic draft saving, chat history retention and automatic update download. |
 
-Shortcuts, Privacy & data and About & updates always show their full content. Tabs that
-hide controls at the current level show a short note with a one-click button to raise the
-level.
+The Keyboard tab is never trimmed. Privacy & data hides its Local data group at Simple;
+About & updates adds one automatic-download control at Everything. A tab shows the
+"More controls are hidden" note with a one-click button only when it really hides rows at
+the current level.
 
-Settings persist as JSON (`Settings` in `src/model.rs`, `#[serde(default)]` so older files
-load with defaults). New controls added in this pass:
+Settings live in `AppState.settings` (`Settings` in `src/model.rs`, serde with
+`#[serde(default)]` so older files load with defaults); this demo build keeps them in
+memory for the session. Controls for flows the demo does not run (audio cues, free-first routing, automatic
+update download, sandbox check at launch, kept failed-task copies) store their value for
+the production flow. New controls added in this pass:
 
-- Appearance: Text size (Small / Default / Large; scales the whole interface), Show
-  timestamps, Interface sounds (Everything).
-- Models: Free-first routing, Stream replies and Default effort (Everything).
-- Agent & sandbox: Start with Write approved, Start with Execute approved, Re-check the
-  sandbox at launch and Keep failed task copies (Everything).
-- Notifications: Play a sound.
-- Privacy & data: Save drafts automatically, Keep chat history (Everything).
-- About & updates: Download updates automatically (Everything).
+- Text size — scales the whole interface; Show timestamps — hides times in chat. Both act.
+- Default effort — sets the effort of new chats; Start with Write / Execute approved — set
+  the approvals of new tasks. Both act.
+- Stream replies — when off, a reply appears complete at once. Free-first routing and
+  Interface sounds are stored for production flows.
+- Notifications: Play a sound (stored).
+- Privacy & data: Save drafts automatically (stored); Keep chat history (changes act:
+  older chats are removed from the list).
+- About & updates: Download updates automatically (stored).
 
 ## Theme
 
@@ -87,14 +92,14 @@ principles.
 
 ## Screenshots
 
-`docs/screenshots/` holds 49 renders at 1440×900, produced by the real UI code through
+`docs/screenshots/` holds 50 renders at 1440×900, produced by the real UI code through
 `mars-desktop-shots`:
 
 | Area | Files |
 | --- | --- |
 | Home and chat | `01-home-light` … `06-chat-streaming` |
 | Overlays | `07-palette`, `08-palette-query`, `09-menu-app`, `10-menu-chat`, `11-dialog-delete`, `13-toasts` |
-| Sidebar | `12-sidebar-collapsed` |
+| Sidebar and scale | `12-sidebar-collapsed`, `14-chat-large-text` (Large text size) |
 | Settings | `20-settings-general` … `26-settings-extensions`, `27-settings-simple`, `28-settings-everything`, `29-settings-everything-agent` |
 | Agent | `30-agent-home` … `36-task-running-dark` |
 | Library and team | `40-artifacts` … `44-team-dark` |

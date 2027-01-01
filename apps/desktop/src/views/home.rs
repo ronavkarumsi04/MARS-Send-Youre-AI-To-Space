@@ -544,7 +544,7 @@ fn draw_user_message(ui: &mut Ui, c: &mut C, msg: &Message, col_w: f32) {
     let (meta, _) = ui.allocate_exact_size(Vec2::new(col_w, 22.0), Sense::hover());
     if hv > 0.01 {
         let cy = meta.center().y + 3.0;
-        let label = format!("{} · {}", c.st.settings.user_name, clock_label(msg.created_at));
+        let label = if c.st.settings.show_timestamps { format!("{} · {}", c.st.settings.user_name, clock_label(msg.created_at)) } else { c.st.settings.user_name.clone() };
         p.label_at(Pos2::new(meta.right() - 4.0, cy), Align2::RIGHT_CENTER, &label, font(Weight::Regular, 11.5), alpha(pal.text_muted, hv));
         // Copy button left of the label.
         let tw = p.measure(&label, font(Weight::Regular, 11.5)).x;

@@ -92,7 +92,9 @@ pub fn draw_modal(ui: &mut Ui, st: &mut AppState, th: &Theme, acts: &mut Vec<Act
     let lvl_labels = ["Simple", "Balanced", "Everything"];
     let seg_w = 258.0;
     let lvl_rect = Rect::from_center_size(Pos2::new(xr.left() - 14.0 - seg_w * 0.5, hdr.center().y), Vec2::new(seg_w, 28.0));
-    p.label_at(Pos2::new(lvl_rect.left() - 10.0, hdr.center().y), Align2::RIGHT_CENTER, "Detail", font(Weight::Regular, 11.5), pal.text_muted);
+    if hdr.width() >= 720.0 {
+        p.label_at(Pos2::new(lvl_rect.left() - 10.0, hdr.center().y), Align2::RIGHT_CENTER, "Detail", font(Weight::Regular, 11.5), pal.text_muted);
+    }
     if let Some(i) = widgets::segmented_at(ui, th, lvl_rect, &lvl_labels, cur_lvl.rank() as usize, "set-detail-top") {
         let next = DetailLevel::ALL[i];
         if next != cur_lvl {
@@ -134,7 +136,7 @@ pub fn draw_modal(ui: &mut Ui, st: &mut AppState, th: &Theme, acts: &mut Vec<Act
                             SettingsTab::About => tab_about(ui, &mut c, col_w),
                         }
                     }
-                    depth_footer(ui, &mut c, col_w);
+                    depth_footer(ui, &mut c, col_w, tab);
                     ui.add_space(26.0);
                 });
                 ui.add_space(ix);
@@ -226,10 +228,19 @@ fn show(c: &Ctx, lvl: DetailLevel) -> bool {
     c.st.settings.detail_level.rank() >= lvl.rank()
 }
 
+/// True when this tab keeps at least one row hidden at the chosen level.
+fn tab_has_more(tab: SettingsTab, lvl: DetailLevel) -> bool {
+    match lvl {
+        DetailLevel::Complete => false,
+        DetailLevel::Simple => !matches!(tab, SettingsTab::Shortcuts | SettingsTab::About),
+        DetailLevel::Balanced => matches!(tab, SettingsTab::Appearance | SettingsTab::Models | SettingsTab::Agent | SettingsTab::Privacy | SettingsTab::About),
+    }
+}
+
 /// Soft nudge at the end of a tab when the chosen detail level hides more settings.
-fn depth_footer(ui: &mut Ui, c: &mut Ctx, col_w: f32) {
+fn depth_footer(ui: &mut Ui, c: &mut Ctx, col_w: f32, tab: SettingsTab) {
     let cur = c.st.settings.detail_level;
-    if cur == DetailLevel::Complete {
+    if !tab_has_more(tab, cur) {
         return;
     }
     let next = DetailLevel::ALL[(cur.rank() as usize + 1).min(2)];
@@ -299,7 +310,7 @@ fn simple_tab(ui: &mut Ui, c: &mut Ctx, col_w: f32, tab: SettingsTab) -> bool {
             toggle_row(ui, c, col_w, "Run typecheck on new tasks", "tsc --noEmit. Stops a task on any type error.", c.st.settings.check_typecheck, SettingChange::CheckTypecheck(!c.st.settings.check_typecheck), "s-type");
             let ready = c.st.settings.sandbox_ready;
             let r = panel(ui, th, col_w, 56.0, None, None);
-            let col = if ready { pal_success(th) } else { pal_warn(th) };
+            let col = if ready { th.pal.success } else { th.pal.warning };
             icons::paint_at(ui, if ready { Icon::ShieldCheck } else { Icon::ShieldAlert }, Pos2::new(r.left() + 16.0 + 9.0, r.center().y), 18.0, col);
             let txt = if ready { "Verification sandbox is ready. Checks run offline in the pinned image." } else { "Verification sandbox is not installed. Host checks cannot run yet." };
             ui.painter().label_at(Pos2::new(r.left() + 46.0, r.center().y), Align2::LEFT_CENTER, txt, font(Weight::Regular, 12.5), th.pal.text_secondary);
@@ -325,12 +336,6 @@ fn simple_tab(ui: &mut Ui, c: &mut Ctx, col_w: f32, tab: SettingsTab) -> bool {
     true
 }
 
-fn pal_success(th: &Theme) -> Color32 {
-    th.pal.success
-}
-fn pal_warn(th: &Theme) -> Color32 {
-    th.pal.warning
-}
 
 // ---------------------------------------------------------------------------
 // General
@@ -906,18 +911,19 @@ fn tab_privacy(ui: &mut Ui, c: &mut Ctx, col_w: f32) {
     if widgets::button_at(ui, th, b3, BtnKind::DangerGhost, "Delete all chats…", Some(Icon::Trash2), None, BtnSize::Sm, false, "priv-delete").clicked() {
         c.acts.push(Action::AskDeleteAllChats);
     }
-    ui.add_space(16.0);
-
-    section(ui, th, "Local data", col_w);
-    toggle_row(ui, c, col_w, "Save drafts automatically", "Keep what you type in a chat draft until you send it, even after you close the window.", c.st.settings.save_drafts, SettingChange::SaveDrafts(!c.st.settings.save_drafts), "save-drafts");
-    if show(c, DetailLevel::Complete) {
-        let hsel = match c.st.settings.history_days {
-            30 => 0,
-            365 => 2,
-            _ => 1,
-        };
-        if let Some(i) = choice_row(ui, c, col_w, "Keep chat history", "Chats older than this are removed from this computer on launch.", &["30 days", "90 days", "1 year"], hsel, "history-days") {
-            c.acts.push(Action::SetSetting(SettingChange::HistoryDays([30, 90, 365][i])));
+    if show(c, DetailLevel::Balanced) {
+        ui.add_space(16.0);
+        section(ui, th, "Local data", col_w);
+        toggle_row(ui, c, col_w, "Save drafts automatically", "Keep what you type in a chat draft until you send it.", c.st.settings.save_drafts, SettingChange::SaveDrafts(!c.st.settings.save_drafts), "save-drafts");
+        if show(c, DetailLevel::Complete) {
+            let hsel = match c.st.settings.history_days {
+                30 => 0,
+                365 => 2,
+                _ => 1,
+            };
+            if let Some(i) = choice_row(ui, c, col_w, "Keep chat history", "Chats older than this are removed from the list when you change the limit.", &["30 days", "90 days", "1 year"], hsel, "history-days") {
+                c.acts.push(Action::SetSetting(SettingChange::HistoryDays([30, 90, 365][i])));
+            }
         }
     }
     ui.add_space(16.0);

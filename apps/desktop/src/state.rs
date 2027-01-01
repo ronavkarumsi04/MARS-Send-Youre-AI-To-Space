@@ -924,6 +924,10 @@ impl AppState {
         }
         self.composer_text.clear();
         let model = self.chat_model.clone();
+        // A new chat starts from the default effort chosen in Settings.
+        if !matches!(&self.view, View::Chat(id) if self.chat(id).is_some()) {
+            self.effort = self.default_effort();
+        }
         let reply = demo_reply(&text, &model, self.effort);
         let now = self.now;
         let ts = now_ts();
@@ -964,6 +968,16 @@ impl AppState {
         }
         self.scroll_pinned = true;
         self.last_user_scroll_at = -10.0;
+        if !self.settings.stream_replies {
+            // Streaming is off: show the whole reply at once.
+            if let Some(msg) = self.chat_mut(&chat_id).and_then(|chat| chat.messages.iter_mut().find(|m| m.id == asst_msg_id)) {
+                msg.streaming = false;
+                let mut blocks = vec![Block::Thinking(reply.thinking.clone()), Block::Text(format!("{}\n\n*Demo reply — connect a model in Settings for live answers.*", reply.body))];
+                blocks.extend(reply.after.iter().cloned());
+                msg.blocks = blocks;
+            }
+            return;
+        }
         self.stream = Some(StreamRun {
             chat_id,
             msg_id: asst_msg_id,
@@ -976,6 +990,14 @@ impl AppState {
         });
     }
 
+    fn default_effort(&self) -> Effort {
+        match self.settings.default_effort.as_str() {
+            "low" => Effort::Low,
+            "high" => Effort::High,
+            _ => Effort::Standard,
+        }
+    }
+
     pub fn start_agent_from_prompt(&mut self, text: &str) {
         let checks = self.selected_agent_checks();
         let tier = model_info(&self.agent_model).tier;
@@ -985,6 +1007,10 @@ impl AppState {
         }
         let ts = now_ts();
         let id = format!("t{}", self.tasks.len() + 1);
+        // New tasks start from the approval defaults chosen in Settings.
+        let mut approvals = self.agent_approvals;
+        approvals.write = self.settings.approve_write_default;
+        approvals.execute = self.settings.approve_execute_default;
         let task = Task {
             id: id.clone(),
             title: title_from_prompt(text),
@@ -997,7 +1023,7 @@ impl AppState {
             model: self.agent_model.clone(),
             tier,
             paid_consent: self.agent_paid_consent,
-            approvals: self.agent_approvals,
+            approvals,
             required_checks: checks,
             timeline: vec![TimelineEvent { id: "e1".into(), icon: "message-square".into(), title: "Task created".into(), detail: "Waiting for your approval to start".into(), time: clock_label(ts), status: EventStatus::Pending, expandable: None, expanded: false }],
             checks: vec![],
@@ -1401,10 +1427,13 @@ impl AppState {
                 self.right_pane = None;
                 self.composer_mode = ComposerMode::Chat;
                 self.composer_text.clear();
+                self.effort = self.default_effort();
             }
             Action::NewAgentTask => {
                 self.view = View::Agent;
                 self.right_pane = None;
+                self.agent_approvals.write = self.settings.approve_write_default;
+                self.agent_approvals.execute = self.settings.approve_execute_default;
             }
             Action::ToggleSidebar => {
                 self.settings.sidebar_open = !self.settings.sidebar_open;
@@ -2110,7 +2139,17 @@ impl AppState {
             SettingChange::CheckSandboxOnLaunch(v) => self.settings.check_sandbox_on_launch = v,
             SettingChange::KeepFailedCopies(v) => self.settings.keep_failed_copies = v,
             SettingChange::NotifySound(v) => self.settings.notify_sound = v,
-            SettingChange::HistoryDays(v) => self.settings.history_days = v,
+            SettingChange::HistoryDays(v) => {
+                self.settings.history_days = v;
+                // A shorter window removes older chats from the list at once.
+                let cutoff = now_ts() - v as i64 * 86_400;
+                self.chats.retain(|chat| chat.updated_at >= cutoff);
+                if let View::Chat(id) = &self.view {
+                    if self.chat(id).is_none() {
+                        self.view = View::Home;
+                    }
+                }
+            }
             SettingChange::SaveDrafts(v) => self.settings.save_drafts = v,
             SettingChange::AutoUpdateDownload(v) => self.settings.auto_update_download = v,
             SettingChange::Theme(v) => self.settings.theme = v,
@@ -2344,6 +2383,47 @@ mod tests {
         assert_eq!(greeting_for_hour(8, "Ronav"), "Good morning, Ronav");
         assert_eq!(greeting_for_hour(14, ""), "Good afternoon");
         assert_eq!(greeting_for_hour(20, "Ronav"), "Good evening, Ronav");
+    }
+
+    #[test]
+    fn settings_detail_level_and_new_controls_round_trip() {
+        use crate::model::DetailLevel;
+        let mut s = fresh();
+        s.apply(Action::SetSetting(SettingChange::DetailLevel(DetailLevel::Complete)));
+        s.apply(Action::SetSetting(SettingChange::FontScale(1.08)));
+        s.apply(Action::SetSetting(SettingChange::DefaultEffort("high".into())));
+        assert_eq!(s.settings.detail_level, DetailLevel::Complete);
+        let json = serde_json::to_string(&s.settings).unwrap();
+        let back: Settings = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.detail_level, DetailLevel::Complete);
+        assert!((back.font_scale - 1.08).abs() < 1e-4);
+        assert_eq!(back.default_effort, "high");
+        assert_eq!(back.history_days, 90);
+        // Older files without the new fields load with defaults.
+        let old: Settings = serde_json::from_str("{\"theme\":\"dark\"}").unwrap();
+        assert_eq!(old.detail_level, DetailLevel::Balanced);
+        assert!(old.show_timestamps);
+        // Default effort and approval defaults carry into a new chat and task.
+        s.apply(Action::NewChat);
+        assert_eq!(s.effort, Effort::High);
+        s.apply(Action::SetSetting(SettingChange::ApproveWriteDefault(false)));
+        s.apply(Action::NewAgentTask);
+        assert!(!s.agent_approvals.write);
+        assert!(s.agent_approvals.execute);
+    }
+
+    #[test]
+    fn stream_off_shows_the_whole_reply_at_once() {
+        let mut s = fresh();
+        s.apply(Action::SetSetting(SettingChange::StreamReplies(false)));
+        s.composer_text = "Explain the verification pipeline".into();
+        s.apply(Action::SendComposer);
+        assert!(s.stream.is_none());
+        let msg = s.chat("c7").unwrap().messages.last().unwrap();
+        assert!(!msg.streaming);
+        let text = msg.blocks.iter().find_map(|b| match b { Block::Text(t) => Some(t.clone()), _ => None }).unwrap();
+        assert!(text.contains("Demo reply"));
+        assert!(text.len() > 80);
     }
 
     #[test]

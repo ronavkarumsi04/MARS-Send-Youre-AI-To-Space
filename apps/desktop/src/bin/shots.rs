@@ -192,6 +192,11 @@ fn scenario(name: &str) -> Option<MarsApp> {
         }
 
         // ---- settings -----------------------------------------------------
+        "14-chat-large-text" => {
+            a = fresh(false);
+            a.st.settings.font_scale = 1.08;
+            go(&mut a, Action::OpenChat("c1".into()));
+        }
         "20-settings-general" => {
             a = fresh(false);
             go(&mut a, Action::OpenSettings(SettingsTab::General));
@@ -424,6 +429,7 @@ const ALL: &[&str] = &[
     "11-dialog-delete",
     "12-sidebar-collapsed",
     "13-toasts",
+    "14-chat-large-text",
     "20-settings-general",
     "21-settings-appearance",
     "22-settings-models",
