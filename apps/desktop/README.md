@@ -60,10 +60,15 @@ records and does not open sockets or call a real model.
   command palette. Seeded Outposts carry an owner (`c1` Ember, `c3` Scribe, `c4` Fixer,
   `c5` Scout, `c6` Fixer).
 - **Drones (D0)** — the Outpost side panel lists the Drones for that Outpost (status,
-  exact brief, progress) and has **Stop all** while any Drone is running or waiting. Demo
-  data: c1 has Tests helper (Done) and Docs helper (Running); c3 has Release helper (Done).
+  exact brief, progress) and has **Stop all** while any Drone is running or waiting. The
+  panel shows in Workbench, Review and Board; in Chat and Focus the header Drones pill
+  opens it in Workbench. Demo data: c1 has Tests helper (Done) and Docs helper (Running);
+  c3 has Release helper (Done).
 - **View tools (V0)** — pure logic in `src/viewplan.rs`, drawn by `src/views/viewpanel.rs`.
-  Five presets: Chat, Workbench, Review, Board, Focus. Cards are a fixed registry: plan,
+  Five presets: Chat (no panel, your width setting), Focus (no panel, column up to 120 px
+  wider, capped at 840 px), Workbench, Review and Board (side panel 320–440 px; it
+  collapses when the main area is under 980 px). `panel_shown()` and `reading_width()` in
+  `viewplan.rs` are the only layout rule. Cards are a fixed registry: plan,
   steps, files, preview, checks, table, chart, note, links. Limits: 6 cards, 50 table rows,
   6 columns, 40 chart points, 500 note characters, 12 links, 30 plan items; no HTML or
   code in plan text. **Fit view** runs the demo Rover tool (`apply_demo_fit`): c1 (a
@@ -72,17 +77,25 @@ records and does not open sockets or call a real model.
   one Undo step and is shown with who changed it; host-record cards show "From records".
   **Let Rover adapt** is a per-Outpost switch the Rover cannot turn on itself; the Settings
   toggle `Let Rovers adapt the view` (Agent tab, id `rover-adapt-view`, default on) sets
-  the default for Outposts without a saved plan.
+  the default for Outposts without a saved plan. A **View set by {Rover} · Undo** chip
+  appears in the Outpost header after a Rover change and quiets after 6 seconds; the
+  Outpost menu has the same switch, Undo view change, Reset view and a View changes line
+  (who, what, when, log size). The demo Fit view produces Plan, Files, Checks, Steps,
+  Preview and Note cards; Table, Chart and Links are validated and rendered when a plan
+  contains them, but no demo tool creates them yet, and there are no pin buttons in the UI
+  (the pin tools are an API with tests).
 - **Mission Map (M0)** — `src/mission.rs` builds a deterministic, acyclic graph from
   Outpost records only (request, Rover, Base, Drones, tools/checks/approval, artifacts,
   answer). `src/views/mission_map.rs` draws a native sheet (no embedded Skydive): Live and
   Replay states with a step counter, prev/play/next/Live controls, a clickable step track,
   All/Drones/Tools/Bases filters (other groups dim; the request, Rover and answer stay
-  visible), node selection with incoming/outgoing flows, and an honest footer: "Built from
+  visible), node selection with incoming/outgoing flows, a flow inspector when an edge's
+  middle dot is clicked (From, To, label, step, record), and an honest footer: "Built from
   Outpost records. No external metrics." Open it from the Outpost header, the Outpost
   menu, or the command palette. For c1 the live graph has 12 nodes and ends at step 11; a
   plain Outpost (c4) ends at step 3. Playback advances one step every 0.8 s while the
-  sheet is open.
+  sheet is open. Tests cover step-by-step replay snapshots and a 500-node synthetic layout
+  benchmark (about 0.1 ms; layout only, since aggregation above 200 nodes is not built).
 - **Bases (B0)** — `src/views/bases.rs` draws the Bases sheet: list (This computer online,
   Studio Mac offline, Colab Base not connected), detail with OS, folder, last seen, worker
   version and policy, three policies (Read only, Read and write, Full with approvals),
@@ -96,7 +109,9 @@ records and does not open sockets or call a real model.
 
 **Not built in Wave 1 (blocked or later waves):** desktop↔host bridge X0–X2, real worker
 and pairing B1–B5, Colab G0–G4 (G0 needs a Google Cloud project and a real Colab account),
-real delegated Drone sessions D1+, and Rover library/memory R1+.
+real delegated Drone sessions D1+, and Rover library/memory R1+. Also deferred: UI pin
+buttons and per-Rover layout defaults (V0 notes), and aggregation above 200 Mission Map
+nodes (M0 note).
 
 ## Settings and customization levels
 
@@ -126,8 +141,8 @@ the production flow. New controls added in this pass:
 - Stream replies — when off, a reply appears complete at once. Free-first routing and
   Interface sounds are stored for production flows.
 - Notifications: Play a sound (stored).
-- Privacy & data: Save drafts automatically (stored); Keep chat history (changes act:
-  older chats are removed from the list).
+- Privacy & data: Save drafts automatically (stored); Keep Outpost history (changes act:
+  older Outposts are removed from the list).
 - About & updates: Download updates automatically (stored).
 - Agent & sandbox: Let Rovers adapt the view — sets the default for new Outposts; each
   Outpost keeps its own switch.
@@ -157,8 +172,9 @@ principles.
 
 ## Screenshots
 
-`docs/screenshots/` holds 67 renders at 1440×900, produced by the real UI code through
-`mars-desktop-shots`:
+`docs/screenshots/` holds 74 renders produced by the real UI code through
+`mars-desktop-shots`: 73 at 1440×900 and one narrow render at 1100×800
+(`111-view-workbench-narrow`):
 
 | Area | Files |
 | --- | --- |
@@ -170,7 +186,7 @@ principles.
 | Library and team | `40-artifacts` … `44-team-dark` |
 | Updates, setup, onboarding | `50-update-available` … `54-update-installing`, `60-setup-running` … `62-setup-failed`, `70-onboarding-welcome` … `72-onboarding-ready` |
 | Sheets | `80-shortcuts`, `81-about`, `82-crash` |
-| Wave 1: Outposts, View tools, Mission Map, Bases | `90-outpost-rover-header`, `91-outpost-header-dark`, `92-view-workbench` … `96-view-undo-toast`, `97-map-live` … `99-map-plain-outpost`, `100-bases-list` … `105-bases-dark`, `106-settings-bases` |
+| Wave 1: Outposts, View tools, Mission Map, Bases | `90-outpost-rover-header`, `91-outpost-header-dark`, `92-view-workbench` … `96-view-undo-toast`, `97-map-live` … `99-map-plain-outpost`, `100-bases-list` … `105-bases-dark`, `106-settings-bases`, `107-view-workbench-dark` … `113-map-flow-selected` (every preset in light and dark, 1100×800 narrow, quiet chip, flow inspector) |
 
 Example: `docs/screenshots/27-settings-simple.png`,
 `docs/screenshots/28-settings-everything.png`,

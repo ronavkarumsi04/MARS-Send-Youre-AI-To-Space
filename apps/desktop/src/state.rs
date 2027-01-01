@@ -456,7 +456,6 @@ pub enum Action {
     OpenBases,
     BasesSelect(String),
     BasesAddMode(Option<BasesAdd>),
-    BasesStartJoin,
     BasesDemoJoin,
     BasesRevoke(String),
     BasesSetPolicy(String, BasePolicy),
@@ -776,13 +775,22 @@ impl AppState {
             id: "ember".into(),
             name: "Ember".into(),
             role: "Everyday copilot".into(),
-            tagline: String::new(),
             model: "mars-ember".into(),
             effort: "standard".into(),
             color_idx: 0,
-            can_write: true,
-            can_execute: true,
         })
+    }
+
+    /// Next free Outpost id. Skips ids still known to Rover or view maps.
+    fn next_chat_id(&self) -> String {
+        let mut n = self.chats.len() + 1;
+        loop {
+            let id = format!("c{n}");
+            if !self.chats.iter().any(|c| c.id == id) && !self.outpost_rovers.contains_key(&id) && !self.view_plans.contains_key(&id) {
+                return id;
+            }
+            n += 1;
+        }
     }
 
     pub fn drones_for(&self, chat_id: &str) -> Vec<Drone> {
@@ -928,11 +936,11 @@ impl AppState {
             purpose: DialogPurpose::RenameChat(id.to_string()),
             icon: Icon::SquarePen,
             tone: Tone::Neutral,
-            title: "Rename chat".into(),
-            body: "Give this conversation a short, clear name.".into(),
+            title: "Rename Outpost".into(),
+            body: "Give this Outpost a short, clear name.".into(),
             bullets: vec![],
             detail: None,
-            field: Some(DialogField { label: "Title".into(), value: title, placeholder: "Chat title".into(), hint: "Shown in the sidebar and search.".into(), password: false, error: None }),
+            field: Some(DialogField { label: "Title".into(), value: title, placeholder: "Outpost title".into(), hint: "Shown in the sidebar and search.".into(), password: false, error: None }),
             confirm_label: "Rename".into(),
             cancel_label: "Cancel".into(),
             danger: false,
@@ -948,12 +956,12 @@ impl AppState {
             purpose: DialogPurpose::DeleteChat(id.to_string()),
             icon: Icon::Trash2,
             tone: Tone::Danger,
-            title: "Delete chat?".into(),
+            title: "Delete Outpost?".into(),
             body: format!("“{title}” and its {count} messages will be removed from this computer. You can undo this right after."),
             bullets: vec![],
             detail: None,
             field: None,
-            confirm_label: "Delete chat".into(),
+            confirm_label: "Delete Outpost".into(),
             cancel_label: "Cancel".into(),
             danger: true,
             opened_at: self.now,
@@ -1059,8 +1067,8 @@ impl AppState {
         let chat_id = match &self.view {
             View::Chat(id) if self.chat(id).is_some() => id.clone(),
             _ => {
-                // Start a new chat from the home view.
-                let id = format!("c{}", self.chats.len() + 1);
+                // Start a new Outpost from the home view.
+                let id = self.next_chat_id();
                 let title = title_from_prompt(&text);
                 self.chats.insert(0, Chat { id: id.clone(), title, starred: false, updated_at: ts, created_at: ts, messages: vec![], task_id: None, model: model.clone(), unread: false });
                 self.outpost_rovers.insert(id.clone(), self.new_outpost_rover.clone());
@@ -1629,13 +1637,9 @@ impl AppState {
                 }
             }
             Action::BasesAddMode(mode) => {
+                // Each visit to the computer step makes a fresh 15-minute join key.
                 self.bases_add = mode;
-                if matches!(mode, Some(BasesAdd::Computer)) && self.bases_join_at.is_none() {
-                    self.bases_join_at = Some(self.now);
-                }
-            }
-            Action::BasesStartJoin => {
-                self.bases_join_at = Some(self.now);
+                self.bases_join_at = if matches!(mode, Some(BasesAdd::Computer)) { Some(self.now) } else { None };
             }
             Action::BasesDemoJoin => {
                 let mut name = String::new();
@@ -1650,6 +1654,7 @@ impl AppState {
                 }
                 self.bases_selected = "studio".into();
                 self.bases_add = None;
+                self.bases_join_at = None;
                 self.toast(ToastKind::Success, &format!("{name} paired (demo)"), "This demo marks the Base online. No worker connected.");
             }
             Action::BasesRevoke(id) => {
@@ -1800,7 +1805,7 @@ impl AppState {
                     if matches!(&self.right_pane, Some(RightPane::Artifact { chat_id, .. }) if chat_id == &id) {
                         self.right_pane = None;
                     }
-                    self.toast_with_action(ToastKind::Info, "Chat deleted", &title, Some(("Undo".into(), Action::UndoDeleteLast)), Some(6.0));
+                    self.toast_with_action(ToastKind::Info, "Outpost deleted", &title, Some(("Undo".into(), Action::UndoDeleteLast)), Some(6.0));
                 }
             }
             Action::UndoDeleteLast => {
@@ -1810,13 +1815,13 @@ impl AppState {
                     let id = d.chat.id.clone();
                     self.chats.insert(idx, d.chat);
                     self.view = View::Chat(id);
-                    self.toast(ToastKind::Success, "Chat restored", &title);
+                    self.toast(ToastKind::Success, "Outpost restored", &title);
                 }
             }
             Action::DuplicateChat(id) => {
                 if let Some(chat) = self.chat(&id).cloned() {
                     let ts = now_ts();
-                    let new_id = format!("c{}", self.chats.len() + 1);
+                    let new_id = self.next_chat_id();
                     let mut copy = chat;
                     copy.id = new_id.clone();
                     copy.title = format!("{} (copy)", copy.title);
@@ -1825,8 +1830,15 @@ impl AppState {
                     copy.created_at = ts;
                     copy.unread = false;
                     self.chats.insert(0, copy);
+                    // A copy keeps the same Rover and saved view plan as its source.
+                    if let Some(r) = self.outpost_rovers.get(&id).cloned() {
+                        self.outpost_rovers.insert(new_id.clone(), r);
+                    }
+                    if let Some(v) = self.view_plans.get(&id).cloned() {
+                        self.view_plans.insert(new_id.clone(), v);
+                    }
                     self.view = View::Chat(new_id);
-                    self.toast(ToastKind::Success, "Chat duplicated", "A copy was added to the top of Recents.");
+                    self.toast(ToastKind::Success, "Outpost duplicated", "A copy was added to the top of Recents.");
                 }
             }
             Action::OpenChatMenu(id) => {
@@ -2224,14 +2236,14 @@ impl AppState {
             }
             Action::AskDeleteAllChats => {
                 self.menu = None;
-                self.open_dialog(DialogState { purpose: DialogPurpose::DeleteAllChats, icon: Icon::Trash2, tone: Tone::Danger, title: "Delete all chats?".into(), body: format!("All {} chats and their messages will be removed from this computer. Agent tasks and artifacts are kept.", self.chats.len()), bullets: vec!["This clears local chat history only.".into(), "Data you exported to disk is not touched.".into()], detail: None, field: None, confirm_label: "Delete all chats".into(), cancel_label: "Cancel".into(), danger: true, opened_at: self.now });
+                self.open_dialog(DialogState { purpose: DialogPurpose::DeleteAllChats, icon: Icon::Trash2, tone: Tone::Danger, title: "Delete all Outposts?".into(), body: format!("All {} Outposts and their messages will be removed from this computer. Agent tasks and artifacts are kept.", self.chats.len()), bullets: vec!["This clears local Outpost history only.".into(), "Data you exported to disk is not touched.".into()], detail: None, field: None, confirm_label: "Delete all Outposts".into(), cancel_label: "Cancel".into(), danger: true, opened_at: self.now });
             }
             Action::ConfirmDeleteAllChats => {
                 let n = self.chats.len();
                 self.chats.clear();
                 self.view = View::Home;
                 self.right_pane = None;
-                self.toast(ToastKind::Success, "Chat history cleared", &format!("{n} chats were removed from this computer."));
+                self.toast(ToastKind::Success, "Outpost history cleared", &format!("{n} Outposts were removed from this computer."));
             }
             Action::SendTestNotification => {
                 self.toast_with_action(ToastKind::Success, "Task verified", "“Fix quoted-newline CSV parser bug” passed every required check.", Some(("Review changes".into(), Action::OpenInspector("t1".into(), InspectorTab::Changes))), None);
@@ -2310,6 +2322,7 @@ impl AppState {
                         }
                         Sheet::Bases => {
                             self.bases_add = None;
+                            self.bases_join_at = None;
                             self.sheet = Sheet::None;
                         }
                         _ => self.sheet = Sheet::None,
@@ -3245,5 +3258,37 @@ mod tests {
         s.apply(Action::CloseOverlay);
         assert_eq!(s.sheet, Sheet::None);
         assert!(s.bases_add.is_none());
+    }
+
+    #[test]
+    fn duplicate_keeps_rover_and_view_plan_and_bases_key_resets() {
+        let mut s = fresh();
+        s.apply(Action::OpenChat("c1".into()));
+        s.apply(Action::RoverFitView("c1".into()));
+        s.apply(Action::DuplicateChat("c1".into()));
+        let dup_id = match &s.view {
+            View::Chat(id) => id.clone(),
+            _ => panic!("expected the duplicate to open"),
+        };
+        assert_ne!(dup_id, "c1");
+        let dup = s.chat(&dup_id).unwrap().clone();
+        assert_eq!(s.rover_for_chat(&dup).id, "ember");
+        assert_eq!(s.view_state(&dup_id).plan.preset, ViewPreset::Review);
+        assert_eq!(s.view_state(&dup_id).plan.cards.len(), s.view_state("c1").plan.cards.len());
+
+        // Bases: each visit to the computer step starts a fresh 15-minute key.
+        s.apply(Action::OpenBases);
+        s.apply(Action::BasesAddMode(Some(BasesAdd::Computer)));
+        let t0 = s.bases_join_at.expect("join key starts");
+        s.now = t0 + 400.0;
+        s.apply(Action::BasesDemoJoin);
+        assert!(s.bases_join_at.is_none(), "pairing clears the join key");
+        s.apply(Action::BasesAddMode(Some(BasesAdd::Computer)));
+        assert_eq!(s.bases_join_at, Some(t0 + 400.0), "re-entry makes a fresh key");
+        s.apply(Action::CloseOverlay);
+        assert!(s.bases_join_at.is_none(), "closing the sheet clears the key");
+        s.apply(Action::OpenBases);
+        s.apply(Action::BasesAddMode(Some(BasesAdd::Computer)));
+        assert_eq!(s.bases_join_at, Some(s.now));
     }
 }

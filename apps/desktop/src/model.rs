@@ -342,15 +342,12 @@ pub struct Rover {
     pub id: String,
     pub name: String,
     pub role: String,
-    pub tagline: String,
     /// Model preset id from [`MODELS`].
     pub model: String,
     /// Default effort for new Outposts: "low", "standard" or "high".
     pub effort: String,
     /// Avatar colour index.
     pub color_idx: usize,
-    pub can_write: bool,
-    pub can_execute: bool,
 }
 
 impl Rover {
@@ -362,10 +359,10 @@ impl Rover {
 
 pub fn demo_rovers() -> Vec<Rover> {
     vec![
-        Rover { id: "ember".into(), name: "Ember".into(), role: "Everyday copilot".into(), tagline: "Talk, plan and fix with a free default model.".into(), model: "mars-ember".into(), effort: "standard".into(), color_idx: 0, can_write: true, can_execute: true },
-        Rover { id: "scout".into(), name: "Scout".into(), role: "Research".into(), tagline: "Reads widely and brings back sources and a short brief.".into(), model: "mars-comet".into(), effort: "standard".into(), color_idx: 1, can_write: false, can_execute: false },
-        Rover { id: "fixer".into(), name: "Fixer".into(), role: "Code and checks".into(), tagline: "Edits a private copy, runs checks and keeps a receipt.".into(), model: "mars-ember".into(), effort: "high".into(), color_idx: 2, can_write: true, can_execute: true },
-        Rover { id: "scribe".into(), name: "Scribe".into(), role: "Writing".into(), tagline: "Drafts, shortens and shapes text without touching code.".into(), model: "mars-comet".into(), effort: "standard".into(), color_idx: 3, can_write: true, can_execute: false },
+        Rover { id: "ember".into(), name: "Ember".into(), role: "Everyday copilot".into(), model: "mars-ember".into(), effort: "standard".into(), color_idx: 0 },
+        Rover { id: "scout".into(), name: "Scout".into(), role: "Research".into(), model: "mars-comet".into(), effort: "standard".into(), color_idx: 1 },
+        Rover { id: "fixer".into(), name: "Fixer".into(), role: "Code and checks".into(), model: "mars-ember".into(), effort: "high".into(), color_idx: 2 },
+        Rover { id: "scribe".into(), name: "Scribe".into(), role: "Writing".into(), model: "mars-comet".into(), effort: "standard".into(), color_idx: 3 },
     ]
 }
 

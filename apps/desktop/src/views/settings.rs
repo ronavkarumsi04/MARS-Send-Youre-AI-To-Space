@@ -811,7 +811,7 @@ fn tab_agent(ui: &mut Ui, c: &mut Ctx, col_w: f32) {
     toggle_row(ui, c, col_w, "Start with Execute approved", "New tasks may run the selected host checks in the offline sandbox.", c.st.settings.approve_execute_default, SettingChange::ApproveExecuteDefault(!c.st.settings.approve_execute_default), "def-exec");
     ui.add_space(18.0);
     section(ui, th, "Outpost view", col_w);
-    toggle_row(ui, c, col_w, "Let Rovers adapt the view", "A Rover can pick the layout and pin cards for its Outpost. Each change has an Undo, and you can turn this off for one Outpost.", c.st.settings.rover_adapt_view, SettingChange::RoverAdaptView(!c.st.settings.rover_adapt_view), "rover-view");
+    toggle_row(ui, c, col_w, "Let Rovers adapt the view", "A Rover can pick the layout and pin cards for its Outpost. Each change has an Undo, and you can turn this off for one Outpost.", c.st.settings.rover_adapt_view, SettingChange::RoverAdaptView(!c.st.settings.rover_adapt_view), "rover-adapt-view");
     if show(c, DetailLevel::Complete) {
         ui.add_space(18.0);
         section(ui, th, "Advanced sandbox", col_w);
@@ -987,7 +987,7 @@ fn tab_privacy(ui: &mut Ui, c: &mut Ctx, col_w: f32) {
                 365 => 2,
                 _ => 1,
             };
-            if let Some(i) = choice_row(ui, c, col_w, "Keep chat history", "Chats older than this are removed from the list when you change the limit.", &["30 days", "90 days", "1 year"], hsel, "history-days") {
+            if let Some(i) = choice_row(ui, c, col_w, "Keep Outpost history", "Outposts older than this are removed from the list when you change the limit.", &["30 days", "90 days", "1 year"], hsel, "history-days") {
                 c.acts.push(Action::SetSetting(SettingChange::HistoryDays([30, 90, 365][i])));
             }
         }

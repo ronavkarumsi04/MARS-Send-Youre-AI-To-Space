@@ -136,6 +136,7 @@ pub fn draw_header(c: &mut C, ui: &mut Ui, rect: Rect, chat: &Chat) {
 
     let rover = c.st.rover_for_chat(chat);
     let drones = c.st.drones_for(&chat.id);
+    let vs = c.st.view_state(&chat.id);
 
     // Right-hand controls, laid out from right to left.
     let mut rx = rect.right() - 10.0;
@@ -173,11 +174,48 @@ pub fn draw_header(c: &mut C, ui: &mut Ui, rect: Rect, chat: &Chat) {
             false,
             11.5,
         );
+        // When the panel is hidden (Chat, Focus), the pill opens the Drone list in Workbench.
+        if !vs.panel_shown() {
+            let hit = ui.interact(pr, Id::new(("vp-drones-open", chat.id.as_str())), Sense::click());
+            if hit.hovered() {
+                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            }
+            let tip_id = format!("vp-drones-tip-{}", chat.id);
+            widgets::tip(&mut c.st.tooltip, ui, &tip_id, pr, "Open the Drone list", None);
+            if hit.clicked() {
+                c.push(Action::SetViewPreset(chat.id.clone(), ViewPreset::Workbench));
+            }
+        }
         rx -= w + 8.0;
     }
 
-    // In the plain Chat layout the side panel is hidden, so offer a direct way in.
-    if c.st.view_state(&chat.id).plan.preset == ViewPreset::Chat {
+    // "View set by Ember · Undo" chip after a Rover change. It quiets down after 6 s and
+    // stays clickable; the Outpost menu keeps the full change log.
+    if let Some(last) = vs.changes.last().filter(|ch| ch.by != "You") {
+        let accent_c = if pal.dark { pal.clay } else { pal.brand };
+        let quiet = vs.changed_at.or(vs.last_rover_change).map(|t| c.now - t > 6.0).unwrap_or(false);
+        let a = if quiet { 0.55 } else { 1.0 };
+        let label = format!("View set by {} · Undo", last.by);
+        let lf = font(Weight::Medium, 11.5);
+        let w = 26.0 + ui.painter().measure(&label, lf.clone()).x + 18.0;
+        let cr = Rect::from_min_size(Pos2::new(rx - w, rect.center().y - 13.0), Vec2::new(w, 26.0));
+        let resp = ui.interact(cr, Id::new(("vp-chip", chat.id.as_str())), Sense::click());
+        let cp = ui.painter();
+        cp.rect_filled(cr, 13.0, with_alpha(accent_c, if quiet { 0.06 } else { 0.12 }));
+        cp.rect_stroke(cr.shrink(0.5), CornerRadius::same(13), Stroke::new(1.0, with_alpha(accent_c, 0.4 * a)), StrokeKind::Inside);
+        icons::paint_at(ui, Icon::Undo2, Pos2::new(cr.left() + 15.0, cr.center().y), 12.0, with_alpha(accent_c, a));
+        cp.label_at(Pos2::new(cr.left() + 25.0, cr.center().y), Align2::LEFT_CENTER, &label, lf, with_alpha(pal.text_primary, a));
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+        if resp.clicked() {
+            c.push(Action::UndoView(chat.id.clone()));
+        }
+        rx -= w + 8.0;
+    }
+
+    // Chat and Focus hide the side panel, so offer a direct way into the View panel.
+    if !vs.panel_shown() {
         let aw = widgets::button_width(ui, th, BtnKind::Secondary, "Arrange", Some(Icon::LayoutGrid), None, BtnSize::Sm);
         let ar = Rect::from_min_size(Pos2::new(rx - aw, rect.center().y - 14.0), Vec2::new(aw, 28.0));
         if widgets::button_at(ui, th, ar, BtnKind::Secondary, "Arrange", Some(Icon::LayoutGrid), None, BtnSize::Sm, false, ("vp-arrange", chat.id.as_str())).clicked() {

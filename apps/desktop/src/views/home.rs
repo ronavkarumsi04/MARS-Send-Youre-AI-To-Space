@@ -441,7 +441,7 @@ pub fn draw_home(c: &mut C, ui: &mut Ui, rect: Rect) {
 pub fn draw_chat(c: &mut C, ui: &mut Ui, rect: Rect, chat_id: &str) {
     let Some(chat) = c.st.chat(chat_id).cloned() else {
         let th = c.th;
-        ui.painter().label_at(rect.center(), Align2::CENTER_CENTER, "This chat no longer exists.", font(Weight::Regular, 14.0), th.pal.text_secondary);
+        ui.painter().label_at(rect.center(), Align2::CENTER_CENTER, "This Outpost no longer exists.", font(Weight::Regular, 14.0), th.pal.text_secondary);
         return;
     };
     let th = c.th;
@@ -465,19 +465,18 @@ pub fn draw_chat(c: &mut C, ui: &mut Ui, rect: Rect, chat_id: &str) {
         main_rect = Rect::from_min_max(body.min, Pos2::new(body.right() - pw, body.bottom()));
         library::artifact_pane(c, ui, pane_rect, rect, &art_id, true);
     } else {
-        // View tools side panel (V0). Hidden in the plain Chat layout until it has cards or history.
+        // View tools side panel (V0). The preset decides: Chat and Focus hide it, the rest show it.
         let vw = crate::views::viewpanel::panel_width(body.width());
-        if vw > 0.0 {
-            let vs = c.st.view_state(&chat.id);
-            if vs.plan.preset.uses_panel() || !vs.plan.cards.is_empty() || !vs.history.is_empty() || !c.st.drones_for(&chat.id).is_empty() {
-                let panel_rect = Rect::from_min_max(Pos2::new(body.right() - vw, body.top()), body.max);
-                main_rect = Rect::from_min_max(body.min, Pos2::new(body.right() - vw, body.bottom()));
-                crate::views::viewpanel::draw_panel(c, ui, panel_rect, &chat);
-            }
+        if vw > 0.0 && c.st.view_state(&chat.id).panel_shown() {
+            let panel_rect = Rect::from_min_max(Pos2::new(body.right() - vw, body.top()), body.max);
+            main_rect = Rect::from_min_max(body.min, Pos2::new(body.right() - vw, body.bottom()));
+            crate::views::viewpanel::draw_panel(c, ui, panel_rect, &chat);
         }
     }
 
-    let col_w = (main_rect.width() - 48.0).clamp(300.0, c.st.settings.chat_width.px());
+    // Column width follows the preset policy and stays inside the user's width setting.
+    let vs = c.st.view_state(&chat.id);
+    let col_w = vs.reading_width(main_rect.width(), c.st.settings.chat_width.px());
     let col_x = main_rect.center().x - col_w * 0.5;
 
     // Composer geometry.

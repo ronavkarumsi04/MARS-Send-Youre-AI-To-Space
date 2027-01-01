@@ -238,6 +238,23 @@ impl ViewPlanState {
         ViewPlan::new(preset)
     }
 
+    /// True when the side panel is shown for the current preset.
+    /// This is the single layout rule: Chat and Focus hide the panel, the other presets show it.
+    pub fn panel_shown(&self) -> bool {
+        self.plan.preset.uses_panel()
+    }
+
+    /// Reading column width for the current preset. It stays inside the user's width
+    /// setting, except Focus (no panel) which may widen it by up to 120 px, capped at 840 px.
+    pub fn reading_width(&self, available: f32, user_px: f32) -> f32 {
+        let spare = (available - 48.0).max(300.0);
+        let want = match self.plan.preset {
+            ViewPreset::Focus => (user_px + 120.0).min(840.0),
+            _ => user_px,
+        };
+        spare.min(want).max(300.0)
+    }
+
     pub fn is_default(&self) -> bool {
         self.plan.cards.is_empty() && self.plan.preset == ViewPreset::Chat
     }
@@ -266,6 +283,9 @@ pub fn validate_plan(plan: &ViewPlan, artifact_exists: &dyn Fn(&str) -> bool) ->
         let title = card.title.trim();
         if title.is_empty() || title.chars().count() > 64 {
             return Err("a card needs a title of 1 to 64 characters".into());
+        }
+        if title.contains('<') || title.contains('>') || title.contains('`') || title.contains('\n') || title.contains('\r') {
+            return Err("a card title is plain text only".into());
         }
         match &card.data {
             CardData::Plan { items } => {
@@ -798,5 +818,35 @@ mod tests {
         prune_missing(&mut st, &no_art);
         assert_eq!(st.plan.cards.len(), 1);
         assert_eq!(st.plan.cards[0].id, "n");
+    }
+
+    #[test]
+    fn layout_policy_hides_panel_and_widens_focus() {
+        let mut st = state(true);
+        st.plan.preset = ViewPreset::Chat;
+        assert!(!st.panel_shown());
+        assert_eq!(st.reading_width(1176.0, 640.0), 640.0);
+        st.plan.preset = ViewPreset::Focus;
+        assert!(!st.panel_shown());
+        assert_eq!(st.reading_width(1176.0, 640.0), 760.0);
+        // Focus never widens past 840 px.
+        assert_eq!(st.reading_width(1176.0, 840.0), 840.0);
+        // A narrow main area shrinks the column instead of overflowing.
+        assert_eq!(st.reading_width(500.0, 720.0), 452.0);
+        for p in [ViewPreset::Workbench, ViewPreset::Review, ViewPreset::Board] {
+            st.plan.preset = p;
+            assert!(st.panel_shown(), "{p:?} shows the panel");
+        }
+    }
+
+    #[test]
+    fn validator_rejects_markup_in_titles() {
+        let set = arts();
+        let ex = exists(&set);
+        for bad in ["<b>Plan</b>", "Plan `code`", "Two\nlines"] {
+            let mut plan = ViewPlan::new(ViewPreset::Workbench);
+            plan.cards.push(ViewCard { id: "c".into(), title: bad.into(), origin: CardOrigin::Rover, data: CardData::Note { text: "ok".into() } });
+            assert!(validate_plan(&plan, &ex).is_err(), "title {bad:?} must be rejected");
+        }
     }
 }

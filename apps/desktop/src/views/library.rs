@@ -210,7 +210,7 @@ pub fn artifact_pane(c: &mut C, ui: &mut Ui, pane: Rect, _outer: Rect, art_id: &
     if !in_chat {
         let ow = 108.0;
         let ob = Rect::from_min_size(Pos2::new(rx - ow, hdr.center().y - 15.0), Vec2::new(ow, 30.0));
-        if widgets::button_at(ui, th, ob, BtnKind::Secondary, "Open chat", Some(Icon::MessageSquare), None, BtnSize::Sm, false, "art-open-chat").clicked() {
+        if widgets::button_at(ui, th, ob, BtnKind::Secondary, "Open Outpost", Some(Icon::MessageSquare), None, BtnSize::Sm, false, "art-open-chat").clicked() {
             c.push(Action::OpenChat(art.chat_id.clone()));
         }
         rx -= ow + 8.0;

@@ -26,23 +26,25 @@ struct Headless {
     renderer: Renderer,
     pixels: Vec<[u8; 4]>,
     clock: f64,
+    w: u32,
+    h: u32,
 }
 
 impl Headless {
-    fn new() -> Self {
+    fn new(w: u32, h: u32) -> Self {
         let ctx = egui::Context::default();
         theme::install_fonts(&ctx);
         ctx.set_pixels_per_point(PPP);
-        let pw = (W as f32 * PPP).round() as u32;
-        let ph = (H as f32 * PPP).round() as u32;
-        Self { ctx, renderer: Renderer::new(ColorFieldOrder::Rgba), pixels: vec![[0; 4]; (pw * ph) as usize], clock: 0.0 }
+        let pw = (w as f32 * PPP).round() as u32;
+        let ph = (h as f32 * PPP).round() as u32;
+        Self { ctx, renderer: Renderer::new(ColorFieldOrder::Rgba), pixels: vec![[0; 4]; (pw * ph) as usize], clock: 0.0, w, h }
     }
 
     fn render(&mut self, app: &mut MarsApp, time: f64) {
-        let pw = (W as f32 * PPP).round() as u32;
-        let ph = (H as f32 * PPP).round() as u32;
+        let pw = (self.w as f32 * PPP).round() as u32;
+        let ph = (self.h as f32 * PPP).round() as u32;
         let raw = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(W as f32, H as f32))),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(self.w as f32, self.h as f32))),
             time: Some(time),
             focused: true,
             ..Default::default()
@@ -62,7 +64,7 @@ impl Headless {
         self.render(app, base + 1.5);
         self.clock = base + 1.5;
         let path = format!("{OUT}/{name}.png");
-        save_png(&path, &self.pixels, (W as f32 * PPP) as u32, (H as f32 * PPP) as u32);
+        save_png(&path, &self.pixels, self.w, self.h);
         println!("  wrote {path}");
     }
 }
@@ -500,6 +502,44 @@ fn scenario(name: &str) -> Option<MarsApp> {
             a = fresh(false);
             go(&mut a, Action::OpenSettings(SettingsTab::Bases));
         }
+        "107-view-workbench-dark" => {
+            a = fresh(true);
+            go(&mut a, Action::OpenChat("c1".into()));
+            go(&mut a, Action::SetViewPreset("c1".into(), mars_desktop::viewplan::ViewPreset::Workbench));
+        }
+        "108-view-review-dark" => {
+            a = fresh(true);
+            go(&mut a, Action::OpenChat("c1".into()));
+            go(&mut a, Action::RoverFitView("c1".into()));
+            advance(&mut a, 0.4);
+        }
+        "109-view-board-light" => {
+            a = fresh(false);
+            go(&mut a, Action::OpenChat("c1".into()));
+            go(&mut a, Action::SetViewPreset("c1".into(), mars_desktop::viewplan::ViewPreset::Board));
+        }
+        "110-view-focus-dark" => {
+            a = fresh(true);
+            go(&mut a, Action::OpenChat("c2".into()));
+            go(&mut a, Action::SetViewPreset("c2".into(), mars_desktop::viewplan::ViewPreset::Focus));
+        }
+        "111-view-workbench-narrow" => {
+            a = fresh(false);
+            go(&mut a, Action::OpenChat("c1".into()));
+            go(&mut a, Action::SetViewPreset("c1".into(), mars_desktop::viewplan::ViewPreset::Workbench));
+        }
+        "112-view-chip-quiet" => {
+            a = fresh(false);
+            go(&mut a, Action::OpenChat("c1".into()));
+            go(&mut a, Action::RoverFitView("c1".into()));
+            advance(&mut a, 6.5);
+        }
+        "113-map-flow-selected" => {
+            a = fresh(false);
+            go(&mut a, Action::OpenChat("c1".into()));
+            go(&mut a, Action::OpenMissionMap("c1".into()));
+            go(&mut a, Action::MapSelect(Some("e-check-unit".into())));
+        }
 
         _ => return None,
     }
@@ -574,6 +614,13 @@ const ALL: &[&str] = &[
     "104-bases-add-colab",
     "105-bases-dark",
     "106-settings-bases",
+    "107-view-workbench-dark",
+    "108-view-review-dark",
+    "109-view-board-light",
+    "110-view-focus-dark",
+    "111-view-workbench-narrow",
+    "112-view-chip-quiet",
+    "113-map-flow-selected",
 ];
 
 fn main() {
@@ -591,7 +638,8 @@ fn main() {
             eprintln!("unknown scenario {name}");
             continue;
         };
-        let mut h = Headless::new();
+        let (sw, sh) = if name.ends_with("-narrow") { (1100u32, 800u32) } else { (W, H) };
+        let mut h = Headless::new(sw, sh);
         h.shoot(&mut app, name);
         println!("{name}: {:.0} ms", t0.elapsed().as_secs_f64() * 1000.0);
     }

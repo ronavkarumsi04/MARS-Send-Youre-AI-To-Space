@@ -201,14 +201,17 @@ pub fn sheet(ui: &mut Ui, st: &mut AppState, th: &Theme, acts: &mut Vec<Action>,
         let (Some(fr), Some(tr_r)) = (pos.get(&e.from), pos.get(&e.to)) else { continue };
         let dim = dim_of(&e.from) || dim_of(&e.to);
         let fresh = !live && (e.born == step || from.born == step || to.born == step);
-        let col = if dim {
+        let sel = m.selected.as_deref() == Some(e.id.as_str());
+        let col = if sel {
+            accent
+        } else if dim {
             alpha(pal.text_muted, 0.15)
         } else if fresh {
             alpha(accent, 0.9)
         } else {
             alpha(pal.text_muted, 0.7)
         };
-        let wd = if dim { 1.1 } else if fresh { 1.9 } else { 1.5 };
+        let wd = if sel { 2.6 } else if dim { 1.1 } else if fresh { 1.9 } else { 1.5 };
         let start = Pos2::new(fr.right(), fr.center().y);
         let end = Pos2::new(tr_r.left() - 2.0, tr_r.center().y);
         let off = ((end.x - start.x) * 0.45).max(16.0);
@@ -227,6 +230,26 @@ pub fn sheet(ui: &mut Ui, st: &mut AppState, th: &Theme, acts: &mut Vec<Action>,
         let perp = Vec2::new(-dir.y, dir.x);
         let base = end - dir * 7.5;
         cp.add(egui::Shape::convex_polygon(vec![end, base + perp * 3.4, base - perp * 3.4], col, Stroke::NONE));
+        // Flow inspector: the middle of each visible flow is a click target.
+        if !dim || sel {
+            let mid = bez(start, c1, c2, end, 0.5);
+            let hr = Rect::from_center_size(mid, Vec2::splat(18.0));
+            let hit = ui.interact(hr, Id::new(("mm-edge", e.id.as_str())), Sense::click());
+            if sel || hit.hovered() {
+                cp.circle_stroke(mid, if sel { 6.5 } else { 5.5 }, Stroke::new(1.5, pal.bg_card));
+                cp.circle_filled(mid, if sel { 5.0 } else { 4.0 }, accent);
+            }
+            if hit.hovered() {
+                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            }
+            if hit.clicked() {
+                if sel {
+                    acts.push(Action::MapSelect(None));
+                } else {
+                    acts.push(Action::MapSelect(Some(e.id.clone())));
+                }
+            }
+        }
     }
 
     // Nodes: hidden until their step; other filter groups dim, never vanish.
@@ -298,9 +321,43 @@ pub fn sheet(ui: &mut Ui, st: &mut AppState, th: &Theme, acts: &mut Vec<Action>,
         .iter()
         .filter(|e| e.born <= step && graph.node(&e.from).map(|n| n.born <= step).unwrap_or(false) && graph.node(&e.to).map(|n| n.born <= step).unwrap_or(false))
         .count();
+    let sel_edge = m.selected.as_deref().and_then(|id| graph.edge(id)).filter(|e| e.born <= step);
     let sel_node = m.selected.as_deref().and_then(|id| graph.node(id)).filter(|n| n.born <= step);
 
-    if let Some(n) = sel_node {
+    if let Some(e) = sel_edge {
+        // Flow inspector (M0): who to whom, label, step and record meta only.
+        let from = graph.node(&e.from);
+        let to = graph.node(&e.to);
+        icons::paint_at(ui, Icon::Route, Pos2::new(dx + 7.0, dy + 8.0), 14.0, pal.text_secondary);
+        dp.label_at(Pos2::new(dx + 20.0, dy + 8.0), Align2::LEFT_CENTER, "FLOW", font(Weight::SemiBold, 10.5), pal.text_muted);
+        widgets::pill_at(ui, th, Pos2::new(detail.right() - 14.0, dy + 8.0), Align2::RIGHT_CENTER, "Recorded", PillTone::Neutral, None, true, 10.5);
+        dy += 28.0;
+        let title = format!("{} —{}→ {}", from.map(|n| n.label.as_str()).unwrap_or("?"), e.label, to.map(|n| n.label.as_str()).unwrap_or("?"));
+        dy = para(&dp, &title, font(Weight::SemiBold, 14.5), pal.text_primary, dx, dy, dw) + 8.0;
+        let rows: [(&str, String); 3] = [
+            ("From", from.map(|n| n.label.clone()).unwrap_or_else(|| "?".into())),
+            ("To", to.map(|n| n.label.clone()).unwrap_or_else(|| "?".into())),
+            ("Appears", format!("Step {}", e.born)),
+        ];
+        for (k, v) in &rows {
+            dp.label_at(Pos2::new(dx, dy + 8.0), Align2::LEFT_CENTER, k, font(Weight::Regular, 12.0), pal.text_muted);
+            let val = dp.ellipsize(v, font(Weight::Medium, 12.0), dw - 84.0);
+            dp.label_at(Pos2::new(detail.right() - 16.0, dy + 8.0), Align2::RIGHT_CENTER, &val, font(Weight::Medium, 12.0), pal.text_primary);
+            dy += 22.0;
+        }
+        if !e.meta.trim().is_empty() {
+            dp.label_at(Pos2::new(dx, dy + 8.0), Align2::LEFT_CENTER, "Record", font(Weight::Regular, 12.0), pal.text_muted);
+            let val = dp.ellipsize(&e.meta, font(Weight::Medium, 12.0), dw - 84.0);
+            dp.label_at(Pos2::new(detail.right() - 16.0, dy + 8.0), Align2::RIGHT_CENTER, &val, font(Weight::Medium, 12.0), pal.text_primary);
+            dy += 22.0;
+        }
+        dy += 8.0;
+        dp.hline(dx..=(detail.right() - 16.0), dy, Stroke::new(1.0, pal.divider));
+        dy += 14.0;
+        dp.label_at(Pos2::new(dx, dy), Align2::LEFT_CENTER, "OPEN IN THE LOG", font(Weight::SemiBold, 9.8), pal.text_muted);
+        dy += 16.0;
+        let _ = para(&dp, "The full event opens in the Outpost log with its usual permissions and redaction. The Mission Map adds no actions that change state.", font(Weight::Regular, 11.5), pal.text_secondary, dx, dy, dw);
+    } else if let Some(n) = sel_node {
         // Kind + status pill row.
         icons::paint_at(ui, kind_icon(n.kind), Pos2::new(dx + 7.0, dy + 8.0), 14.0, pal.text_secondary);
         dp.label_at(Pos2::new(dx + 20.0, dy + 8.0), Align2::LEFT_CENTER, n.kind.label(), font(Weight::SemiBold, 10.5), pal.text_muted);
@@ -445,7 +502,7 @@ fn status_tone(s: MapStatus) -> PillTone {
 
 /// Layered layout: compress the distinct layers into equal columns, spread
 /// rows evenly inside each column. Deterministic for a given graph.
-fn layout_graph(graph: &MissionGraph, canvas: Rect) -> HashMap<String, Rect> {
+pub(crate) fn layout_graph(graph: &MissionGraph, canvas: Rect) -> HashMap<String, Rect> {
     let mut layers: Vec<u8> = graph.nodes.iter().map(|n| n.layer).collect();
     layers.sort_unstable();
     layers.dedup();

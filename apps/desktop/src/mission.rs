@@ -571,4 +571,55 @@ mod tests {
         assert!(MapFilter::ALL.contains(&MapFilter::Tools));
         assert!(MapFilter::ALL.contains(&MapFilter::Bases));
     }
+
+    /// Synthetic graph with `n` nodes across 7 layers (benchmark input, not demo data).
+    fn synthetic_graph(n: usize) -> MissionGraph {
+        let mut nodes = Vec::with_capacity(n);
+        let mut edges = Vec::with_capacity(n.saturating_sub(1));
+        let last_step = 1 + (n / 50) as usize;
+        nodes.push(MapNode { id: "n0".into(), kind: MapNodeKind::Rover, label: "Rover".into(), sub: "root".into(), layer: 0, born: 1, status: MapStatus::Done });
+        for i in 1..n.saturating_sub(1) {
+            nodes.push(MapNode { id: format!("n{i}"), kind: MapNodeKind::Tool, label: format!("Node {i}"), sub: "tool".into(), layer: (i % 5 + 1) as u8, born: 1 + (i / 50) as usize, status: MapStatus::Done });
+        }
+        nodes.push(MapNode { id: format!("n{}", n - 1), kind: MapNodeKind::Answer, label: "Answer".into(), sub: "end".into(), layer: 6, born: last_step, status: MapStatus::Done });
+        for i in 1..n {
+            let from = (i - 1) / 3;
+            edges.push(MapEdge { id: format!("e{i}"), from: format!("n{from}"), to: format!("n{i}"), label: "flow".into(), meta: String::new(), born: 1 + (i / 50) as usize });
+        }
+        MissionGraph { steps: (0..=last_step).map(|i| format!("Step {i}")).collect(), nodes, edges }
+    }
+
+    #[test]
+    fn replay_snapshot_and_500_node_layout_benchmark() {
+        let (chat, task, drones, rover, artifacts) = fixture_c1();
+        let g = build_demo_graph(&chat, Some(&task), &drones, &rover, &artifacts);
+        // Snapshot and replay: each step only adds nodes and flows; the last step is the full graph.
+        let mut prev = MissionView::default();
+        for step in 0..=g.end_step() {
+            let v = g.view_at(step);
+            assert!(v.nodes.len() >= prev.nodes.len(), "step {step} never loses nodes");
+            assert!(v.edges.len() >= prev.edges.len(), "step {step} never loses flows");
+            assert!(v.nodes.iter().all(|id| g.node(id).is_some()));
+            assert!(v.edges.iter().all(|id| g.edge(id).is_some()));
+            assert_eq!(v, g.view_at(step), "the same step gives the same snapshot");
+            prev = v;
+        }
+        assert_eq!(prev.nodes.len(), g.nodes.len());
+        assert_eq!(prev.edges.len(), g.edges.len());
+        assert_eq!(g.node("answer").unwrap().born, g.end_step());
+        // 500-node synthetic benchmark: deterministic layout, well inside a frame budget.
+        let big = synthetic_graph(500);
+        assert_eq!(big.nodes.len(), 500);
+        let canvas = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 600.0));
+        let t0 = std::time::Instant::now();
+        let a = crate::views::mission_map::layout_graph(&big, canvas);
+        let elapsed = t0.elapsed();
+        let b = crate::views::mission_map::layout_graph(&big, canvas);
+        assert_eq!(a.len(), 500);
+        assert_eq!(a, b, "layout is deterministic");
+        assert!(a.values().all(|r| r.width().is_finite() && r.height().is_finite() && r.width() > 0.0));
+        // Large graphs are aggregated above 200 nodes (ROADMAP §4), so this measures layout only.
+        assert!(elapsed.as_millis() < 100, "layout of 500 nodes took {elapsed:?}");
+        eprintln!("500-node synthetic layout: {elapsed:?}");
+    }
 }

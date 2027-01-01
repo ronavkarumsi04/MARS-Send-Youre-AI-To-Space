@@ -977,18 +977,33 @@ pub mod sidebar {
     }
 
     pub fn open_chat_menu(c: &mut C, chat: &Chat, anchor: Pos2) {
+        let vs = c.st.view_state(&chat.id);
+        let last_change = match vs.changes.last() {
+            Some(ch) => {
+                let ago = (c.now - ch.at).max(0.0);
+                let when = if ago < 60.0 { format!("{}s ago", ago as i64) } else { format!("{}m ago", (ago / 60.0) as i64) };
+                format!("Last: {} {} · {} · {} ({} in log)", ch.by, ch.label, ch.preset.label(), when, vs.changes.len())
+            }
+            None => "No view changes yet".to_string(),
+        };
         let items = vec![
             MenuItem::icon(Icon::MessagesSquare, "Open Outpost", Action::OpenChat(chat.id.clone())),
             MenuItem::icon(Icon::Route, "Open Mission Map", Action::OpenMissionMap(chat.id.clone())),
+            MenuItem::sep_line(),
+            MenuItem::icon(Icon::Sparkles, if vs.switch_on { "Turn off Rover view changes" } else { "Let Rover adapt the view" }, Action::SetViewAdapt(chat.id.clone(), !vs.switch_on)).checked(vs.switch_on),
+            MenuItem::icon(Icon::Undo2, "Undo view change", Action::UndoView(chat.id.clone())).disabled(vs.history.is_empty()),
+            MenuItem::icon(Icon::RotateCcw, "Reset view", Action::ResetView(chat.id.clone())).disabled(vs.is_default()),
+            MenuItem::icon(Icon::History, "View changes", Action::Noop).desc(&last_change).disabled(true),
+            MenuItem::sep_line(),
             MenuItem::icon(if chat.starred { Icon::StarOff } else { Icon::Star }, if chat.starred { "Remove from starred" } else { "Add to starred" }, Action::StarChat(chat.id.clone())),
             MenuItem::icon(Icon::Pencil, "Rename…", Action::AskRenameChat(chat.id.clone())),
             MenuItem::icon(Icon::Copy, "Duplicate", Action::DuplicateChat(chat.id.clone())),
-            MenuItem::icon(Icon::Bot, "Turn into an agent task", Action::MakeTaskFrom(chat.title.clone())).desc("Creates a task draft from this chat"),
+            MenuItem::icon(Icon::Bot, "Turn into an agent task", Action::MakeTaskFrom(chat.title.clone())).desc("Creates a task draft from this Outpost"),
             MenuItem::sep_line(),
-            MenuItem::danger("Delete chat…", Action::AskDeleteChat(chat.id.clone())).shortcut("⌘⌫"),
+            MenuItem::danger("Delete Outpost…", Action::AskDeleteChat(chat.id.clone())).shortcut("⌘⌫"),
         ];
         let id = format!("chat:{}", chat.id);
-        c.st.open_menu(&id, anchor, items, 248.0);
+        c.st.open_menu(&id, anchor, items, 268.0);
     }
 
     pub fn open_project_menu(c: &mut C, anchor: Pos2) {
