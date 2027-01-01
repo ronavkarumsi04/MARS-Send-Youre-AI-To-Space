@@ -1,4 +1,4 @@
-//! Settings modal: nine tabs in a two-pane window with live previews.
+//! Settings modal: tabs in a two-pane window with live previews.
 
 use egui::{Align, Align2, Color32, CornerRadius, CursorIcon, Id, Layout, Painter, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2};
 
@@ -136,6 +136,7 @@ pub fn draw_modal(ui: &mut Ui, st: &mut AppState, th: &Theme, acts: &mut Vec<Act
                             SettingsTab::Extensions => tab_extensions(ui, &mut c, col_w),
                             SettingsTab::Notifications => tab_notifications(ui, &mut c, col_w),
                             SettingsTab::Bases => tab_bases(ui, &mut c, col_w),
+                            SettingsTab::Host => tab_host(ui, &mut c, col_w),
                             SettingsTab::Shortcuts => tab_shortcuts(ui, th, col_w),
                             SettingsTab::Privacy => tab_privacy(ui, &mut c, col_w),
                             SettingsTab::About => tab_about(ui, &mut c, col_w),
@@ -271,7 +272,7 @@ fn show(c: &Ctx, lvl: DetailLevel) -> bool {
 fn tab_has_more(tab: SettingsTab, lvl: DetailLevel) -> bool {
     match lvl {
         DetailLevel::Complete => false,
-        DetailLevel::Simple => !matches!(tab, SettingsTab::Shortcuts | SettingsTab::About | SettingsTab::Bases),
+        DetailLevel::Simple => !matches!(tab, SettingsTab::Shortcuts | SettingsTab::About | SettingsTab::Bases | SettingsTab::Host),
         DetailLevel::Balanced => matches!(tab, SettingsTab::Appearance | SettingsTab::Models | SettingsTab::Agent | SettingsTab::Privacy | SettingsTab::About),
     }
 }
@@ -752,6 +753,222 @@ fn tab_models(ui: &mut Ui, c: &mut Ctx, col_w: f32) {
 // ---------------------------------------------------------------------------
 // Agent & sandbox
 // ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Local host (X0/X1)
+// ---------------------------------------------------------------------------
+
+fn host_pill_tone(status: &str) -> PillTone {
+    match status {
+        "completed" => PillTone::Success,
+        "running" => PillTone::Brand,
+        "failed" => PillTone::Danger,
+        "paused" => PillTone::Warning,
+        _ => PillTone::Neutral,
+    }
+}
+
+fn tab_host(ui: &mut Ui, c: &mut Ctx, col_w: f32) {
+    let th = c.th;
+    let pal = &th.pal;
+    let host = c.st.host.clone();
+    let last_action = c.st.host_last_action.clone();
+    let connected = matches!(host, HostUi::Connected { .. });
+    let has_client = c.st.host_client.is_some();
+
+    // ---- Connection status ----
+    section(ui, th, "Local host connection", col_w);
+    let r = panel(ui, th, col_w, 96.0, None, None);
+    let (ic, col, title, body) = match &host {
+        HostUi::Offline => (
+            Icon::Monitor,
+            pal.text_muted,
+            "Not connected".to_string(),
+            "Connect to the local MARS host to list, start and watch real Outposts here. The bearer token stays in the 0600 connection file and never enters logs, toasts or state.".to_string(),
+        ),
+        HostUi::Connected { owner_id, project_id, workspace_label } => (
+            Icon::CircleCheck,
+            pal.success,
+            "Connected to the local host".to_string(),
+            format!("{} · {} · {}", host_clean_text(owner_id, 48), host_clean_text(project_id, 48), host_clean_text(workspace_label, 48)),
+        ),
+        HostUi::Failed(msg) => (Icon::CircleStop, pal.danger, "Connection failed".to_string(), host_clean_text(msg, 220)),
+    };
+    icons::paint_at(ui, ic, Pos2::new(r.left() + 16.0 + 10.0, r.top() + 26.0), 21.0, col);
+    ui.painter().label_at(Pos2::new(r.left() + 48.0, r.top() + 26.0), Align2::LEFT_CENTER, &title, font(Weight::SemiBold, 14.0), pal.text_primary);
+    let g = ui.painter().layout_job(markdown::plain_job(&body, font(Weight::Regular, 12.5), pal.text_secondary, col_w - 48.0 - 16.0 - 104.0, 1.45, 12.5));
+    ui.painter().galley(Pos2::new(r.left() + 48.0, r.top() + 40.0), g, pal.text_secondary);
+    let (tone, plabel) = match &host {
+        HostUi::Offline => (PillTone::Outline, "Offline"),
+        HostUi::Connected { .. } => (PillTone::Success, "Connected"),
+        HostUi::Failed(_) => (PillTone::Danger, "Failed"),
+    };
+    widgets::pill_at(ui, th, Pos2::new(r.right() - 16.0, r.top() + 26.0), Align2::RIGHT_CENTER, plabel, tone, None, true, 11.5);
+    if let Some(msg) = &last_action {
+        ui.add_space(8.0);
+        let short = host_clean_text(msg, 200);
+        para(ui, col_w - 4.0, &short, 12.0, pal.text_muted, Weight::Regular, 1.4);
+    }
+    ui.add_space(12.0);
+
+    // ---- Connection file ----
+    section(ui, th, "Connection file", col_w);
+    let pr = panel(ui, th, col_w, 104.0, None, None);
+    let original_path = std::mem::take(&mut c.st.host_connection_path);
+    let mut path = original_path.clone();
+    let fr = Rect::from_min_size(Pos2::new(pr.left() + 16.0, pr.top() + 16.0), Vec2::new(col_w - 32.0, 38.0));
+    let _ = widgets::text_field_at(ui, th, fr, &mut path, FieldOpts::new("host-connection-path", "~/.mars/connection.json").leading(Icon::Monitor).height(38.0));
+    c.st.host_connection_path = path.clone();
+    if path != original_path {
+        c.acts.push(Action::HostSetPath(path));
+    }
+    let hint = "Start the local host with `bun packages/workbench/scripts/demo-host.ts --connection <path>`, then Connect. MARS reads the 0600 file only when you ask.";
+    let hg = ui.painter().layout_job(markdown::plain_job(hint, font(Weight::Regular, 12.0), pal.text_muted, col_w - 32.0, 1.4, 12.0));
+    ui.painter().galley(Pos2::new(pr.left() + 16.0, fr.bottom() + 8.0), hg, pal.text_muted);
+    ui.add_space(10.0);
+
+    // ---- Connection actions ----
+    let br = panel(ui, th, col_w, 54.0, None, None);
+    let connect_label = if connected { "Reconnect" } else { "Connect" };
+    let w1 = widgets::button_width(ui, th, BtnKind::Primary, connect_label, Some(Icon::Play), None, BtnSize::Sm);
+    let w2 = widgets::button_width(ui, th, BtnKind::Secondary, "Disconnect", Some(Icon::CircleStop), None, BtnSize::Sm);
+    let w3 = widgets::button_width(ui, th, BtnKind::Secondary, "Refresh", Some(Icon::RefreshCw), None, BtnSize::Sm);
+    let mut bx = br.left() + 14.0;
+    let c_rect = Rect::from_min_size(Pos2::new(bx, br.center().y - 15.0), Vec2::new(w1, 30.0));
+    if widgets::button_at(ui, th, c_rect, BtnKind::Primary, connect_label, Some(Icon::Play), None, BtnSize::Sm, false, "host-connect").clicked() {
+        c.acts.push(Action::HostConnect);
+    }
+    bx += w1 + 8.0;
+    let d_rect = Rect::from_min_size(Pos2::new(bx, br.center().y - 15.0), Vec2::new(w2, 30.0));
+    if widgets::button_at(ui, th, d_rect, BtnKind::Secondary, "Disconnect", Some(Icon::CircleStop), None, BtnSize::Sm, !connected && !has_client, "host-disconnect").clicked() {
+        c.acts.push(Action::HostDisconnect);
+    }
+    bx += w2 + 8.0;
+    let r_rect = Rect::from_min_size(Pos2::new(bx, br.center().y - 15.0), Vec2::new(w3, 30.0));
+    if widgets::button_at(ui, th, r_rect, BtnKind::Secondary, "Refresh", Some(Icon::RefreshCw), None, BtnSize::Sm, !has_client, "host-refresh").clicked() {
+        c.acts.push(Action::HostRefresh);
+    }
+    let note_w = (col_w - (r_rect.right() - br.left()) - 28.0).max(0.0);
+    let note = ui.painter().ellipsize("Watches events every second while connected.", font(Weight::Regular, 11.5), note_w);
+    ui.painter().label_at(Pos2::new(r_rect.right() + 12.0, br.center().y), Align2::LEFT_CENTER, &note, font(Weight::Regular, 11.5), pal.text_muted);
+
+    // ---- New Outpost on the host ----
+    ui.add_space(16.0);
+    section(ui, th, "New Outpost on the host", col_w);
+    let nr = panel(ui, th, col_w, 62.0, None, None);
+    let original_draft = std::mem::take(&mut c.st.host_draft);
+    let mut draft = original_draft.clone();
+    let cw = widgets::button_width(ui, th, BtnKind::Primary, "Create Outpost", Some(Icon::Plus), None, BtnSize::Sm);
+    let df = Rect::from_min_size(Pos2::new(nr.left() + 14.0, nr.center().y - 19.0), Vec2::new(col_w - 28.0 - 10.0 - cw, 38.0));
+    let _ = widgets::text_field_at(ui, th, df, &mut draft, FieldOpts::new("host-draft", "What should the Rover do on the host?").height(38.0));
+    let can_create = connected && has_client && !draft.trim().is_empty();
+    c.st.host_draft = draft.clone();
+    if draft != original_draft {
+        c.acts.push(Action::HostSetDraft(draft));
+    }
+    let cr = Rect::from_min_size(Pos2::new(df.right() + 10.0, nr.center().y - 15.0), Vec2::new(cw, 30.0));
+    if widgets::button_at(ui, th, cr, BtnKind::Primary, "Create Outpost", Some(Icon::Plus), None, BtnSize::Sm, !can_create, "host-create").clicked() && can_create {
+        c.acts.push(Action::HostCreateTask);
+    }
+
+    // ---- Outposts on the host ----
+    ui.add_space(16.0);
+    section(ui, th, "Outposts on the host", col_w);
+    let tasks = c.st.host_tasks.clone();
+    if tasks.is_empty() {
+        let er = panel(ui, th, col_w, 64.0, None, None);
+        let empty = if connected { "No Outposts yet. Create one above." } else { "Connect to list real Outposts from the local host." };
+        ui.painter().label_at(Pos2::new(er.left() + 16.0, er.center().y), Align2::LEFT_CENTER, empty, font(Weight::Regular, 12.5), pal.text_secondary);
+    } else {
+        for t in &tasks {
+            let selected = c.st.host_selected.as_deref() == Some(t.task_id.as_str());
+            let accent = if pal.dark { pal.clay } else { pal.brand };
+            let fill = if selected { mix(pal.bg_card, accent, 0.10) } else { pal.bg_card };
+            let border = if selected { accent } else { card_line(pal) };
+            let r = panel(ui, th, col_w, 56.0, Some(fill), Some(border));
+            let resp = ui.interact(r, Id::new(("host-task-row", &t.task_id)), Sense::click());
+            if resp.hovered() {
+                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            }
+            let title = host_clean_text(&t.title(), 64);
+            let title = ui.painter().ellipsize(&title, font(Weight::Medium, 13.5), col_w - 36.0 - 108.0);
+            ui.painter().label_at(Pos2::new(r.left() + 16.0, r.center().y - 9.0), Align2::LEFT_CENTER, &title, font(Weight::Medium, 13.5), pal.text_primary);
+            let sub = host_clean_text(&format!("{} · rev {}", t.task_id, t.revision), 96);
+            ui.painter().label_at(Pos2::new(r.left() + 16.0, r.center().y + 9.0), Align2::LEFT_CENTER, &sub, font(Weight::Regular, 11.5), pal.text_muted);
+            widgets::pill_at(ui, th, Pos2::new(r.right() - 16.0, r.center().y), Align2::RIGHT_CENTER, &host_clean_text(&t.status, 16), host_pill_tone(&t.status), None, false, 11.0);
+            if resp.clicked() {
+                c.acts.push(Action::HostSelectTask(t.task_id.clone()));
+            }
+            ui.add_space(6.0);
+        }
+    }
+
+    // ---- Selected Outpost ----
+    if let Some(sel) = c.st.host_selected.clone() {
+        if let Some(t) = tasks.iter().find(|t| t.task_id == sel).cloned() {
+            ui.add_space(14.0);
+            section(ui, th, "Selected Outpost", col_w);
+            let r = panel(ui, th, col_w, 112.0, None, None);
+            let title = host_clean_text(&t.title(), 90);
+            let title = ui.painter().ellipsize(&title, font(Weight::SemiBold, 13.5), col_w - 32.0);
+            ui.painter().label_at(Pos2::new(r.left() + 16.0, r.top() + 24.0), Align2::LEFT_CENTER, &title, font(Weight::SemiBold, 13.5), pal.text_primary);
+            let meta = format!("{} · status {} · revision {}", host_clean_text(&t.task_id, 48), host_clean_text(&t.status, 16), t.revision);
+            ui.painter().label_at(Pos2::new(r.left() + 16.0, r.top() + 44.0), Align2::LEFT_CENTER, &meta, font(Weight::Regular, 12.0), pal.text_muted);
+            let crit = if t.acceptance_criteria.is_empty() {
+                "No acceptance criteria.".to_string()
+            } else {
+                format!("Criteria: {}", t.acceptance_criteria.iter().take(3).map(|s| host_clean_text(s, 60)).collect::<Vec<_>>().join(" · "))
+            };
+            let cg = ui.painter().layout_job(markdown::plain_job(&crit, font(Weight::Regular, 12.0), pal.text_secondary, col_w - 32.0, 1.4, 12.0));
+            ui.painter().galley(Pos2::new(r.left() + 16.0, r.top() + 62.0), cg, pal.text_secondary);
+
+            // Recent events: type and id only. Payloads are never shown in this list.
+            ui.add_space(10.0);
+            let events = c.st.host_events.clone();
+            let lines: Vec<String> = events.iter().rev().take(8).map(host_event_line).collect();
+            let eh = if lines.is_empty() { 48.0 } else { 18.0 + lines.len() as f32 * 20.0 };
+            let er = panel(ui, th, col_w, eh, None, None);
+            if lines.is_empty() {
+                ui.painter().label_at(Pos2::new(er.left() + 16.0, er.center().y), Align2::LEFT_CENTER, "No events yet.", font(Weight::Regular, 12.0), pal.text_muted);
+            } else {
+                for (i, line) in lines.iter().enumerate() {
+                    let text = ui.painter().ellipsize(line, font(Weight::Regular, 11.5), col_w - 32.0);
+                    ui.painter().label_at(Pos2::new(er.left() + 16.0, er.top() + 16.0 + i as f32 * 20.0), Align2::LEFT_CENTER, &text, font(Weight::Regular, 11.5), pal.text_secondary);
+                }
+            }
+
+            // Actions for the selected Outpost. Steer sends the draft above.
+            ui.add_space(10.0);
+            let ar = panel(ui, th, col_w, 54.0, None, None);
+            let status = t.status.as_str();
+            let can_start = has_client && status == "pending";
+            let can_stop = has_client && matches!(status, "pending" | "running" | "paused");
+            let can_steer = has_client && matches!(status, "pending" | "running" | "paused") && !c.st.host_draft.trim().is_empty();
+            let w_start = widgets::button_width(ui, th, BtnKind::Primary, "Start", Some(Icon::Play), None, BtnSize::Sm);
+            let w_steer = widgets::button_width(ui, th, BtnKind::Secondary, "Steer", Some(Icon::Send), None, BtnSize::Sm);
+            let w_stop = widgets::button_width(ui, th, BtnKind::Secondary, "Stop", Some(Icon::Square), None, BtnSize::Sm);
+            let mut ax = ar.left() + 14.0;
+            let s_rect = Rect::from_min_size(Pos2::new(ax, ar.center().y - 15.0), Vec2::new(w_start, 30.0));
+            if widgets::button_at(ui, th, s_rect, BtnKind::Primary, "Start", Some(Icon::Play), None, BtnSize::Sm, !can_start, "host-start").clicked() && can_start {
+                c.acts.push(Action::HostStartSelected);
+            }
+            ax += w_start + 8.0;
+            let st_rect = Rect::from_min_size(Pos2::new(ax, ar.center().y - 15.0), Vec2::new(w_steer, 30.0));
+            if widgets::button_at(ui, th, st_rect, BtnKind::Secondary, "Steer", Some(Icon::Send), None, BtnSize::Sm, !can_steer, "host-steer").clicked() && can_steer {
+                c.acts.push(Action::HostSteerSelected);
+            }
+            ax += w_steer + 8.0;
+            let sp_rect = Rect::from_min_size(Pos2::new(ax, ar.center().y - 15.0), Vec2::new(w_stop, 30.0));
+            if widgets::button_at(ui, th, sp_rect, BtnKind::Secondary, "Stop", Some(Icon::Square), None, BtnSize::Sm, !can_stop, "host-stop").clicked() && can_stop {
+                c.acts.push(Action::HostCancelSelected);
+            }
+            let steer_hint = if c.st.host_draft.trim().is_empty() { "Write a draft above to steer." } else { "Steer sends the draft above." };
+            let hint_w = (col_w - (sp_rect.right() - ar.left()) - 28.0).max(0.0);
+            let steer_hint = ui.painter().ellipsize(steer_hint, font(Weight::Regular, 11.5), hint_w);
+            ui.painter().label_at(Pos2::new(sp_rect.right() + 12.0, ar.center().y), Align2::LEFT_CENTER, &steer_hint, font(Weight::Regular, 11.5), pal.text_muted);
+        }
+    }
+}
 
 fn tab_bases(ui: &mut Ui, c: &mut Ctx, col_w: f32) {
     let th = c.th;

@@ -5,12 +5,21 @@ software renderer (`egui_cpu`) for pixel-checked screenshots. The layout and pol
 cues from the Claude desktop app; the visual identity is the **MARS theme**: deep navy,
 ember orange and signal blue, with Manrope, Inter, Barlow Condensed and IBM Plex Mono.
 
-The app runs on bundled demo data today. Live model calls, keychain storage, remote Bases,
-Google Colab and installer downloads are modelled in the UI and state machine but do not
-leave the machine. Wave 1 of [ROADMAP.md](../../documentation/ROADMAP.md) adds Rovers,
-Outposts, Drones, View tools, the Mission Map and Bases (demo); see
-[WAVE1_GATE_LOG.md](../../documentation/WAVE1_GATE_LOG.md) for what passed and what is
-still blocked.
+The app runs on bundled demo data today, with one real connection: the **Local host**
+settings tab can talk to a running local MARS workbench host over loopback using its
+0600 connection file (`src/hostbridge.rs`). Live model calls, keychain storage, remote
+Bases, Google Colab and installer downloads are still modelled in the UI and state
+machine but do not leave the machine.
+
+- Wave 1 of [ROADMAP.md](../../documentation/ROADMAP.md) added Rovers, Outposts, Drones,
+  View tools, the Mission Map and Bases (demo); see
+  [WAVE1_GATE_LOG.md](../../documentation/WAVE1_GATE_LOG.md).
+- Wave 2 adds the desktop ↔ host bridge (X0–X1), host modules for Rovers R1, Drones D1,
+  View V1 and Mission Map M1, Bases B1–B2 modules (partial), and Skydive S0–S1 (live
+  computer-use session engine and surface); see
+  [WAVE2_GATE_LOG.md](../../documentation/WAVE2_GATE_LOG.md) and
+  [SKYDIVE.md](../../documentation/SKYDIVE.md). "Skydive" means the ChatGPT Skydive
+  kind of live computer use, not the open-source network analyzer.
 
 ## Run
 
@@ -44,8 +53,17 @@ the tests and the screenshot generator. This works on machines without a display
 - **Sheets and dialogs** — onboarding (3 steps), first-run setup, update flow
   (available → downloading → ready → restart / failed → installing), shortcuts, about,
   delete confirmation and a crash screen.
-- **Settings** — 10 tabs of settings (including Bases) with a user-chosen customization
-  level (below).
+- **Settings** — 11 tabs of settings (including Bases and Local host) with a user-chosen
+  customization level (below). **Local host** connects to a local workbench host over
+  loopback: status, connection-file path, Connect / Disconnect / Refresh, a new Outpost
+  draft and Create, the real host task list, selected task detail, recent events, and
+  Start / Steer / Stop. The bearer token is never shown, stored in state or logged.
+- **Skydive** — a floating **Skydive** launcher (bottom-right) opens the live computer-use
+  surface: per-session consent (screen, input, optional microphone), session bar with
+  status and Stop, Esc Esc / Pause / Resume, a confirmation card for send / share / pay /
+  delete / install actions, and an annotated screen preview layer (Ring, Arrow, Box,
+  Label). Screen capture, OS input, voice and the model loop are not connected yet; the
+  UI says so plainly and runs the real session rules from `src/skydive.rs`.
 
 ## Wave 1 — Rovers, Outposts, Drones, View tools, Mission Map, Bases
 
@@ -113,6 +131,56 @@ real delegated Drone sessions D1+, and Rover library/memory R1+. Also deferred: 
 buttons and per-Rover layout defaults (V0 notes), and aggregation above 200 Mission Map
 nodes (M0 note).
 
+## Wave 2 — First real connections and Skydive (S0–S1)
+
+Full evidence, limits and the gate decisions are in
+[WAVE2_GATE_LOG.md](../../documentation/WAVE2_GATE_LOG.md).
+
+- **Desktop ↔ host bridge (X0–X1)** — `src/hostbridge.rs` is a loopback-only RPC client
+  for the local workbench host: strict `connection.json` parsing (0600, loopback `http://`
+  only, token pattern, at most 16 KiB, no symlink, no group/other bits), `ureq` with
+  proxy and redirects off, 15 s timeout, 4 MiB response bound, fixed token-free errors,
+  and token redaction in `Debug` / `Display`. Methods: `describe`, `list_tasks`,
+  `inspect_task`, `events`, `artifact`, `diff`, `create_task`, `start_task`,
+  `steer_task`, `cancel_task`. Settings → **Local host** runs Connect / Disconnect /
+  Refresh / Create Outpost / Start / Steer / Stop and polls events every second with a
+  resume cursor; errors clear stale data and switch to `Failed`. `examples/host_smoke.rs`
+  prints the host scope and task list from a connection file. `tests/host_e2e.rs` starts
+  the real TypeScript demo host (`bun packages/workbench/scripts/demo-host.ts`), performs
+  the full create → start → steer → events → cancel flow over loopback, and checks the
+  raw token never appears in the host log. 24 bridge tests, 7 host state tests, 1 E2E
+  test. The Local host connected screenshots inject host state for the headless layout
+  render only; the network path is covered by the E2E test.
+- **Host modules (TypeScript, in `packages/workbench/src`)** — R1 Rovers
+  (`rovers.ts`, `mars.rovers/v1`, approvals clamped by tool grants, existing Outpost
+  snapshots kept), D1 Drone tree (`drone-tree.ts`, read-only projection over child
+  tasks, stop calls the injected cancel once), V1 View tools
+  (`packages/contracts/src/view-plan.ts` + `view-tools.ts` + `view-store.ts`, six tools,
+  switch gate, user-card protection, limits, rate limit, coalescing, event log with plan
+  hash, reload fallback; 72 shared fixtures checked by TS and Rust), M1 Mission Map
+  projection (`mission-projection.ts`, event-only deterministic graph, gap-free cursor
+  pages, live follow helper, no writers), Bases B1–B2 modules
+  (`bases/pairing.ts`, `worker.ts`, `execute.ts`, `conformance.test.ts`; join key now 8
+  groups of 4 = 160 bits). 317 JS/TS tests across 11 files pass; `tsc --noEmit` is clean.
+  These modules are not yet wired into the running workbench server or a model loop.
+- **Skydive (S0–S1)** — `src/skydive.rs` (40 tests) is the live computer-use session
+  engine: explicit per-session consent, status machine, one-slot latest-frame mailbox
+  (bytes never serialized, logged or audited), action validation, blocked apps and secure
+  fields, fresh user confirmation before send / share / pay / delete / install / run /
+  account actions, 240 actions/min limit, overlays, pause/resume, Esc twice within
+  600 ms stops, 30-minute limit, audit bounded at 500, and a memory-only approved-action
+  queue for the future OS driver. `src/views/skydive.rs` and `state.rs` add the Skydive
+  launcher and surface with consent toggles, session bar, confirmation card, overlay
+  preview (Ring, Arrow, Box, Label), instruction log and 8 state tests. **Not built:**
+  real screen capture, input injection, overlay window, microphone/voice, and the model
+  loop (S2–S3). The preview panel says "live capture not connected yet" and draws no
+  fake feed. Design and threat model: [SKYDIVE.md](../../documentation/SKYDIVE.md).
+
+**Not built in Wave 2:** B1 two-process attach (no sockets, no worker CLI) and B2 worker
+builds (no worker binary) — both stay partial; R1/D1/V1/M1 wiring into the host server;
+X2 failure and reconnect states; Colab G1–G2 (blocked by G0); Skydive S2+ and the sidebar
+entry (the launcher floats bottom-right).
+
 ## Settings and customization levels
 
 Every person chooses how many settings they want to see. The choice lives in the Settings
@@ -172,9 +240,9 @@ principles.
 
 ## Screenshots
 
-`docs/screenshots/` holds 74 renders produced by the real UI code through
-`mars-desktop-shots`: 73 at 1440×900 and one narrow render at 1100×800
-(`111-view-workbench-narrow`):
+`docs/screenshots/` holds 83 renders produced by the real UI code through
+`mars-desktop-shots`: 81 at 1440×900 and two narrow renders at 1100×800
+(`111-view-workbench-narrow`, `128-skydive-consent-narrow`):
 
 | Area | Files |
 | --- | --- |
@@ -187,6 +255,7 @@ principles.
 | Updates, setup, onboarding | `50-update-available` … `54-update-installing`, `60-setup-running` … `62-setup-failed`, `70-onboarding-welcome` … `72-onboarding-ready` |
 | Sheets | `80-shortcuts`, `81-about`, `82-crash` |
 | Wave 1: Outposts, View tools, Mission Map, Bases | `90-outpost-rover-header`, `91-outpost-header-dark`, `92-view-workbench` … `96-view-undo-toast`, `97-map-live` … `99-map-plain-outpost`, `100-bases-list` … `105-bases-dark`, `106-settings-bases`, `107-view-workbench-dark` … `113-map-flow-selected` (every preset in light and dark, 1100×800 narrow, quiet chip, flow inspector) |
+| Wave 2: Local host, Skydive | `120-host-offline` … `123-host-connected-dark`; `124-skydive-consent`, `125-skydive-active`, `126-skydive-confirm`, `127-skydive-active-dark`, `128-skydive-consent-narrow` (1100×800 narrow) |
 
 Example: `docs/screenshots/27-settings-simple.png`,
 `docs/screenshots/28-settings-everything.png`,
@@ -201,7 +270,10 @@ src/
   state.rs         AppState, Action, SettingChange, apply_setting, demo flows
   model.rs         data model, Settings, DetailLevel, models, demo data, Rovers/Drones/Bases
   viewplan.rs      View tools: presets, card registry, limits, undo, Rover fit (pure logic)
+  viewplan_parity.rs  Cross-language view-plan fixtures test (Rust side)
   mission.rs       Mission Map graph builder from Outpost records (pure logic)
+  hostbridge.rs    Loopback RPC client for the local workbench host (strict connection file, redaction)
+  skydive.rs       Skydive live computer-use session engine (consent, actions, confirmations, overlays, queue)
   theme.rs         palettes, fonts, radius, spacing, contrast tests
   widgets.rs       buttons, toggles, segmented controls, shadows, tips
   overlays.rs      command palette, dialogs, toasts
@@ -209,8 +281,10 @@ src/
   markdown.rs      markdown, code blocks, tables, diff rendering
   update.rs        update state machine
   views/           home, agent, library (artifacts/customize/team), settings, sheets,
-                   viewpanel (Outpost header + View panel), mission_map, bases
+                   viewpanel (Outpost header + View panel), mission_map, bases, skydive
   bin/shots.rs     headless screenshot generator
+  examples/host_smoke.rs  CLI smoke test for the local host bridge
+  tests/host_e2e.rs       End-to-end test against the TypeScript demo host
 assets/            fonts, icons, OFL licences
 scripts/           icon generation helper
 docs/screenshots/  rendered 1440×900 screens

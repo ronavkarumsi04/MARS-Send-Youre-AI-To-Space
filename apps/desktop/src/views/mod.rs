@@ -7,6 +7,7 @@ pub mod library;
 pub mod mission_map;
 pub mod settings;
 pub mod sheets;
+pub mod skydive;
 pub mod viewpanel;
 
 use egui::{Align, Align2, Color32, CornerRadius, Id, Layout, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2};
@@ -24,6 +25,10 @@ pub fn draw(c: &mut C, ui: &mut Ui, rect: Rect) {
         crash_screen(c, ui, rect);
         return;
     }
+    if c.st.skydive_open {
+        skydive::draw(c, ui, rect);
+        return;
+    }
     match c.st.view.clone() {
         View::Home => home::draw_home(c, ui, rect),
         View::Chat(id) => home::draw_chat(c, ui, rect, &id),
@@ -33,6 +38,7 @@ pub fn draw(c: &mut C, ui: &mut Ui, rect: Rect) {
         View::Customize(kind) => library::draw_customize(c, ui, rect, kind),
         View::Team(ch) => library::draw_team(c, ui, rect, &ch),
     }
+    skydive::launcher(c, ui, rect);
 }
 
 /// Vertical scroll area inside `rect` with a centered column of `col_w` points

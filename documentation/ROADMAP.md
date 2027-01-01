@@ -1,16 +1,18 @@
-# MARS product plan: Rovers, Outposts, Drones, Bases and the Mission Map
+# MARS product plan: Rovers, Outposts, Drones, Bases, the Mission Map and Skydive
 
-**Status:** Draft for approval · 1 January 2027 · No app code changed by this plan.
+**Status:** Approved · 1 January 2027 · Updated 1 January 2027: "Skydive" now means
+ChatGPT Skydive (live computer use), see §4A and §13. No app code is changed by this plan.
 
 This is the mega plan. It gives the new names, four big features, the order of work, and
 a large list of features for now and later. Read it, then approve it or mark what to change (§11).
 
 Short answers to the open questions in the request:
 
-- **Are we ready to build a Skydive-like feature?** Yes, if we build a MARS-native
-  Mission Map. No, if we embed the open-source Skydive analyzer: it is a server/network
-  operations tool with a heavy stack and a slow release cadence, and it solves a different
-  problem (§4).
+- **Are we ready to build a Skydive feature?** Yes, with a staged build. "Skydive" here
+  means the ChatGPT Skydive kind of feature: live computer use with screen vision, voice
+  or text, cursor and keyboard control, on-screen overlays and a Stop that always works
+  (§4A). It is not the open-source network analyzer. Mission Map stays as its own native
+  feature (§4).
 - **Is "Bases" a good idea?** Yes. It fits the names and the existing remote-workspace
   design. One line in a terminal can attach another computer. A cloud GPU from the Google
   account can be a second kind of Base (§5, §6).
@@ -213,34 +215,16 @@ and tests first).
 
 ---
 
-## 4. Mission Map: a Skydive-style view of MARS work
+## 4. Mission Map: a live view of MARS work
 
-**Which Skydive I mean.** The open-source
-[skydive-project/skydive](https://github.com/skydive-project/skydive): a real-time
-network topology and protocol analyzer (Apache-2.0). Agents on each host collect network
-nodes and packet flows; an analyzer stores them (in memory, Elasticsearch or OrientDB)
-and serves a live graph that you query with Gremlin
-([docs](https://skydive.network/documentation)). Its latest tagged release is v0.28.0
-(August 2021); the repository is not archived but moves slowly. If you meant a different
-product, say so; the recommendation below does not depend on it.
+> **Correction, 1 January 2027.** The first draft of this plan read "Skydive" as the
+> open-source network analyzer. You meant **ChatGPT Skydive**, the live computer-use
+> interface. That feature is now §4A. The Mission Map stays: it is useful on its own as
+> the read-only graph and replay of what Rovers, Drones and Bases do.
 
-### Should we embed Skydive?
-
-**No.** Three reasons:
-
-1. **Wrong stack for a desktop app.** It runs an analyzer and an agent per host, uses
-   etcd for coordination, stores topology and flows in memory, Elasticsearch or OrientDB,
-   and captures packets with libpcap/eBPF, usually with elevated privileges. That is an
-   operator stack, and the desktop app should not carry it.
-2. **Wrong layer.** It maps interfaces, bridges, namespaces and packets (L2–L4). Our users
-   want to see what Rovers and Drones are doing, which Base ran what, and where a result
-   came from. That is a graph of work, not a graph of packets.
-3. **Maintenance.** Its release cadence is slow. Adopting it means owning fixes and a Go
-   code base beside our Rust desktop and TypeScript host.
-
-**What we take from it:** the best ideas. A live graph of nodes and edges; "flows" recorded
-on every edge; history; time travel; a query surface; a clear visual language. We build
-those natively for MARS.
+The Mission Map takes the best ideas from graph tools — a live graph of nodes and edges,
+"flows" recorded on every edge, history, time travel, a query surface and a clear visual
+language — and builds them natively for MARS. It embeds no external analyzer.
 
 ### What the Mission Map is
 
@@ -298,11 +282,116 @@ the normal event in the inspector with the normal permissions and redaction.
 | **M1** (Wave 2) | Host projection + cursor-paged read API + live updates; real Outposts and Drones. | Gap-free cursor tests; map rebuilds from events alone; no new writers. |
 | **M2** (Wave 3) | Bases layer (where each flow ran), Base health, latency; Fleet view. | Fake two-Base run renders the right edges. |
 | **M3** (later) | Alerts (stuck Drone, failed check, Base offline, budget near cap), replay export. | Alert rules are opt-in and quiet. |
-| **M4** (beyond) | Optional bridge: show a user-run Skydive server's network topology as a separate layer (read-only, via its API). | Only if users ask for network debugging. |
 
 **Are we ready?** For M0–M3, yes: the event journal, the task store and the provider
 contract already exist. The hard parts are legibility and layout stability, and the plan
-answers both. For embedding upstream Skydive, no, and we should not try.
+answers both. Everything is native Rust and TypeScript; no external analyzer is embedded.
+
+---
+
+## 4A. Skydive: live computer use
+
+**What Skydive is (the feature you meant).** OpenAI's Skydive, added to the ChatGPT
+desktop app for macOS (14 December 2026) and Windows (18 December 2026), is a real-time
+way to work on your computer by speaking or typing. The model sees a live video feed of
+the screen (not repeated screenshots), hears a stream of audio tokens when you speak, and
+can click, type and move through apps with its own cursor. It can draw text, rings,
+arrows and simple visuals on an overlay above your apps — for example circling the
+control you asked about. You watch it work and can interrupt, steer or take over at any
+moment; the stop button, pressing Escape twice, or the same keyboard shortcut ends the
+task. It asks for your review before actions such as sending a message or deleting
+files, and it does not store or keep screen video or microphone audio. Images, video and
+audio stream to the model so it can act while you are still speaking. Speed is the
+point: live streaming and a rebuilt input path make it far faster than screenshot loops
+([sources in §12](https://openai.com/index/meet-skydive)).
+
+### What MARS will build
+
+A native **Skydive mode** in the MARS desktop app. It is not a new agent loop and not a
+separate app: a Rover runs an Outpost in Skydive mode on **this computer**, with the
+normal approvals, audit log and Mission Map flows. Skydive adds the eyes, hands, voice
+and overlay.
+
+- **See (screen stream).** A capture driver sends a continuous, bounded stream of frames
+to the model. Frames stay in memory only: one latest-frame slot per session, never
+written to disk, logs, events or training. Only metadata (id, size, time, dropped count)
+may appear in a session record.
+- **Act (input driver).** A separate driver performs clicks, typing, keys, scrolling and
+app focus through OS permissions. Every action is a typed request with coordinates in a
+fixed 0–1000 space, validated and clamped against the current frame size. The engine
+rate-limits actions and holds an in-memory approved-action queue; only the driver sees
+it.
+- **Talk or type.** Push-to-talk voice and typing are equal inputs in the same session.
+Voice is optional, the microphone can be muted at any time, and background listening
+never starts without an explicit on-state.
+- **Overlay.** Skydive draws above other apps: Ring, Arrow, Box and Label annotations,
+plus a small session bar with status and Stop. Overlays are plain text and shapes, never
+agent-authored HTML, CSS or JavaScript. Text is bounded and sanitized. The user can
+dismiss a drawing or ask to clear them. The overlay never covers the Stop control.
+- **Watch, steer, take over.** Moving the mouse or typing pauses the agent and gives the
+user control; Resume returns it. **Stop** (button, Esc twice within 600 ms, or the
+shortcut) ends the session at once and wipes frames, overlays and pending actions.
+- **Ask first.** Before a step that sends a message, shares, pays, deletes, installs, runs
+a command or changes an account, the engine pauses in **Waiting for you** with a plain
+summary and Approve / Decline. Nothing else runs until you answer. Password fields and
+password-manager or banking apps block typing and input outright.
+
+### Safety and privacy rules (must hold in every phase)
+
+1. **Explicit per-session consent.** Screen, input and microphone each need an explicit
+   yes for this session. Consent is never remembered across sessions and never granted by
+   a Rover.
+2. **No retention.** Screen frames and microphone audio are never written to disk and
+   never enter logs, events, the Mission Map or the audit log. Audit entries hold plain
+   summaries only: typed text appears only as "typed N chars".
+3. **User input wins.** Mouse or keyboard input pauses the agent. Stop always works:
+   on-screen Stop, Esc twice within 600 ms, or the shortcut. A session also stops at a
+   hard time limit (30 minutes by default).
+4. **Confirm outward and destructive steps.** Send, share, pay, delete, install, run
+   command and account change need a fresh user approval per action; approvals are
+   single-use and expire (120 s by default).
+5. **Secrets stay off-limits.** Typing into secure input fields is refused; blocked apps
+   refuse input. Password managers, keychains and token files are excluded.
+6. **Bounded everything.** Frame bytes (default 8 MiB), typed characters (4000), wait
+   (5 s), action rate (240/min), action queue (16), overlay count (8), annotation
+   time-to-live (10 s) and audit log length (500) are bounded in the engine, before a
+   driver or model sees them.
+7. **Honest labels.** While capture or input drivers are not connected, the UI says so
+   plainly. No fake cursor, no fake screen feed, no hidden recording indicator.
+8. **Local first.** Screen and input never leave the computer except as model input
+   chosen by the user's own provider route. No remote Skydive host and no telemetry of
+   screen content.
+
+### Architecture
+
+| Layer | Lives in | What it does |
+| --- | --- | --- |
+| Session engine | Rust desktop (`apps/desktop/src/skydive.rs`) | Status machine, consent, policy, frame mailbox, action validation, confirmations, overlays, rate limits, audit, action queue. No OS calls. |
+| Capture driver (S2) | Rust desktop, per OS | OS screen-capture API → frames into the mailbox; permission prompts; stop on screen lock. |
+| Input driver (S2) | Rust desktop, per OS | Pulls approved actions from the queue and injects mouse and keyboard events; watches user input; Esc twice. |
+| Overlay window (S2) | Rust desktop | Click-through, always-on-top annotation layer and session bar. |
+| Live loop (S3) | Host | Streams frames, voice tokens and typed text to the Rover's model; tool calls are `ActionRequest`s into the engine; the model never talks to drivers directly. |
+| UI | Rust desktop (`apps/desktop/src/views/skydive.rs`) | Consent, session bar, confirmation card, preview and overlay layer, instructions, stop. |
+
+The model is an untrusted planner: it can only submit typed `ActionRequest`s. The engine
+checks policy, context and confirmations; the driver only executes what the engine
+queues. This keeps the safety rules testable without a screen.
+
+### Phases
+
+| Phase | Scope | Exit check |
+| --- | --- | --- |
+| **S0** (Wave 2) | Plan, threat model and safety rules in this section; session engine API in `skydive.rs`: consent, state machine, frame mailbox, action guard, confirmations, overlays, rate limits, audit, approved-action queue. | Offline unit tests for every rule in "Safety and privacy rules"; no OS capture or input code. **Done.** |
+| **S1** (Wave 2) | Desktop Skydive surface: consent card, session bar, confirmation card, overlay preview with Ring/Arrow/Box/Label, Stop, Esc Esc, Pause/Resume, instruction log; light, dark and narrow shots. | State tests and shots; no fake live feed. **Done with notes (preview layer only).** |
+| **S2** (Wave 3) | Real OS drivers: capture stream, input injection, overlay window, permission flow, screen-lock stop, action-speed setting; first platform (macOS 26+, then Windows). | On a real Mac and Windows PC: start with consent, live frames arrive, a scripted click and type work, overlay draws above apps, Stop and Esc twice end input at once, frames never touch disk (verified by test hook). |
+| **S3** (Wave 4) | Live loop with a Rover: streaming screen, voice and typed instructions to the model, tool calls as ActionRequests, "waiting for you" confirmations, teaching mode (point and explain) and acting mode. | A real task completes end to end while the user watches; every outward or destructive step asks first; interrupt and resume work mid-task. |
+| **S4** (later) | Polish: voice streaming, action-speed presets (Deliberate / Balanced / Fast), custom instructions, multi-app flows, benchmark (time to first action, actions per second), richer teaching overlays. | Benchmark recorded; no regression in safety tests; user study notes. |
+
+MARS already has parts that Skydive mode reuses: the Rust desktop, Rover model and
+approvals, the Outpost session, the host bridge, and the Mission Map (Skydive actions
+become flows). Skydive does not replace the normal chat UI; it is a mode you enter and
+stop. The full design and current implementation status are in
+[SKYDIVE.md](SKYDIVE.md).
 
 ---
 
@@ -318,12 +407,12 @@ or Drone can choose a Base the way it chooses a model.
 
 The example key in the request (`2081mars7163example9key9284`) is readable and short.
 That is not safe for remote control. A real join line carries a generated one-time key of
-at least 128 bits (the example below is 160 bits), the host address and the host's
-identity fingerprint. The desktop copies the whole line, so the user never types it by
-hand:
+at least 128 bits (the example below is 160 bits: 32 base32 symbols in 8 groups of 4),
+the host address and the host's identity fingerprint. The desktop copies the whole line,
+so the user never types it by hand:
 
 ```text
-> mars worker start mars-join-7kq2-x9fd-3mzp-8rtw-6hvc-2nbx --host 192.168.1.20:7443 --pin 9f3a-c21e-7b04-58ad-2e61-0c73-94bb-16df
+> mars worker start mars-join-7kq2-x9fd-3mzp-8rtw-6hvc-2nbx-4zpq-8mta --host 192.168.1.20:7443 --pin 9f3a-c21e-7b04-58ad-2e61-0c73-94bb-16df
 ```
 
 - **The key** (`mars-join-…`) is the one-time secret. It expires after 15 minutes and
@@ -342,7 +431,7 @@ hand:
   (downloads the signed worker, then starts it with the same arguments):
 
   ```text
-  curl -fsSL https://<mars-download-host>/worker.sh | sh -s -- mars-join-7kq2-x9fd-3mzp-8rtw-6hvc-2nbx --host 192.168.1.20:7443 --pin 9f3a-c21e-7b04-58ad-2e61-0c73-94bb-16df
+  curl -fsSL https://<mars-download-host>/worker.sh | sh -s -- mars-join-7kq2-x9fd-3mzp-8rtw-6hvc-2nbx-4zpq-8mta --host 192.168.1.20:7443 --pin 9f3a-c21e-7b04-58ad-2e61-0c73-94bb-16df
   ```
 
   The final domain and the signed binaries are part of B3 (below). Windows gets a
@@ -546,9 +635,9 @@ Waves are order, not dates. Each wave ends with tests, screenshots for UI, and a
 | Wave | Name | Contents |
 | --- | --- | --- |
 | **1** | Names and windows | New names in UI copy and docs; Rovers R0 and Drones D0 (demo Rover, Drone list, Stop all); View tools V0 (presets, cards, undo, switch); Mission Map M0 (demo graph, replay); Bases B0 (screens + protocol doc); Colab G0 spike beside the rest. All demo-visible and testable now. |
-| **2** | First real connections | Desktop ↔ host bridge X0–X1; Rovers R1, Drones D1 (real delegated children in the tree); View V1 (contract + tools); Mission Map M1 (live projection); Bases B1–B2 (worker, join check, files, execute, local consent); Colab G1–G2 if G0 passes. |
-| **3** | Anywhere | Bases B3–B4 (relay, installers, Run on picker, parallel Bases); Map M2 (Bases layer, Fleet view); Colab G3; View V2; Rovers R2–R3, Drones D2; bridge X2; approval inbox; Outpost search. |
-| **4** | Fleet | Schedules and triggers, Fleet alerts, richer cards (V3), Colab training G4, shared Outposts, Drones D3, and the highest-value items marked Later in §8. |
+| **2** | First real connections | Desktop ↔ host bridge X0–X1; Rovers R1, Drones D1 (real delegated children in the tree); View V1 (contract + tools); Mission Map M1 (live projection); Bases B1–B2 (worker, join check, files, execute, local consent); Skydive S0–S1 (session engine + desktop surface); Colab G1–G2 if G0 passes. |
+| **3** | Anywhere | Bases B3–B4 (relay, installers, Run on picker, parallel Bases); Map M2 (Bases layer, Fleet view); Colab G3; View V2; Rovers R2–R3, Drones D2; bridge X2; Skydive S2 (real screen, input and overlay drivers); approval inbox; Outpost search. |
+| **4** | Fleet | Schedules and triggers, Fleet alerts, richer cards (V3), Colab training G4, shared Outposts, Drones D3, Skydive S3 (live loop with a Rover), and the highest-value items marked Later in §8. |
 
 ### Rovers and Drones (`R` and `D` phases)
 
@@ -580,6 +669,20 @@ error text.
 Wave 1 needs no live service. Waves 2–3 depend on X0–X1 and, for the relay, a hosting
 decision.
 
+### Skydive (`S` phases)
+
+Skydive is live computer use like ChatGPT Skydive (screen stream, input control, voice,
+overlays, confirmations, instant Stop). Full design, safety rules and architecture are in
+§4A and [SKYDIVE.md](SKYDIVE.md). The phase table in §4A decides the order; in short:
+
+| Phase | Wave | Scope | Exit check |
+| --- | --- | --- | --- |
+| **S0** | 2 | Session engine core in Rust (`skydive.rs`): consent, state machine, frame mailbox, action guard, confirmations, overlays, rate limits, audit, approved-action queue. | Offline tests for every safety rule; no OS capture/input. |
+| **S1** | 2 | Desktop Skydive surface: consent, session bar, confirmation card, overlay preview, Stop/Esc Esc/Pause/Resume, instruction log. | State tests and golden shots; no fake live feed. |
+| **S2** | 3 | Real OS capture, input and overlay drivers; permission flow; screen-lock stop; action speed. | Real Mac and Windows run: live frames, scripted click/type, overlays, Stop and Esc twice; frames never on disk. |
+| **S3** | 4 | Live model loop with a Rover: streaming screen + voice/typed input, tool calls as ActionRequests, teaching and acting modes. | One real task end to end with confirmations, interrupt and resume. |
+| **S4** | later | Voice streaming, speed presets, custom instructions, multi-app polish, benchmark. | Benchmark recorded; safety tests green. |
+
 ---
 
 ## 8. The big feature list
@@ -599,7 +702,8 @@ there is one place to update them.
 | --- | --- | --- |
 | **Rovers and Drones** (names §1) | §7, R and D phases | R0/D0 Wave 1 · R1/D1 Wave 2 · R2–R3/D2 Wave 3 · D3 later |
 | **View tools** (layout, cards, undo, consent) | §3 | V0 Wave 1 · V1 Wave 2 · V2 Wave 3 · V3 later |
-| **Mission Map** (map, replay, Fleet, alerts, optional Skydive layer) | §4 | M0 Wave 1 · M1 Wave 2 · M2 Wave 3 · M3 later · M4 beyond |
+| **Mission Map** (map, replay, Fleet, alerts) | §4 | M0 Wave 1 · M1 Wave 2 · M2 Wave 3 · M3 later |
+| **Skydive** (live computer use: screen stream, input, voice, overlays, confirmations) | §4A, S phases | S0–S1 Wave 2 · S2 Wave 3 · S3 Wave 4 · S4 later |
 | **Bases** (one-line attach, folders, execute, relay, installers) | §5 | B0 Wave 1 · B1–B2 Wave 2 · B3–B4 Wave 3 · B5 later |
 | **Colab Base** (Google sign-in, eligibility, start/stop, code run, tools, training) | §6 | G0 Wave 1 · G1–G2 Wave 2 · G3 Wave 3 · G4 later |
 
@@ -806,12 +910,33 @@ there is one place to update them.
 | 127 | Base name suggestions | Mars place names for new Bases. | Next | S |
 | 128 | Optional mission-control ambience | Off by default; quiet. | Beyond | S |
 
+### P. Skydive (live computer use, like ChatGPT Skydive)
+
+| # | Feature | What it gives | When | Size |
+| --- | --- | --- | --- | --- |
+| 129 | Skydive session engine (consent, confirmations, overlays, rate limits, audit, action queue). | Safe, testable core rules before any OS access. (exists, S0) | Now | M |
+| 130 | Skydive desktop surface (consent card, session bar, confirmation card, overlay preview, Stop, Esc Esc, Pause/Resume). | See and control the session honestly before drivers exist. (exists, S1) | Now | M |
+| 131 | Screen capture driver and live frame stream (macOS 26+, then Windows). | The model sees the screen continuously, like live video. | Next | L |
+| 132 | Input driver with user-input priority, approved-action queue and Esc twice. | The agent clicks, types and scrolls while you stay in control. | Next | L |
+| 133 | Always-on-top overlay window (Ring, Arrow, Box, Label; dismiss; session bar). | Point at controls and answer on screen without covering Stop. | Next | M |
+| 134 | Live model loop with a Rover (streaming frames, voice and typed input, tool calls). | Real Skydive tasks end to end in MARS. | Later | XL |
+| 135 | Push-to-talk voice, mute control, typed input parity. | Talk or type, switch at any time. | Later | L |
+| 136 | Confirm before send, share, pay, delete, install, run command or account change. | Outward and destructive steps always wait for you. (engine exists) | Now | M |
+| 137 | Action speed: Deliberate, Balanced, Fast. | Slow down to follow or speed up to finish. | Later | S |
+| 138 | Skydive custom instructions. | "Use Apple Mail for email" and similar preferences. | Later | S |
+| 139 | Teaching mode (point and explain without using input). | Learn a tool while Skydive annotates the screen. | Next | M |
+| 140 | Skydive flows on the Mission Map and session replay (no frames). | See what Skydive did, step by step, after the fact. | Later | M |
+
 ---
 
 ## 9. Non-goals for now
 
-- Do not embed the upstream Skydive analyzer, Elasticsearch or etcd. An optional
-  read-only bridge in M4 is the most we will do.
+- Skydive means live computer use only (§4A). Do not embed the open-source network
+  analyzer (skydive-project/skydive) or add its optional bridge.
+- Do not watch the screen, record frames or listen to the microphone unless a Skydive
+  session is on with explicit per-session consent. Never retain frames or audio.
+- Do not let Skydive send, share, pay, delete, install or run a command without a fresh
+  user approval. Never type into secure input fields or control password managers.
 - Do not use unofficial Colab endpoints, browser-session scraping, account pools or shared
   accounts. Official API, own account, or nothing.
 - Do not let an agent change the theme, text size, permissions, checks or verdicts.
@@ -838,12 +963,16 @@ there is one place to update them.
 | "Google AI plan GPU" is not guaranteed or visible. | Gate on API eligibility; honest labels; no balance meter; link to Google. |
 | Map becomes unreadable at scale. | Stable layered layout, clusters, filters, a real benchmark in M0. |
 | Scope is large. | Waves, small PRs, and a strict "demo first, live after the bridge" order. |
+| Skydive controls the wrong app or clicks the wrong control. | Deterministic bounds in the engine; user input pauses the agent; Stop always works (button, Esc twice, shortcut); fresh confirmation before outward or destructive steps; blocked apps and secure fields; the driver only executes queued engine-approved actions. |
+| Screen frames or audio leak or are retained. | Frames live in one in-memory mailbox and are never serialized, logged, audited or persisted; tests assert bytes are absent from Debug, serde and audit; the UI labels the capture state. |
+| OS screen-capture or accessibility permission is refused or differs by OS. | S2 adds a per-OS permission flow; without permission Skydive stays in preview mode and says so. |
 
 **Questions for you (answer in the approval):**
 
-1. **Skydive:** I read it as the open-source network topology/flow analyzer. Is that what
-   you meant? Either way, do you agree with the native Mission Map and no embedded
-   Skydive?
+1. **Skydive (answered 1 January 2027):** you meant ChatGPT Skydive: live screen
+   vision, voice or typing, cursor and keyboard control, overlays, interrupt and stop.
+   The plan is rewritten in §4A. Mission Map stays as its own feature (§4), and the
+   open-source network analyzer is removed from the plan.
 2. **Names:** Rover = bot, Outpost = top-level session, Drone = sub-session, Base =
    computer or Colab GPU. Is an "Outpost" only the top-level session, with "Drone" for
    every sub-session? (That is how the plan uses them.)
@@ -867,7 +996,8 @@ there is one place to update them.
 
 - [x] Names: Rovers, Outposts, Drones, Bases, Mission Map — as defined in §1.
 - [x] View tools: scope, tools, limits and the quality bar in §3.
-- [x] Mission Map: native build, no embedded Skydive (§4).
+- [x] Mission Map: native build, no embedded network analyzer (§4).
+- [x] Skydive: live computer use like ChatGPT Skydive, staged S0–S4 with safety rules (§4A).
 - [x] Bases: one-time join key, host-key pin, folder consent, direct first then relay (§5).
 - [x] Colab Base: official API, G0 spike first, honest labels (§6).
 - [x] Order of work: Waves 1–4 and the R/D/X phase tables (§7).
@@ -884,10 +1014,14 @@ beside them.
 
 Checked 1 January 2027.
 
-- Skydive: [repository](https://github.com/skydive-project/skydive) (Apache-2.0),
-  [documentation](https://skydive.network/documentation),
-  [releases](https://github.com/skydive-project/skydive/releases) (latest tag v0.28.0,
-  17 August 2021).
+- Skydive (live computer use): [Meet Skydive](https://openai.com/index/meet-skydive)
+  (14 December 2026; Windows update 18 December 2026),
+  [Using Skydive on Mac and Windows](https://help.openai.com/en/articles/20001745-using-skydive-on-mac-and-windows),
+  [Skydive — ChatGPT Learn](https://learn.chatgpt.com/docs/features/skydive),
+  [ChatGPT release notes](https://help.openai.com/en/articles/6825453-chatgpt-release-notes),
+  [GPT-6.1 Terra system card, Skydive appendix](https://deploymentsafety.openai.com/gpt-6-1-terra/skydive).
+- Skydive (open-source network analyzer, no longer part of the plan):
+  [repository](https://github.com/skydive-project/skydive) (Apache-2.0).
 - Google Colab in Google AI plans:
   [Google Developers Blog, 22 September 2026](https://developers.googleblog.com/colab-is-now-part-of-your-google-ai-plan),
   [Google AI plans](https://one.google.com/about/google-ai-plans),

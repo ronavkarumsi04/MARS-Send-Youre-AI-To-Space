@@ -6,6 +6,7 @@
 use egui::{Pos2, Rect, Vec2};
 use egui_cpu::{BufferMutRef, BufferState, ColorFieldOrder, Renderer};
 use mars_desktop::app::{self, MarsApp, C};
+use mars_desktop::hostbridge::HostTask;
 use mars_desktop::model::{DetailLevel, ExtKind};
 use mars_desktop::state::*;
 use mars_desktop::theme;
@@ -121,6 +122,112 @@ fn with_c<R>(a: &mut MarsApp, f: impl FnOnce(&mut C) -> R) -> R {
     let mut acts: Vec<Action> = Vec::new();
     let mut c = C { st: &mut a.st, th: &th, acts: &mut acts, now };
     f(&mut c)
+}
+
+/// Injects a connected host state with sample rows for the headless layout
+/// render. It makes no network call, holds no client and contains no token.
+fn host_demo_connected(a: &mut MarsApp) {
+    a.st.host_connection_path = "~/.mars/connection.json".into();
+    a.st.host = HostUi::Connected { owner_id: "owner".into(), project_id: "mars-workbench".into(), workspace_label: "mars-workbench".into() };
+    a.st.host_last_action = Some("Refreshed · 3 Outposts.".into());
+    a.st.host_tasks = vec![
+        HostTask {
+            schema_version: 1,
+            task_id: "task-1".into(),
+            session_id: "session-1".into(),
+            revision: 2,
+            request: "Fix quoted-newline CSV parser bug".into(),
+            status: "running".into(),
+            acceptance_criteria: vec!["The parser tests pass".into(), "No regressions in export".into()],
+            artifacts: vec![],
+        },
+        HostTask {
+            schema_version: 1,
+            task_id: "task-2".into(),
+            session_id: "session-2".into(),
+            revision: 1,
+            request: "Add retry with backoff to the mail sender".into(),
+            status: "completed".into(),
+            acceptance_criteria: vec![],
+            artifacts: vec![],
+        },
+        HostTask {
+            schema_version: 1,
+            task_id: "task-3".into(),
+            session_id: "session-3".into(),
+            revision: 0,
+            request: "Summarize the release notes for v0.4".into(),
+            status: "pending".into(),
+            acceptance_criteria: vec![],
+            artifacts: vec![],
+        },
+    ];
+    a.st.host_selected = Some("task-1".into());
+    a.st.host_events_for = Some("task-1".into());
+    a.st.host_event_cursor = Some("event-3".into());
+    a.st.host_events = vec![
+        serde_json::json!({ "event_id": "event-1", "event_type": "task.created", "producer": "host" }),
+        serde_json::json!({ "event_id": "event-2", "event_type": "execution.observed", "producer": "workbench" }),
+        serde_json::json!({ "event_id": "event-3", "event_type": "tool.completed", "producer": "check-unit" }),
+    ];
+    a.st.host_draft = String::new();
+    a.st.host_poll_at = a.st.now;
+    a.st.host_list_at = a.st.now;
+}
+
+/// Drives the real Skydive engine into an active session with two queued
+/// read-only actions and two overlay notes. No fake data: every call goes
+/// through the same actions the UI uses.
+fn skydive_demo_active(a: &mut MarsApp) {
+    go(a, Action::OpenSkydive);
+    go(a, Action::SkydiveConsent(SkydiveConsentKind::Screen, true));
+    go(a, Action::SkydiveConsent(SkydiveConsentKind::Input, true));
+    go(a, Action::SkydiveStart);
+    a.st.tick(100.0);
+    let now_ms = a.st.skydive_now_ms();
+    use mars_desktop::skydive::{Action as SkyAction, ActionRequest, Effect, MouseButton, OverlayAnnotation, OverlayKind};
+    let _ = a.st.skydive.engine.submit_action(
+        ActionRequest {
+            action: SkyAction::MoveTo { x: 430.0, y: 300.0 },
+            effect: Effect::ReadOnly,
+            summary: "Move to the chart".into(),
+        },
+        now_ms,
+    );
+    let _ = a.st.skydive.engine.submit_action(
+        ActionRequest {
+            action: SkyAction::Click { x: 560.0, y: 430.0, button: MouseButton::Left },
+            effect: Effect::ReadOnly,
+            summary: "Open the chart type menu".into(),
+        },
+        now_ms,
+    );
+    let _ = a.st.skydive.engine.show_overlay(
+        OverlayAnnotation {
+            id: "ring-chart".into(),
+            kind: OverlayKind::Ring,
+            x: 420.0,
+            y: 330.0,
+            w: 260.0,
+            h: 260.0,
+            text: None,
+            ttl_ms: 9000,
+        },
+        now_ms,
+    );
+    let _ = a.st.skydive.engine.show_overlay(
+        OverlayAnnotation {
+            id: "label-chart".into(),
+            kind: OverlayKind::Label,
+            x: 560.0,
+            y: 250.0,
+            w: 280.0,
+            h: 60.0,
+            text: Some("Click the chart type".into()),
+            ttl_ms: 9000,
+        },
+        now_ms,
+    );
 }
 
 fn scenario(name: &str) -> Option<MarsApp> {
@@ -541,6 +648,67 @@ fn scenario(name: &str) -> Option<MarsApp> {
             go(&mut a, Action::MapSelect(Some("e-check-unit".into())));
         }
 
+        // ---- Local host (Wave 2: X0/X1) -----------------------------------
+        // The path shown in these shots is display text only; the offline and
+        // failed shots never read a file. The connected shots inject host
+        // state directly so the layout renders headlessly with no network.
+        "120-host-offline" => {
+            a = fresh(false);
+            a.st.host_connection_path = "~/.mars/connection.json".into();
+            go(&mut a, Action::OpenSettings(SettingsTab::Host));
+        }
+        "121-host-connected" => {
+            a = fresh(false);
+            host_demo_connected(&mut a);
+            go(&mut a, Action::OpenSettings(SettingsTab::Host));
+        }
+        "122-host-failed" => {
+            a = fresh(false);
+            a.st.host_connection_path = "~/.mars/connection.json".into();
+            let msg = "Could not open the connection file.".to_string();
+            a.st.host = HostUi::Failed(msg.clone());
+            a.st.host_last_action = Some(msg);
+            go(&mut a, Action::OpenSettings(SettingsTab::Host));
+        }
+        "123-host-connected-dark" => {
+            a = fresh(true);
+            host_demo_connected(&mut a);
+            go(&mut a, Action::OpenSettings(SettingsTab::Host));
+        }
+
+        // ---- Skydive (live computer-use session surface) ------------------
+        "124-skydive-consent" => {
+            a = fresh(false);
+            go(&mut a, Action::OpenSkydive);
+        }
+        "125-skydive-active" => {
+            a = fresh(false);
+            skydive_demo_active(&mut a);
+        }
+        "126-skydive-confirm" => {
+            a = fresh(false);
+            skydive_demo_active(&mut a);
+            let now_ms = a.st.skydive_now_ms();
+            use mars_desktop::skydive::{Action as SkyAction, ActionRequest, Effect, MouseButton};
+            let outcome = a.st.skydive.engine.submit_action(
+                ActionRequest {
+                    action: SkyAction::Click { x: 640.0, y: 300.0, button: MouseButton::Left },
+                    effect: Effect::SendMessage,
+                    summary: "Send the email to Dana".into(),
+                },
+                now_ms,
+            );
+            assert!(matches!(outcome, mars_desktop::skydive::ActionOutcome::NeedsConfirmation { .. }), "expected a pending confirmation");
+        }
+        "127-skydive-active-dark" => {
+            a = fresh(true);
+            skydive_demo_active(&mut a);
+        }
+        "128-skydive-consent-narrow" => {
+            a = fresh(false);
+            go(&mut a, Action::OpenSkydive);
+        }
+
         _ => return None,
     }
     Some(a)
@@ -621,6 +789,15 @@ const ALL: &[&str] = &[
     "111-view-workbench-narrow",
     "112-view-chip-quiet",
     "113-map-flow-selected",
+    "120-host-offline",
+    "121-host-connected",
+    "122-host-failed",
+    "123-host-connected-dark",
+    "124-skydive-consent",
+    "125-skydive-active",
+    "126-skydive-confirm",
+    "127-skydive-active-dark",
+    "128-skydive-consent-narrow",
 ];
 
 fn main() {

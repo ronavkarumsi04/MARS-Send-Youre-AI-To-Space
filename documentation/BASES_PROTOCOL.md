@@ -44,14 +44,14 @@ B0 scope: the demo UI in `apps/desktop/src/views/bases.rs`, the state actions in
 The desktop generates this line and copies it. The user never types keys by hand.
 
 ```text
-mars worker start mars-join-7kq2-x9fd-3mzp-8rtw-6hvc-2nbx \
+mars worker start mars-join-7kq2-x9fd-3mzp-8rtw-6hvc-2nbx-4zpq-8mta \
   --host 192.168.1.20:7443 \
   --pin 9f3a-c21e-7b04-58ad-2e61-0c73-94bb-16df
 ```
 
 | Part | Format | Size | Meaning |
 | --- | --- | --- | --- |
-| `mars-join-…` | prefix + 5 groups of 4 lowercase base32 chars (no `0 o 1 l i u`) | 20 chars = 160 bits | one-time bearer secret from a CSPRNG |
+| `mars-join-…` | prefix + 8 groups of 4 lowercase base32 chars (no `0 o 1 l i u`) | 32 chars = 160 bits (at least 128 bits) | one-time bearer secret from a CSPRNG |
 | `--host` | `ip:port` or `name:port` | port 7443 by default | where the worker connects out; nothing listens on the Base |
 | `--pin` | 8 groups of 4 lowercase hex chars | 32 hex = 128 bits | first 128 bits of SHA-256 over the host identity public key (Ed25519, DER/SPKI) |
 
@@ -457,3 +457,26 @@ API; no reverse-engineered endpoints, account sharing or pooling.
 - Relay hosting, abuse limits and cost (ROADMAP §10, Q4): out of scope for B1.
 - `revoke_grant` on the Base: B1 logs it and prints a notice in the worker terminal. Decide later if a terminal prompt is required.
 - Audit log: JSONL, local only, no upload. Retention and export format to confirm.
+
+---
+
+## 12. Implementation status (1 January 2027, Wave 2)
+
+> **Join key correction.** The join key row in §2 was corrected to 8 groups of 4 base32
+> chars = 32 chars = 160 bits. The earlier 5-group example carried only 100 bits and did
+> not meet the 128-bit minimum. The code (`pairing.ts`), this doc, ROADMAP §5 and the
+> Bases screen now use 32 chars.
+
+| Part | Code | Tests | Status |
+| --- | --- | --- | --- |
+| Join key, pin, pairing, safety phrase, session seal, folder consent, revoke, audit scrub | `packages/workbench/src/bases/pairing.ts`, `types.ts`, `wordlist.ts` | `pairing.test.ts` (35) | In-process only |
+| Worker file access, confinement, secret deny-list, hash tree, diff, snapshot/restore, audit | `packages/workbench/src/bases/worker.ts` | `worker.test.ts` (29) | In-process only |
+| Execute approvals, limits, local consent, pause/stop, reconnect, startOnce | `packages/workbench/src/bases/execute.ts` | `execute.test.ts` (28) | In-process, injected runner |
+| Shared conformance story | — | `conformance.test.ts` (12) | In-process, no sockets |
+
+Built in Wave 2: the pairing, worker and execute modules and the conformance suite,
+including live revocation (a revoked record stops an open workspace and session on the
+next call and logs the denial). **Not built:** the direct two-process attach (pinned TLS
+transport and worker CLI/daemon), the macOS and Linux worker builds, the relay, and
+anything in B3–B5. B1 and B2 stay partial in
+[WAVE2_GATE_LOG.md](WAVE2_GATE_LOG.md).

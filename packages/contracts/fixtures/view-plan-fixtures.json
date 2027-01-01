@@ -1,0 +1,2672 @@
+{
+  "artifactIds": [
+    "a1",
+    "a2"
+  ],
+  "cases": [
+    {
+      "name": "valid-chat-empty",
+      "plan": {
+        "version": 1,
+        "preset": "chat",
+        "cards": []
+      },
+      "ok": true
+    },
+    {
+      "name": "valid-focus-empty",
+      "plan": {
+        "version": 1,
+        "preset": "focus",
+        "cards": []
+      },
+      "ok": true
+    },
+    {
+      "name": "valid-workbench-plan",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "plan",
+            "title": "Plan",
+            "origin": "rover",
+            "data": {
+              "kind": "plan",
+              "items": [
+                {
+                  "text": "Read the file",
+                  "state": "done"
+                },
+                {
+                  "text": "Patch it",
+                  "state": "doing"
+                },
+                {
+                  "text": "Run checks",
+                  "state": "todo"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "ok": true
+    },
+    {
+      "name": "valid-steps-and-files",
+      "plan": {
+        "version": 1,
+        "preset": "review",
+        "cards": [
+          {
+            "id": "steps",
+            "title": "Steps",
+            "origin": "rover",
+            "data": {
+              "kind": "steps"
+            }
+          },
+          {
+            "id": "files",
+            "title": "Changed files",
+            "origin": "user",
+            "data": {
+              "kind": "files"
+            }
+          }
+        ]
+      },
+      "ok": true
+    },
+    {
+      "name": "valid-preview-and-checks",
+      "plan": {
+        "version": 1,
+        "preset": "review",
+        "cards": [
+          {
+            "id": "preview",
+            "title": "Preview",
+            "origin": "rover",
+            "data": {
+              "kind": "preview",
+              "artifact_id": "a1"
+            }
+          },
+          {
+            "id": "checks",
+            "title": "Checks",
+            "origin": "rover",
+            "data": {
+              "kind": "checks"
+            }
+          }
+        ]
+      },
+      "ok": true
+    },
+    {
+      "name": "valid-table",
+      "plan": {
+        "version": 1,
+        "preset": "board",
+        "cards": [
+          {
+            "id": "table",
+            "title": "Runs",
+            "origin": "rover",
+            "data": {
+              "kind": "table",
+              "columns": [
+                "Run",
+                "Result"
+              ],
+              "rows": [
+                [
+                  "1",
+                  "pass"
+                ],
+                [
+                  "2",
+                  "fail"
+                ]
+              ]
+            }
+          }
+        ]
+      },
+      "ok": true
+    },
+    {
+      "name": "valid-chart",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "chart",
+            "title": "Durations",
+            "origin": "rover",
+            "data": {
+              "kind": "chart",
+              "points": [
+                {
+                  "label": "Unit",
+                  "value": 2.4
+                },
+                {
+                  "label": "Types",
+                  "value": 1.9
+                }
+              ],
+              "unit": "s"
+            }
+          }
+        ]
+      },
+      "ok": true
+    },
+    {
+      "name": "valid-note",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "note",
+            "title": "Note",
+            "origin": "rover",
+            "data": {
+              "kind": "note",
+              "text": "A quiet place to think."
+            }
+          }
+        ]
+      },
+      "ok": true
+    },
+    {
+      "name": "valid-links-all-routes",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "links",
+            "title": "Links",
+            "origin": "rover",
+            "data": {
+              "kind": "links",
+              "items": [
+                {
+                  "label": "Patch",
+                  "target": "artifact:a1"
+                },
+                {
+                  "label": "Report",
+                  "target": "artifact:a2"
+                },
+                {
+                  "label": "Map",
+                  "target": "route:map"
+                },
+                {
+                  "label": "Outpost",
+                  "target": "route:outpost"
+                },
+                {
+                  "label": "Bases",
+                  "target": "route:bases"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "ok": true
+    },
+    {
+      "name": "max-cards-6",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "c0",
+            "title": "Note",
+            "origin": "rover",
+            "data": {
+              "kind": "note",
+              "text": "ok"
+            }
+          },
+          {
+            "id": "c1",
+            "title": "Note",
+            "origin": "rover",
+            "data": {
+              "kind": "note",
+              "text": "ok"
+            }
+          },
+          {
+            "id": "c2",
+            "title": "Note",
+            "origin": "rover",
+            "data": {
+              "kind": "note",
+              "text": "ok"
+            }
+          },
+          {
+            "id": "c3",
+            "title": "Note",
+            "origin": "rover",
+            "data": {
+              "kind": "note",
+              "text": "ok"
+            }
+          },
+          {
+            "id": "c4",
+            "title": "Note",
+            "origin": "rover",
+            "data": {
+              "kind": "note",
+              "text": "ok"
+            }
+          },
+          {
+            "id": "c5",
+            "title": "Note",
+            "origin": "rover",
+            "data": {
+              "kind": "note",
+              "text": "ok"
+            }
+          }
+        ]
+      },
+      "ok": true
+    },
+    {
+      "name": "max-id-32",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii",
+            "title": "Note",
+            "origin": "rover",
+            "data": {
+              "kind": "note",
+              "text": "ok"
+            }
+          }
+        ]
+      },
+      "ok": true
+    },
+    {
+      "name": "max-title-64",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "c",
+            "title": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT",
+            "origin": "rover",
+            "data": {
+              "kind": "note",
+              "text": "ok"
+            }
+          }
+        ]
+      },
+      "ok": true
+    },
+    {
+      "name": "max-plan-items-30",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "plan",
+            "title": "Plan",
+            "origin": "rover",
+            "data": {
+              "kind": "plan",
+              "items": [
+                {
+                  "text": "Item 0",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 1",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 2",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 3",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 4",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 5",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 6",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 7",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 8",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 9",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 10",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 11",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 12",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 13",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 14",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 15",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 16",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 17",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 18",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 19",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 20",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 21",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 22",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 23",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 24",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 25",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 26",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 27",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 28",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 29",
+                  "state": "todo"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "ok": true
+    },
+    {
+      "name": "max-plan-item-text-120",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "plan",
+            "title": "Plan",
+            "origin": "rover",
+            "data": {
+              "kind": "plan",
+              "items": [
+                {
+                  "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+                  "state": "todo"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "ok": true
+    },
+    {
+      "name": "max-table-cols-6",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "table",
+            "title": "Table",
+            "origin": "rover",
+            "data": {
+              "kind": "table",
+              "columns": [
+                "Column 0",
+                "Column 1",
+                "Column 2",
+                "Column 3",
+                "Column 4",
+                "Column 5"
+              ],
+              "rows": [
+                [
+                  "v",
+                  "v",
+                  "v",
+                  "v",
+                  "v",
+                  "v"
+                ]
+              ]
+            }
+          }
+        ]
+      },
+      "ok": true
+    },
+    {
+      "name": "max-table-rows-50",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "table",
+            "title": "Table",
+            "origin": "rover",
+            "data": {
+              "kind": "table",
+              "columns": [
+                "C"
+              ],
+              "rows": [
+                [
+                  "0"
+                ],
+                [
+                  "1"
+                ],
+                [
+                  "2"
+                ],
+                [
+                  "3"
+                ],
+                [
+                  "4"
+                ],
+                [
+                  "5"
+                ],
+                [
+                  "6"
+                ],
+                [
+                  "7"
+                ],
+                [
+                  "8"
+                ],
+                [
+                  "9"
+                ],
+                [
+                  "10"
+                ],
+                [
+                  "11"
+                ],
+                [
+                  "12"
+                ],
+                [
+                  "13"
+                ],
+                [
+                  "14"
+                ],
+                [
+                  "15"
+                ],
+                [
+                  "16"
+                ],
+                [
+                  "17"
+                ],
+                [
+                  "18"
+                ],
+                [
+                  "19"
+                ],
+                [
+                  "20"
+                ],
+                [
+                  "21"
+                ],
+                [
+                  "22"
+                ],
+                [
+                  "23"
+                ],
+                [
+                  "24"
+                ],
+                [
+                  "25"
+                ],
+                [
+                  "26"
+                ],
+                [
+                  "27"
+                ],
+                [
+                  "28"
+                ],
+                [
+                  "29"
+                ],
+                [
+                  "30"
+                ],
+                [
+                  "31"
+                ],
+                [
+                  "32"
+                ],
+                [
+                  "33"
+                ],
+                [
+                  "34"
+                ],
+                [
+                  "35"
+                ],
+                [
+                  "36"
+                ],
+                [
+                  "37"
+                ],
+                [
+                  "38"
+                ],
+                [
+                  "39"
+                ],
+                [
+                  "40"
+                ],
+                [
+                  "41"
+                ],
+                [
+                  "42"
+                ],
+                [
+                  "43"
+                ],
+                [
+                  "44"
+                ],
+                [
+                  "45"
+                ],
+                [
+                  "46"
+                ],
+                [
+                  "47"
+                ],
+                [
+                  "48"
+                ],
+                [
+                  "49"
+                ]
+              ]
+            }
+          }
+        ]
+      },
+      "ok": true
+    },
+    {
+      "name": "max-table-cell-120",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "table",
+            "title": "Table",
+            "origin": "rover",
+            "data": {
+              "kind": "table",
+              "columns": [
+                "C"
+              ],
+              "rows": [
+                [
+                  "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+                ]
+              ]
+            }
+          }
+        ]
+      },
+      "ok": true
+    },
+    {
+      "name": "max-column-name-40",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "table",
+            "title": "Table",
+            "origin": "rover",
+            "data": {
+              "kind": "table",
+              "columns": [
+                "ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ"
+              ],
+              "rows": [
+                [
+                  "v"
+                ]
+              ]
+            }
+          }
+        ]
+      },
+      "ok": true
+    },
+    {
+      "name": "max-chart-points-40",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "chart",
+            "title": "Chart",
+            "origin": "rover",
+            "data": {
+              "kind": "chart",
+              "points": [
+                {
+                  "label": "P0",
+                  "value": 0.0
+                },
+                {
+                  "label": "P1",
+                  "value": 1.0
+                },
+                {
+                  "label": "P2",
+                  "value": 2.0
+                },
+                {
+                  "label": "P3",
+                  "value": 3.0
+                },
+                {
+                  "label": "P4",
+                  "value": 4.0
+                },
+                {
+                  "label": "P5",
+                  "value": 5.0
+                },
+                {
+                  "label": "P6",
+                  "value": 6.0
+                },
+                {
+                  "label": "P7",
+                  "value": 7.0
+                },
+                {
+                  "label": "P8",
+                  "value": 8.0
+                },
+                {
+                  "label": "P9",
+                  "value": 9.0
+                },
+                {
+                  "label": "P10",
+                  "value": 10.0
+                },
+                {
+                  "label": "P11",
+                  "value": 11.0
+                },
+                {
+                  "label": "P12",
+                  "value": 12.0
+                },
+                {
+                  "label": "P13",
+                  "value": 13.0
+                },
+                {
+                  "label": "P14",
+                  "value": 14.0
+                },
+                {
+                  "label": "P15",
+                  "value": 15.0
+                },
+                {
+                  "label": "P16",
+                  "value": 16.0
+                },
+                {
+                  "label": "P17",
+                  "value": 17.0
+                },
+                {
+                  "label": "P18",
+                  "value": 18.0
+                },
+                {
+                  "label": "P19",
+                  "value": 19.0
+                },
+                {
+                  "label": "P20",
+                  "value": 20.0
+                },
+                {
+                  "label": "P21",
+                  "value": 21.0
+                },
+                {
+                  "label": "P22",
+                  "value": 22.0
+                },
+                {
+                  "label": "P23",
+                  "value": 23.0
+                },
+                {
+                  "label": "P24",
+                  "value": 24.0
+                },
+                {
+                  "label": "P25",
+                  "value": 25.0
+                },
+                {
+                  "label": "P26",
+                  "value": 26.0
+                },
+                {
+                  "label": "P27",
+                  "value": 27.0
+                },
+                {
+                  "label": "P28",
+                  "value": 28.0
+                },
+                {
+                  "label": "P29",
+                  "value": 29.0
+                },
+                {
+                  "label": "P30",
+                  "value": 30.0
+                },
+                {
+                  "label": "P31",
+                  "value": 31.0
+                },
+                {
+                  "label": "P32",
+                  "value": 32.0
+                },
+                {
+                  "label": "P33",
+                  "value": 33.0
+                },
+                {
+                  "label": "P34",
+                  "value": 34.0
+                },
+                {
+                  "label": "P35",
+                  "value": 35.0
+                },
+                {
+                  "label": "P36",
+                  "value": 36.0
+                },
+                {
+                  "label": "P37",
+                  "value": 37.0
+                },
+                {
+                  "label": "P38",
+                  "value": 38.0
+                },
+                {
+                  "label": "P39",
+                  "value": 39.0
+                }
+              ],
+              "unit": "ms"
+            }
+          }
+        ]
+      },
+      "ok": true
+    },
+    {
+      "name": "max-chart-label-24",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "chart",
+            "title": "Chart",
+            "origin": "rover",
+            "data": {
+              "kind": "chart",
+              "points": [
+                {
+                  "label": "LLLLLLLLLLLLLLLLLLLLLLLL",
+                  "value": 1.5
+                }
+              ],
+              "unit": "ms"
+            }
+          }
+        ]
+      },
+      "ok": true
+    },
+    {
+      "name": "max-chart-unit-16",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "chart",
+            "title": "Chart",
+            "origin": "rover",
+            "data": {
+              "kind": "chart",
+              "points": [
+                {
+                  "label": "P",
+                  "value": 1.5
+                }
+              ],
+              "unit": "uuuuuuuuuuuuuuuu"
+            }
+          }
+        ]
+      },
+      "ok": true
+    },
+    {
+      "name": "max-note-500",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "note",
+            "title": "Note",
+            "origin": "rover",
+            "data": {
+              "kind": "note",
+              "text": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+            }
+          }
+        ]
+      },
+      "ok": true
+    },
+    {
+      "name": "max-links-12",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "links",
+            "title": "Links",
+            "origin": "rover",
+            "data": {
+              "kind": "links",
+              "items": [
+                {
+                  "label": "Link 0",
+                  "target": "route:map"
+                },
+                {
+                  "label": "Link 1",
+                  "target": "route:map"
+                },
+                {
+                  "label": "Link 2",
+                  "target": "route:map"
+                },
+                {
+                  "label": "Link 3",
+                  "target": "route:map"
+                },
+                {
+                  "label": "Link 4",
+                  "target": "route:map"
+                },
+                {
+                  "label": "Link 5",
+                  "target": "route:map"
+                },
+                {
+                  "label": "Link 6",
+                  "target": "route:map"
+                },
+                {
+                  "label": "Link 7",
+                  "target": "route:map"
+                },
+                {
+                  "label": "Link 8",
+                  "target": "route:map"
+                },
+                {
+                  "label": "Link 9",
+                  "target": "route:map"
+                },
+                {
+                  "label": "Link 10",
+                  "target": "route:map"
+                },
+                {
+                  "label": "Link 11",
+                  "target": "route:map"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "ok": true
+    },
+    {
+      "name": "max-link-label-48",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "links",
+            "title": "Links",
+            "origin": "rover",
+            "data": {
+              "kind": "links",
+              "items": [
+                {
+                  "label": "LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL",
+                  "target": "artifact:a1"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "ok": true
+    },
+    {
+      "name": "version-9",
+      "plan": {
+        "version": 9,
+        "preset": "chat",
+        "cards": []
+      },
+      "ok": false
+    },
+    {
+      "name": "unknown-preset",
+      "plan": {
+        "version": 1,
+        "preset": "grid",
+        "cards": []
+      },
+      "ok": false
+    },
+    {
+      "name": "seven-cards",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "c0",
+            "title": "Note",
+            "origin": "rover",
+            "data": {
+              "kind": "note",
+              "text": "ok"
+            }
+          },
+          {
+            "id": "c1",
+            "title": "Note",
+            "origin": "rover",
+            "data": {
+              "kind": "note",
+              "text": "ok"
+            }
+          },
+          {
+            "id": "c2",
+            "title": "Note",
+            "origin": "rover",
+            "data": {
+              "kind": "note",
+              "text": "ok"
+            }
+          },
+          {
+            "id": "c3",
+            "title": "Note",
+            "origin": "rover",
+            "data": {
+              "kind": "note",
+              "text": "ok"
+            }
+          },
+          {
+            "id": "c4",
+            "title": "Note",
+            "origin": "rover",
+            "data": {
+              "kind": "note",
+              "text": "ok"
+            }
+          },
+          {
+            "id": "c5",
+            "title": "Note",
+            "origin": "rover",
+            "data": {
+              "kind": "note",
+              "text": "ok"
+            }
+          },
+          {
+            "id": "c6",
+            "title": "Note",
+            "origin": "rover",
+            "data": {
+              "kind": "note",
+              "text": "ok"
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "duplicate-ids",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "a",
+            "title": "Note",
+            "origin": "rover",
+            "data": {
+              "kind": "note",
+              "text": "ok"
+            }
+          },
+          {
+            "id": "a",
+            "title": "Note",
+            "origin": "rover",
+            "data": {
+              "kind": "note",
+              "text": "ok"
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "duplicate-ids-after-trim",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "a",
+            "title": "Note",
+            "origin": "rover",
+            "data": {
+              "kind": "note",
+              "text": "ok"
+            }
+          },
+          {
+            "id": " a ",
+            "title": "Note",
+            "origin": "rover",
+            "data": {
+              "kind": "note",
+              "text": "ok"
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "empty-id",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "",
+            "title": "Note",
+            "origin": "rover",
+            "data": {
+              "kind": "note",
+              "text": "ok"
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "whitespace-id",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "   ",
+            "title": "Note",
+            "origin": "rover",
+            "data": {
+              "kind": "note",
+              "text": "ok"
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "id-33-chars",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii",
+            "title": "Note",
+            "origin": "rover",
+            "data": {
+              "kind": "note",
+              "text": "ok"
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "empty-title",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "c",
+            "title": "",
+            "origin": "rover",
+            "data": {
+              "kind": "note",
+              "text": "ok"
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "whitespace-title",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "c",
+            "title": "   ",
+            "origin": "rover",
+            "data": {
+              "kind": "note",
+              "text": "ok"
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "title-65",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "c",
+            "title": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT",
+            "origin": "rover",
+            "data": {
+              "kind": "note",
+              "text": "ok"
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "title-html-tag",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "c",
+            "title": "<b>Plan</b>",
+            "origin": "rover",
+            "data": {
+              "kind": "note",
+              "text": "ok"
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "title-backtick",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "c",
+            "title": "Plan `x`",
+            "origin": "rover",
+            "data": {
+              "kind": "note",
+              "text": "ok"
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "title-newline",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "c",
+            "title": "Two\nlines",
+            "origin": "rover",
+            "data": {
+              "kind": "note",
+              "text": "ok"
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "plan-no-items",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "plan",
+            "title": "Plan",
+            "origin": "rover",
+            "data": {
+              "kind": "plan",
+              "items": []
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "plan-31-items",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "plan",
+            "title": "Plan",
+            "origin": "rover",
+            "data": {
+              "kind": "plan",
+              "items": [
+                {
+                  "text": "Item 0",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 1",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 2",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 3",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 4",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 5",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 6",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 7",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 8",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 9",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 10",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 11",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 12",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 13",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 14",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 15",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 16",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 17",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 18",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 19",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 20",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 21",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 22",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 23",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 24",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 25",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 26",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 27",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 28",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 29",
+                  "state": "todo"
+                },
+                {
+                  "text": "Item 30",
+                  "state": "todo"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "plan-item-empty",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "plan",
+            "title": "Plan",
+            "origin": "rover",
+            "data": {
+              "kind": "plan",
+              "items": [
+                {
+                  "text": "",
+                  "state": "todo"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "plan-item-121",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "plan",
+            "title": "Plan",
+            "origin": "rover",
+            "data": {
+              "kind": "plan",
+              "items": [
+                {
+                  "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+                  "state": "todo"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "plan-item-bad-state",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "plan",
+            "title": "Plan",
+            "origin": "rover",
+            "data": {
+              "kind": "plan",
+              "items": [
+                {
+                  "text": "Step",
+                  "state": "blocked"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "preview-missing-artifact",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "preview",
+            "title": "Preview",
+            "origin": "rover",
+            "data": {
+              "kind": "preview",
+              "artifact_id": "zzz"
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "preview-empty-artifact",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "preview",
+            "title": "Preview",
+            "origin": "rover",
+            "data": {
+              "kind": "preview",
+              "artifact_id": ""
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "table-zero-columns",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "table",
+            "title": "Table",
+            "origin": "rover",
+            "data": {
+              "kind": "table",
+              "columns": [],
+              "rows": []
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "table-seven-columns",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "table",
+            "title": "Table",
+            "origin": "rover",
+            "data": {
+              "kind": "table",
+              "columns": [
+                "C0",
+                "C1",
+                "C2",
+                "C3",
+                "C4",
+                "C5",
+                "C6"
+              ],
+              "rows": [
+                [
+                  "v",
+                  "v",
+                  "v",
+                  "v",
+                  "v",
+                  "v",
+                  "v"
+                ]
+              ]
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "table-51-rows",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "table",
+            "title": "Table",
+            "origin": "rover",
+            "data": {
+              "kind": "table",
+              "columns": [
+                "C"
+              ],
+              "rows": [
+                [
+                  "0"
+                ],
+                [
+                  "1"
+                ],
+                [
+                  "2"
+                ],
+                [
+                  "3"
+                ],
+                [
+                  "4"
+                ],
+                [
+                  "5"
+                ],
+                [
+                  "6"
+                ],
+                [
+                  "7"
+                ],
+                [
+                  "8"
+                ],
+                [
+                  "9"
+                ],
+                [
+                  "10"
+                ],
+                [
+                  "11"
+                ],
+                [
+                  "12"
+                ],
+                [
+                  "13"
+                ],
+                [
+                  "14"
+                ],
+                [
+                  "15"
+                ],
+                [
+                  "16"
+                ],
+                [
+                  "17"
+                ],
+                [
+                  "18"
+                ],
+                [
+                  "19"
+                ],
+                [
+                  "20"
+                ],
+                [
+                  "21"
+                ],
+                [
+                  "22"
+                ],
+                [
+                  "23"
+                ],
+                [
+                  "24"
+                ],
+                [
+                  "25"
+                ],
+                [
+                  "26"
+                ],
+                [
+                  "27"
+                ],
+                [
+                  "28"
+                ],
+                [
+                  "29"
+                ],
+                [
+                  "30"
+                ],
+                [
+                  "31"
+                ],
+                [
+                  "32"
+                ],
+                [
+                  "33"
+                ],
+                [
+                  "34"
+                ],
+                [
+                  "35"
+                ],
+                [
+                  "36"
+                ],
+                [
+                  "37"
+                ],
+                [
+                  "38"
+                ],
+                [
+                  "39"
+                ],
+                [
+                  "40"
+                ],
+                [
+                  "41"
+                ],
+                [
+                  "42"
+                ],
+                [
+                  "43"
+                ],
+                [
+                  "44"
+                ],
+                [
+                  "45"
+                ],
+                [
+                  "46"
+                ],
+                [
+                  "47"
+                ],
+                [
+                  "48"
+                ],
+                [
+                  "49"
+                ],
+                [
+                  "50"
+                ]
+              ]
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "table-ragged-row",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "table",
+            "title": "Table",
+            "origin": "rover",
+            "data": {
+              "kind": "table",
+              "columns": [
+                "A",
+                "B"
+              ],
+              "rows": [
+                [
+                  "1"
+                ]
+              ]
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "table-cell-121",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "table",
+            "title": "Table",
+            "origin": "rover",
+            "data": {
+              "kind": "table",
+              "columns": [
+                "C"
+              ],
+              "rows": [
+                [
+                  "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+                ]
+              ]
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "table-column-empty",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "table",
+            "title": "Table",
+            "origin": "rover",
+            "data": {
+              "kind": "table",
+              "columns": [
+                "   "
+              ],
+              "rows": [
+                [
+                  "v"
+                ]
+              ]
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "table-column-41",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "table",
+            "title": "Table",
+            "origin": "rover",
+            "data": {
+              "kind": "table",
+              "columns": [
+                "ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ"
+              ],
+              "rows": [
+                [
+                  "v"
+                ]
+              ]
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "chart-zero-points",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "chart",
+            "title": "Chart",
+            "origin": "rover",
+            "data": {
+              "kind": "chart",
+              "points": [],
+              "unit": "ms"
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "chart-41-points",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "chart",
+            "title": "Chart",
+            "origin": "rover",
+            "data": {
+              "kind": "chart",
+              "points": [
+                {
+                  "label": "P0",
+                  "value": 0.0
+                },
+                {
+                  "label": "P1",
+                  "value": 1.0
+                },
+                {
+                  "label": "P2",
+                  "value": 2.0
+                },
+                {
+                  "label": "P3",
+                  "value": 3.0
+                },
+                {
+                  "label": "P4",
+                  "value": 4.0
+                },
+                {
+                  "label": "P5",
+                  "value": 5.0
+                },
+                {
+                  "label": "P6",
+                  "value": 6.0
+                },
+                {
+                  "label": "P7",
+                  "value": 7.0
+                },
+                {
+                  "label": "P8",
+                  "value": 8.0
+                },
+                {
+                  "label": "P9",
+                  "value": 9.0
+                },
+                {
+                  "label": "P10",
+                  "value": 10.0
+                },
+                {
+                  "label": "P11",
+                  "value": 11.0
+                },
+                {
+                  "label": "P12",
+                  "value": 12.0
+                },
+                {
+                  "label": "P13",
+                  "value": 13.0
+                },
+                {
+                  "label": "P14",
+                  "value": 14.0
+                },
+                {
+                  "label": "P15",
+                  "value": 15.0
+                },
+                {
+                  "label": "P16",
+                  "value": 16.0
+                },
+                {
+                  "label": "P17",
+                  "value": 17.0
+                },
+                {
+                  "label": "P18",
+                  "value": 18.0
+                },
+                {
+                  "label": "P19",
+                  "value": 19.0
+                },
+                {
+                  "label": "P20",
+                  "value": 20.0
+                },
+                {
+                  "label": "P21",
+                  "value": 21.0
+                },
+                {
+                  "label": "P22",
+                  "value": 22.0
+                },
+                {
+                  "label": "P23",
+                  "value": 23.0
+                },
+                {
+                  "label": "P24",
+                  "value": 24.0
+                },
+                {
+                  "label": "P25",
+                  "value": 25.0
+                },
+                {
+                  "label": "P26",
+                  "value": 26.0
+                },
+                {
+                  "label": "P27",
+                  "value": 27.0
+                },
+                {
+                  "label": "P28",
+                  "value": 28.0
+                },
+                {
+                  "label": "P29",
+                  "value": 29.0
+                },
+                {
+                  "label": "P30",
+                  "value": 30.0
+                },
+                {
+                  "label": "P31",
+                  "value": 31.0
+                },
+                {
+                  "label": "P32",
+                  "value": 32.0
+                },
+                {
+                  "label": "P33",
+                  "value": 33.0
+                },
+                {
+                  "label": "P34",
+                  "value": 34.0
+                },
+                {
+                  "label": "P35",
+                  "value": 35.0
+                },
+                {
+                  "label": "P36",
+                  "value": 36.0
+                },
+                {
+                  "label": "P37",
+                  "value": 37.0
+                },
+                {
+                  "label": "P38",
+                  "value": 38.0
+                },
+                {
+                  "label": "P39",
+                  "value": 39.0
+                },
+                {
+                  "label": "P40",
+                  "value": 40.0
+                }
+              ],
+              "unit": "ms"
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "chart-label-empty",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "chart",
+            "title": "Chart",
+            "origin": "rover",
+            "data": {
+              "kind": "chart",
+              "points": [
+                {
+                  "label": "  ",
+                  "value": 1.5
+                }
+              ],
+              "unit": "ms"
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "chart-label-25",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "chart",
+            "title": "Chart",
+            "origin": "rover",
+            "data": {
+              "kind": "chart",
+              "points": [
+                {
+                  "label": "LLLLLLLLLLLLLLLLLLLLLLLLL",
+                  "value": 1.5
+                }
+              ],
+              "unit": "ms"
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "chart-unit-17",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "chart",
+            "title": "Chart",
+            "origin": "rover",
+            "data": {
+              "kind": "chart",
+              "points": [
+                {
+                  "label": "P",
+                  "value": 1.5
+                }
+              ],
+              "unit": "uuuuuuuuuuuuuuuuu"
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "chart-value-not-number",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "chart",
+            "title": "Chart",
+            "origin": "rover",
+            "data": {
+              "kind": "chart",
+              "points": [
+                {
+                  "label": "P",
+                  "value": "NaN"
+                }
+              ],
+              "unit": "ms"
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "note-empty",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "note",
+            "title": "Note",
+            "origin": "rover",
+            "data": {
+              "kind": "note",
+              "text": ""
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "note-501",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "note",
+            "title": "Note",
+            "origin": "rover",
+            "data": {
+              "kind": "note",
+              "text": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "links-zero",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "links",
+            "title": "Links",
+            "origin": "rover",
+            "data": {
+              "kind": "links",
+              "items": []
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "links-13",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "links",
+            "title": "Links",
+            "origin": "rover",
+            "data": {
+              "kind": "links",
+              "items": [
+                {
+                  "label": "Link 0",
+                  "target": "route:map"
+                },
+                {
+                  "label": "Link 1",
+                  "target": "route:map"
+                },
+                {
+                  "label": "Link 2",
+                  "target": "route:map"
+                },
+                {
+                  "label": "Link 3",
+                  "target": "route:map"
+                },
+                {
+                  "label": "Link 4",
+                  "target": "route:map"
+                },
+                {
+                  "label": "Link 5",
+                  "target": "route:map"
+                },
+                {
+                  "label": "Link 6",
+                  "target": "route:map"
+                },
+                {
+                  "label": "Link 7",
+                  "target": "route:map"
+                },
+                {
+                  "label": "Link 8",
+                  "target": "route:map"
+                },
+                {
+                  "label": "Link 9",
+                  "target": "route:map"
+                },
+                {
+                  "label": "Link 10",
+                  "target": "route:map"
+                },
+                {
+                  "label": "Link 11",
+                  "target": "route:map"
+                },
+                {
+                  "label": "Link 12",
+                  "target": "route:map"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "links-label-49",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "links",
+            "title": "Links",
+            "origin": "rover",
+            "data": {
+              "kind": "links",
+              "items": [
+                {
+                  "label": "LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL",
+                  "target": "route:map"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "links-label-empty",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "links",
+            "title": "Links",
+            "origin": "rover",
+            "data": {
+              "kind": "links",
+              "items": [
+                {
+                  "label": "",
+                  "target": "route:map"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "links-external-url",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "links",
+            "title": "Links",
+            "origin": "rover",
+            "data": {
+              "kind": "links",
+              "items": [
+                {
+                  "label": "Evil",
+                  "target": "https://evil.example"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "links-unknown-artifact",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "links",
+            "title": "Links",
+            "origin": "rover",
+            "data": {
+              "kind": "links",
+              "items": [
+                {
+                  "label": "Patch",
+                  "target": "artifact:zzz"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "links-unknown-route",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "links",
+            "title": "Links",
+            "origin": "rover",
+            "data": {
+              "kind": "links",
+              "items": [
+                {
+                  "label": "Other",
+                  "target": "route:other"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "links-empty-artifact",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "links",
+            "title": "Links",
+            "origin": "rover",
+            "data": {
+              "kind": "links",
+              "items": [
+                {
+                  "label": "Patch",
+                  "target": "artifact:"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "card-unknown-kind",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "c",
+            "title": "Image",
+            "origin": "rover",
+            "data": {
+              "kind": "image",
+              "src": "x"
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "card-bad-origin",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "c",
+            "title": "Note",
+            "origin": "agent",
+            "data": {
+              "kind": "note",
+              "text": "ok"
+            }
+          }
+        ]
+      },
+      "ok": false
+    },
+    {
+      "name": "missing-cards-field",
+      "plan": {
+        "version": 1,
+        "preset": "chat"
+      },
+      "ok": false
+    },
+    {
+      "name": "missing-title-field",
+      "plan": {
+        "version": 1,
+        "preset": "workbench",
+        "cards": [
+          {
+            "id": "c",
+            "origin": "rover",
+            "data": {
+              "kind": "note",
+              "text": "ok"
+            }
+          }
+        ]
+      },
+      "ok": false
+    }
+  ]
+}

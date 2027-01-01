@@ -4,10 +4,12 @@
 //! keeps behavior testable without a window (see the tests at the bottom).
 
 
+use crate::hostbridge::{self, HostClient, HostTask};
 use crate::icons::Icon;
 use crate::mission::{MapFilter, MapUi};
 use crate::model::*;
 use crate::theme::ThemePref;
+use crate::skydive::{sanitize_plain as skydive_clean, SkydiveConsent, SkydiveEngine, SkydivePolicy, SkydiveStatus};
 use crate::viewplan::{ViewPlanState, ViewPreset};
 use crate::update::{SetupEngine, SetupOutcome, UpdateEngine, UpdateStage, CURRENT_VERSION};
 
@@ -97,13 +99,14 @@ pub enum SettingsTab {
     Extensions,
     Notifications,
     Bases,
+    Host,
     Shortcuts,
     Privacy,
     About,
 }
 
 impl SettingsTab {
-    pub const ALL: [SettingsTab; 10] = [
+    pub const ALL: [SettingsTab; 11] = [
         SettingsTab::General,
         SettingsTab::Appearance,
         SettingsTab::Models,
@@ -111,6 +114,7 @@ impl SettingsTab {
         SettingsTab::Extensions,
         SettingsTab::Notifications,
         SettingsTab::Bases,
+        SettingsTab::Host,
         SettingsTab::Shortcuts,
         SettingsTab::Privacy,
         SettingsTab::About,
@@ -124,6 +128,7 @@ impl SettingsTab {
             SettingsTab::Extensions => "Extensions",
             SettingsTab::Notifications => "Notifications",
             SettingsTab::Bases => "Bases",
+            SettingsTab::Host => "Local host",
             SettingsTab::Shortcuts => "Keyboard",
             SettingsTab::Privacy => "Privacy & data",
             SettingsTab::About => "About & updates",
@@ -138,6 +143,7 @@ impl SettingsTab {
             SettingsTab::Extensions => Icon::Blocks,
             SettingsTab::Notifications => Icon::Bell,
             SettingsTab::Bases => Icon::HardDrive,
+            SettingsTab::Host => Icon::Monitor,
             SettingsTab::Shortcuts => Icon::Keyboard,
             SettingsTab::Privacy => Icon::Lock,
             SettingsTab::About => Icon::Info,
@@ -163,6 +169,72 @@ pub enum BasesAdd {
     Choose,
     Computer,
     Colab,
+}
+
+// ---------------------------------------------------------------------------
+// Local host bridge (X0/X1)
+// ---------------------------------------------------------------------------
+
+/// Connection state of the local MARS host. Error text is fixed and never
+/// contains the bearer token, a response body or file content.
+#[derive(Debug, Clone, PartialEq)]
+pub enum HostUi {
+    Offline,
+    Connected { owner_id: String, project_id: String, workspace_label: String },
+    Failed(String),
+}
+
+fn host_event_id(v: &serde_json::Value) -> Option<String> {
+    v.get("event_id").and_then(|x| x.as_str()).filter(|s| !s.is_empty()).map(|s| s.to_string())
+}
+
+fn unsafe_format_char(ch: char) -> bool {
+    ch.is_control() || matches!(ch, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+/// One safe line of text for the UI: control and direction-override characters
+/// become spaces, runs of spaces collapse, and the result is bounded.
+pub fn host_clean_text(text: &str, max_chars: usize) -> String {
+    let mut cleaned: Vec<char> = Vec::new();
+    let mut last_space = false;
+    for ch in text.chars() {
+        let c = if unsafe_format_char(ch) { ' ' } else { ch };
+        if c == ' ' {
+            if cleaned.is_empty() || last_space {
+                continue;
+            }
+            last_space = true;
+        } else {
+            last_space = false;
+        }
+        cleaned.push(c);
+    }
+    while cleaned.last() == Some(&' ') {
+        cleaned.pop();
+    }
+    if cleaned.len() <= max_chars {
+        return cleaned.into_iter().collect();
+    }
+    if max_chars == 0 {
+        return String::new();
+    }
+    let mut out: String = cleaned.into_iter().take(max_chars.saturating_sub(1)).collect();
+    while out.ends_with(' ') {
+        out.pop();
+    }
+    out.push('…');
+    out
+}
+
+/// A compact line for one host event: type and id only, sanitized and bounded.
+/// Payloads, prompts and file text are never shown in the list.
+pub fn host_event_line(v: &serde_json::Value) -> String {
+    let kind = v.get("event_type").and_then(|x| x.as_str()).unwrap_or("event");
+    let id = v.get("event_id").and_then(|x| x.as_str()).unwrap_or("");
+    if id.is_empty() {
+        return host_clean_text(kind, 120);
+    }
+    host_clean_text(&format!("{} · {}", host_clean_text(kind, 56), host_clean_text(id, 56)), 120)
 }
 
 // ---------------------------------------------------------------------------
@@ -424,6 +496,43 @@ pub enum SettingChange {
     UpdateChannel(UpdateChannel),
 }
 
+/// Skydive consent switch kind (screen, input or microphone).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkydiveConsentKind {
+    Screen,
+    Input,
+    Audio,
+}
+
+/// Desktop state for the Skydive session surface. Consent flags belong to the
+/// next start only: they are cleared when a session starts and when it stops.
+#[derive(Debug, Clone)]
+pub struct SkydiveUi {
+    pub engine: SkydiveEngine,
+    pub consent_screen: bool,
+    pub consent_input: bool,
+    pub consent_audio: bool,
+    pub instruction: String,
+    pub notes: Vec<String>,
+    pub last_ms: u64,
+    pub local_note: Option<String>,
+}
+
+impl Default for SkydiveUi {
+    fn default() -> Self {
+        SkydiveUi {
+            engine: SkydiveEngine::new(SkydivePolicy::default()),
+            consent_screen: false,
+            consent_input: false,
+            consent_audio: false,
+            instruction: String::new(),
+            notes: Vec::new(),
+            last_ms: 0,
+            local_note: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     Noop,
@@ -459,6 +568,30 @@ pub enum Action {
     BasesDemoJoin,
     BasesRevoke(String),
     BasesSetPolicy(String, BasePolicy),
+    // Local host bridge (Wave 2: X0/X1)
+    HostConnect,
+    HostDisconnect,
+    HostRefresh,
+    HostSelectTask(String),
+    HostSetDraft(String),
+    HostCreateTask,
+    HostStartSelected,
+    HostSteerSelected,
+    HostCancelSelected,
+    HostSetPath(String),
+    // Skydive: live computer-use session
+    OpenSkydive,
+    CloseSkydive,
+    SkydiveConsent(SkydiveConsentKind, bool),
+    SkydiveStart,
+    SkydiveStop,
+    SkydiveEscape,
+    SkydiveInterrupt,
+    SkydiveResume,
+    SkydiveSetInstruction(String),
+    SkydiveSendInstruction,
+    SkydiveApprove,
+    SkydiveDecline,
     ToggleSidebar,
     ToggleTheme,
     // sidebar / chat management
@@ -674,6 +807,23 @@ pub struct AppState {
     pub ext_search: String,
     /// True while the pointer rests on the toast stack (timers pause).
     pub pause_toasts: bool,
+    // Wave 2: local host bridge (X0/X1). The client holds the token-redacted
+    // connection; no token ever enters state fields, toasts or logs.
+    pub host: HostUi,
+    pub host_connection_path: String,
+    pub host_client: Option<HostClient>,
+    pub host_tasks: Vec<HostTask>,
+    pub host_selected: Option<String>,
+    pub host_events: Vec<serde_json::Value>,
+    pub host_event_cursor: Option<String>,
+    pub host_events_for: Option<String>,
+    pub host_draft: String,
+    pub host_last_action: Option<String>,
+    pub host_poll_at: f64,
+    pub host_list_at: f64,
+    // Wave 2: Skydive session surface (consent, confirmations, overlays, Stop).
+    pub skydive_open: bool,
+    pub skydive: SkydiveUi,
 }
 
 pub const APP_VERSION: &str = CURRENT_VERSION;
@@ -750,9 +900,50 @@ impl AppState {
             ext_filter_installed_only: false,
             ext_search: String::new(),
             pause_toasts: false,
+            host: HostUi::Offline,
+            host_connection_path: crate::hostbridge::default_connection_path().display().to_string(),
+            host_client: None,
+            host_tasks: Vec::new(),
+            host_selected: None,
+            host_events: Vec::new(),
+            host_event_cursor: None,
+            host_events_for: None,
+            host_draft: String::new(),
+            host_last_action: None,
+            host_poll_at: 0.0,
+            host_list_at: 0.0,
+            skydive_open: false,
+            skydive: SkydiveUi::default(),
         };
         s.settings.project_name = "mars-workbench".into();
         s
+    }
+
+    /// Millisecond clock for the Skydive engine. Session actions use the last
+    /// tick time, or the state clock when no tick has run yet.
+    pub fn skydive_now_ms(&self) -> u64 {
+        if self.skydive.last_ms > 0 {
+            self.skydive.last_ms
+        } else {
+            (((self.now.max(0.0)) * 1000.0) as u64).max(1000)
+        }
+    }
+
+    fn skydive_reset_consent(&mut self) {
+        self.skydive.consent_screen = false;
+        self.skydive.consent_input = false;
+        self.skydive.consent_audio = false;
+    }
+
+    /// Close the Skydive surface. Closing always ends a running session so
+    /// control never continues without its visible surface.
+    fn skydive_close(&mut self) {
+        let now_ms = self.skydive_now_ms();
+        if self.skydive.engine.is_active() || self.skydive.engine.status() == SkydiveStatus::Paused {
+            self.skydive.engine.stop(now_ms, "Stopped by you");
+        }
+        self.skydive_reset_consent();
+        self.skydive_open = false;
     }
 
     // -- lookups ----------------------------------------------------------
@@ -865,11 +1056,11 @@ impl AppState {
         ) && self.sheet == Sheet::Update;
         let setup_busy = self.setup.outcome == SetupOutcome::Running && self.sheet == Sheet::Setup;
         let toast_anim = self.toasts.iter().any(|t| t.leaving_since.is_some() || (self.now - t.created) < 0.5);
-        self.stream.is_some() || !self.task_sims.is_empty() || update_busy || setup_busy || toast_anim || self.sandbox_check.is_some() || matches!(self.api_test, AsyncTest::Testing { .. }) || matches!(self.onboarding.key_test, AsyncTest::Testing { .. })
+        self.stream.is_some() || !self.task_sims.is_empty() || update_busy || setup_busy || toast_anim || self.sandbox_check.is_some() || matches!(self.api_test, AsyncTest::Testing { .. }) || matches!(self.onboarding.key_test, AsyncTest::Testing { .. }) || self.skydive_open || self.skydive.engine.is_active() || self.skydive.engine.status() == SkydiveStatus::Paused
     }
 
     pub fn any_modal_open(&self) -> bool {
-        self.settings_tab.is_some() || self.dialog.is_some() || self.palette.is_some() || self.sheet != Sheet::None
+        self.settings_tab.is_some() || self.dialog.is_some() || self.palette.is_some() || self.sheet != Sheet::None || self.skydive_open
     }
 
     pub fn thinking_visible(&self) -> bool {
@@ -1345,9 +1536,204 @@ impl AppState {
 
     // -- tick -------------------------------------------------------------
 
+    // -- local host bridge (X0/X1) ----------------------------------------
+
+    fn host_fail(&mut self, msg: String) {
+        self.host = HostUi::Failed(msg.clone());
+        self.host_client = None;
+        self.host_tasks.clear();
+        self.host_selected = None;
+        self.host_events.clear();
+        self.host_event_cursor = None;
+        self.host_events_for = None;
+        self.host_last_action = Some(msg);
+    }
+
+    fn host_fail_toast(&mut self, title: &str, msg: String) {
+        self.host_fail(msg.clone());
+        self.toast(ToastKind::Warning, title, &msg);
+    }
+
+    fn host_apply_describe(&mut self, client: HostClient, desc: hostbridge::HostDescribe) {
+        self.host = HostUi::Connected { owner_id: desc.scope_owner_id, project_id: desc.scope_project_id, workspace_label: desc.workspace_label };
+        self.host_client = Some(client);
+    }
+
+    fn host_apply_tasks(&mut self, tasks: Vec<HostTask>) {
+        self.host_tasks = tasks;
+        if let Some(sel) = self.host_selected.clone() {
+            if !self.host_tasks.iter().any(|t| t.task_id == sel) {
+                self.host_selected = None;
+                self.host_events.clear();
+                self.host_event_cursor = None;
+                self.host_events_for = None;
+            }
+        }
+    }
+
+    fn host_reload_tasks(&mut self) -> Result<(), String> {
+        let Some(client) = self.host_client.clone() else { return Ok(()); };
+        let tasks = client.list_tasks()?;
+        self.host_apply_tasks(tasks);
+        Ok(())
+    }
+
+    /// Read the 0600 connection file, then describe and list real Outposts.
+    fn host_connect(&mut self) {
+        if self.host_connection_path.trim().is_empty() {
+            let msg = "Set the path of the host connection file first.".to_string();
+            self.host_last_action = Some(msg.clone());
+            self.toast(ToastKind::Warning, "Host not connected", &msg);
+            return;
+        }
+        let path = std::path::PathBuf::from(self.host_connection_path.trim());
+        let conn = match hostbridge::read_connection_file(&path) {
+            Ok(c) => c,
+            Err(msg) => {
+                self.host_fail_toast("Host not connected", msg);
+                return;
+            }
+        };
+        let client = match HostClient::new(&conn) {
+            Ok(c) => c,
+            Err(msg) => {
+                self.host_fail_toast("Host not connected", msg);
+                return;
+            }
+        };
+        let desc = match client.describe() {
+            Ok(d) => d,
+            Err(msg) => {
+                self.host_fail_toast("Host not connected", msg);
+                return;
+            }
+        };
+        if desc.scope_owner_id != conn.owner_id || desc.scope_project_id != conn.project_id {
+            self.host_fail_toast("Host not connected", "The host answered for a different scope than the connection file.".into());
+            return;
+        }
+        let tasks = match client.list_tasks() {
+            Ok(t) => t,
+            Err(msg) => {
+                self.host_fail_toast("Host not connected", msg);
+                return;
+            }
+        };
+        self.host_apply_describe(client, desc);
+        self.host_apply_tasks(tasks);
+        self.host_selected = None;
+        self.host_events.clear();
+        self.host_event_cursor = None;
+        self.host_events_for = None;
+        self.host_poll_at = self.now;
+        self.host_list_at = self.now;
+        let n = self.host_tasks.len();
+        self.host_last_action = Some(format!("Connected · {n} Outpost{}.", if n == 1 { "" } else { "s" }));
+        self.toast(ToastKind::Success, "Local host connected", &format!("{n} Outpost{} listed from the host.", if n == 1 { "" } else { "s" }));
+    }
+
+    fn host_refresh(&mut self) {
+        let Some(client) = self.host_client.clone() else {
+            self.host_connect();
+            return;
+        };
+        let desc = match client.describe() {
+            Ok(d) => d,
+            Err(msg) => {
+                self.host_fail_toast("Local host unavailable", msg);
+                return;
+            }
+        };
+        let tasks = match client.list_tasks() {
+            Ok(t) => t,
+            Err(msg) => {
+                self.host_fail_toast("Local host unavailable", msg);
+                return;
+            }
+        };
+        self.host_apply_describe(client, desc);
+        self.host_apply_tasks(tasks);
+        self.host_list_at = self.now;
+        let n = self.host_tasks.len();
+        self.host_last_action = Some(format!("Refreshed · {n} Outpost{}.", if n == 1 { "" } else { "s" }));
+    }
+
+    /// Fetch one page of events for `task_id`. `fatal` turns an error into a
+    /// failed connection (polling) instead of a quiet status line (selection).
+    fn host_fetch_events(&mut self, task_id: &str, after: Option<&str>, replace: bool, fatal: bool) {
+        let Some(client) = self.host_client.clone() else { return; };
+        match client.events(task_id, after) {
+            Ok(list) => {
+                if replace {
+                    self.host_events.clear();
+                }
+                for ev in &list {
+                    let Some(id) = host_event_id(ev) else { continue; };
+                    if self.host_events.iter().any(|e| host_event_id(e).as_deref() == Some(id.as_str())) {
+                        continue;
+                    }
+                    self.host_events.push(ev.clone());
+                }
+                if self.host_events.len() > 200 {
+                    let extra = self.host_events.len() - 200;
+                    self.host_events.drain(0..extra);
+                }
+                if let Some(last) = list.last().and_then(host_event_id) {
+                    self.host_event_cursor = Some(last);
+                }
+                self.host_events_for = Some(task_id.to_string());
+            }
+            Err(msg) => {
+                if fatal {
+                    self.host_fail_toast("Local host unavailable", msg);
+                } else {
+                    if replace {
+                        self.host_events.clear();
+                        self.host_event_cursor = None;
+                    }
+                    self.host_events_for = Some(task_id.to_string());
+                    self.host_last_action = Some(msg);
+                }
+            }
+        }
+    }
+
+    /// Poll while connected: new events every second, the Outpost list every
+    /// two seconds. A failure clears stale data and marks the host Failed.
+    pub fn host_poll(&mut self, now: f64) {
+        if self.host_client.is_none() || !matches!(self.host, HostUi::Connected { .. }) {
+            return;
+        }
+        if now - self.host_list_at >= 2.0 {
+            self.host_list_at = now;
+            if let Err(msg) = self.host_reload_tasks() {
+                self.host_fail_toast("Local host unavailable", msg);
+                return;
+            }
+        }
+        if now - self.host_poll_at >= 1.0 {
+            self.host_poll_at = now;
+            if let Some(sel) = self.host_selected.clone() {
+                let same = self.host_events_for.as_deref() == Some(sel.as_str());
+                let after = if same { self.host_event_cursor.clone() } else { None };
+                self.host_fetch_events(&sel, after.as_deref(), !same, true);
+            }
+        }
+    }
+
     pub fn tick(&mut self, now: f64) {
         let dt = if self.now <= 0.0 { 0.0 } else { (now - self.now).clamp(0.0, 0.25) as f32 };
         self.now = now;
+
+        // Skydive: expire notes and confirmations, enforce the session cap.
+        let sky_ms = (((now.max(0.0)) * 1000.0) as u64).max(1000);
+        self.skydive.last_ms = sky_ms;
+        let sky_before = self.skydive.engine.status();
+        self.skydive.engine.tick(sky_ms);
+        if sky_before != SkydiveStatus::Stopped && self.skydive.engine.status() == SkydiveStatus::Stopped {
+            self.skydive_reset_consent();
+            self.skydive.local_note = Some("Stopped — screen access ended.".into());
+        }
 
         // Mission Map replay: one step every 0.8 s while playing.
         if self.sheet == Sheet::MissionMap {
@@ -1429,6 +1815,7 @@ impl AppState {
             }
         }
         self.tick_api_test(now);
+        self.host_poll(now);
 
         // Toasts.
         let mut kept: Vec<Toast> = Vec::with_capacity(self.toasts.len());
@@ -1671,6 +2058,270 @@ impl AppState {
             Action::BasesSetPolicy(id, policy) => {
                 if let Some(b) = self.bases.iter_mut().find(|b| b.id == id) {
                     b.policy = policy;
+                }
+            }
+            // ---- Wave 2: local host bridge (X0/X1) ----
+            Action::HostSetPath(path) => {
+                if self.host_connection_path != path {
+                    self.host_connection_path = path;
+                }
+            }
+            Action::HostSetDraft(text) => self.host_draft = text,
+            Action::HostConnect => self.host_connect(),
+            Action::HostRefresh => self.host_refresh(),
+            Action::HostDisconnect => {
+                self.host = HostUi::Offline;
+                self.host_client = None;
+                self.host_tasks.clear();
+                self.host_selected = None;
+                self.host_events.clear();
+                self.host_event_cursor = None;
+                self.host_events_for = None;
+                self.host_last_action = None;
+                self.host_poll_at = 0.0;
+                self.host_list_at = 0.0;
+            }
+            Action::HostSelectTask(id) => {
+                self.host_selected = Some(id.clone());
+                self.host_events.clear();
+                self.host_event_cursor = None;
+                self.host_events_for = Some(id.clone());
+                self.host_poll_at = self.now;
+                self.host_fetch_events(&id, None, true, false);
+            }
+            Action::HostCreateTask => {
+                let HostUi::Connected { owner_id, project_id, .. } = self.host.clone() else {
+                    self.host_last_action = Some("Connect to the local host first.".into());
+                    return;
+                };
+                let Some(client) = self.host_client.clone() else {
+                    self.host_last_action = Some("Connect to the local host first.".into());
+                    return;
+                };
+                let req = self.host_draft.trim().to_string();
+                if req.is_empty() {
+                    self.host_last_action = Some("Write what the Outpost should do first.".into());
+                    return;
+                }
+                let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+                let task_id = format!("task-desktop-{ms}");
+                let task = serde_json::json!({
+                    "schema_version": 1,
+                    "task_id": task_id,
+                    "session_id": "desktop-session",
+                    "scope": { "owner_id": owner_id, "project_id": project_id },
+                    "revision": 0,
+                    "request": req,
+                    "acceptance_criteria": [],
+                    "budget": { "max_tokens": 10000, "max_usd": 0, "max_duration_ms": 10000, "max_depth": 0, "max_concurrency": 1 },
+                    "status": "pending",
+                    "specialist_revision": null,
+                    "artifacts": []
+                });
+                match client.create_task(&task) {
+                    Ok(created) => {
+                        self.host_draft.clear();
+                        self.host_selected = Some(created.task_id.clone());
+                        self.host_events.clear();
+                        self.host_event_cursor = None;
+                        self.host_events_for = Some(created.task_id.clone());
+                        self.host_last_action = Some(format!("Created Outpost {}.", host_clean_text(&created.task_id, 64)));
+                        if let Err(msg) = self.host_reload_tasks() {
+                            self.host_fail_toast("Local host unavailable", msg);
+                        }
+                    }
+                    Err(msg) => {
+                        self.host_last_action = Some(msg.clone());
+                        self.toast(ToastKind::Warning, "Outpost not created", &msg);
+                    }
+                }
+            }
+            Action::HostStartSelected => {
+                let Some(id) = self.host_selected.clone() else {
+                    self.host_last_action = Some("Select an Outpost first.".into());
+                    return;
+                };
+                let Some(task) = self.host_tasks.iter().find(|t| t.task_id == id).cloned() else {
+                    self.host_last_action = Some("Select an Outpost first.".into());
+                    return;
+                };
+                let Some(client) = self.host_client.clone() else {
+                    self.host_last_action = Some("Connect to the local host first.".into());
+                    return;
+                };
+                let approvals = serde_json::json!({ "read": true, "write": true, "execute": true });
+                match client.start_task(&id, task.revision, &approvals, None) {
+                    Ok(updated) => {
+                        if let Some(t) = self.host_tasks.iter_mut().find(|t| t.task_id == id) {
+                            *t = updated;
+                        }
+                        self.host_last_action = Some(format!("Started {}.", host_clean_text(&id, 64)));
+                        if let Err(msg) = self.host_reload_tasks() {
+                            self.host_fail_toast("Local host unavailable", msg);
+                            return;
+                        }
+                        self.host_fetch_events(&id, None, true, false);
+                    }
+                    Err(msg) => {
+                        self.host_last_action = Some(msg.clone());
+                        self.toast(ToastKind::Warning, "Outpost not started", &msg);
+                    }
+                }
+            }
+            Action::HostSteerSelected => {
+                let Some(id) = self.host_selected.clone() else {
+                    self.host_last_action = Some("Select an Outpost first.".into());
+                    return;
+                };
+                let text = self.host_draft.trim().to_string();
+                if text.is_empty() {
+                    self.host_last_action = Some("Write an instruction to steer the Outpost.".into());
+                    return;
+                }
+                let Some(client) = self.host_client.clone() else {
+                    self.host_last_action = Some("Connect to the local host first.".into());
+                    return;
+                };
+                match client.steer_task(&id, &text) {
+                    Ok(()) => {
+                        self.host_draft.clear();
+                        self.host_last_action = Some(format!("Instruction sent to {}.", host_clean_text(&id, 64)));
+                        let same = self.host_events_for.as_deref() == Some(id.as_str());
+                        let cursor = if same { self.host_event_cursor.clone() } else { None };
+                        self.host_fetch_events(&id, cursor.as_deref(), !same, false);
+                    }
+                    Err(msg) => {
+                        self.host_last_action = Some(msg.clone());
+                        self.toast(ToastKind::Warning, "Instruction not sent", &msg);
+                    }
+                }
+            }
+            Action::HostCancelSelected => {
+                let Some(id) = self.host_selected.clone() else {
+                    self.host_last_action = Some("Select an Outpost first.".into());
+                    return;
+                };
+                let Some(client) = self.host_client.clone() else {
+                    self.host_last_action = Some("Connect to the local host first.".into());
+                    return;
+                };
+                match client.cancel_task(&id) {
+                    Ok(()) => {
+                        self.host_last_action = Some(format!("Stopped {}.", host_clean_text(&id, 64)));
+                        if let Err(msg) = self.host_reload_tasks() {
+                            self.host_fail_toast("Local host unavailable", msg);
+                            return;
+                        }
+                        self.host_fetch_events(&id, None, true, false);
+                    }
+                    Err(msg) => {
+                        self.host_last_action = Some(msg.clone());
+                        self.toast(ToastKind::Warning, "Outpost not stopped", &msg);
+                    }
+                }
+            }
+            // ---- Skydive: live computer-use session ----
+            Action::OpenSkydive => {
+                self.skydive_open = true;
+                self.skydive.local_note = None;
+                self.sheet = Sheet::None;
+                self.settings_tab = None;
+                self.palette = None;
+                self.menu = None;
+                self.dialog = None;
+            }
+            Action::CloseSkydive => self.skydive_close(),
+            Action::SkydiveConsent(kind, on) => {
+                match kind {
+                    SkydiveConsentKind::Screen => self.skydive.consent_screen = on,
+                    SkydiveConsentKind::Input => self.skydive.consent_input = on,
+                    SkydiveConsentKind::Audio => self.skydive.consent_audio = on,
+                }
+                self.skydive.local_note = None;
+            }
+            Action::SkydiveStart => {
+                let now_ms = self.skydive_now_ms();
+                self.skydive.last_ms = now_ms;
+                let consent = SkydiveConsent {
+                    screen: self.skydive.consent_screen,
+                    input: self.skydive.consent_input,
+                    audio: self.skydive.consent_audio,
+                    granted_at_ms: now_ms,
+                };
+                match self.skydive.engine.start(now_ms, consent) {
+                    Ok(()) => {
+                        // Consent is for this session only; clear the switches.
+                        self.skydive_reset_consent();
+                        self.skydive.local_note = None;
+                    }
+                    Err(msg) => self.skydive.local_note = Some(msg),
+                }
+            }
+            Action::SkydiveStop => {
+                let now_ms = self.skydive_now_ms();
+                self.skydive.last_ms = now_ms;
+                self.skydive.engine.stop(now_ms, "Stopped by you");
+                self.skydive_reset_consent();
+                self.skydive.local_note = None;
+            }
+            Action::SkydiveEscape => {
+                let now_ms = self.skydive_now_ms();
+                self.skydive.last_ms = now_ms;
+                if self.skydive.engine.escape_pressed(now_ms) {
+                    self.skydive_reset_consent();
+                    self.skydive.local_note = Some("Stopped by Escape.".into());
+                } else if self.skydive.engine.is_active() {
+                    self.skydive.local_note = Some("Press Escape again within 600 ms to stop.".into());
+                }
+            }
+            Action::SkydiveInterrupt => {
+                let now_ms = self.skydive_now_ms();
+                self.skydive.last_ms = now_ms;
+                self.skydive.engine.user_interrupt(now_ms);
+                self.skydive.local_note = None;
+            }
+            Action::SkydiveResume => {
+                let now_ms = self.skydive_now_ms();
+                self.skydive.last_ms = now_ms;
+                match self.skydive.engine.user_resume(now_ms) {
+                    Ok(()) => self.skydive.local_note = None,
+                    Err(msg) => self.skydive.local_note = Some(msg),
+                }
+            }
+            Action::SkydiveSetInstruction(text) => {
+                self.skydive.instruction = text;
+            }
+            Action::SkydiveSendInstruction => {
+                let now_ms = self.skydive_now_ms();
+                self.skydive.last_ms = now_ms;
+                let clean = skydive_clean(&self.skydive.instruction, 200);
+                if clean.is_empty() {
+                    self.skydive.local_note = Some("Type an instruction first.".into());
+                } else {
+                    self.skydive.notes.push(format!("You: {clean}"));
+                    let len = self.skydive.notes.len();
+                    if len > 40 {
+                        let drop = len - 40;
+                        self.skydive.notes.drain(0..drop);
+                    }
+                    self.skydive.instruction.clear();
+                    self.skydive.local_note = None;
+                }
+            }
+            Action::SkydiveApprove => {
+                let now_ms = self.skydive_now_ms();
+                self.skydive.last_ms = now_ms;
+                match self.skydive.engine.confirm(now_ms, true) {
+                    Ok(line) => self.skydive.local_note = Some(line),
+                    Err(msg) => self.skydive.local_note = Some(msg),
+                }
+            }
+            Action::SkydiveDecline => {
+                let now_ms = self.skydive_now_ms();
+                self.skydive.last_ms = now_ms;
+                match self.skydive.engine.confirm(now_ms, false) {
+                    Ok(line) => self.skydive.local_note = Some(line),
+                    Err(msg) => self.skydive.local_note = Some(msg),
                 }
             }
             Action::GoHome => {
@@ -2327,6 +2978,8 @@ impl AppState {
                         }
                         _ => self.sheet = Sheet::None,
                     }
+                } else if self.skydive_open {
+                    self.skydive_close();
                 } else if self.right_pane.is_some() && matches!(self.view, View::Task(_)) {
                     self.right_pane = None;
                 } else if self.stream.is_some() {
@@ -3290,5 +3943,343 @@ mod tests {
         s.apply(Action::OpenBases);
         s.apply(Action::BasesAddMode(Some(BasesAdd::Computer)));
         assert_eq!(s.bases_join_at, Some(s.now));
+    }
+
+    // ---- Local host bridge (X0/X1) --------------------------------------
+
+    fn temp_host_path(name: &str) -> std::path::PathBuf {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        std::env::temp_dir().join(format!("mars-host-{}-{}-{}.json", std::process::id(), name, nanos))
+    }
+
+    fn host_task(id: &str, status: &str, revision: u64) -> HostTask {
+        HostTask { schema_version: 1, task_id: id.into(), session_id: format!("session-{id}"), revision, request: "Fix the CSV parser".into(), status: status.into(), acceptance_criteria: vec!["Tests pass".into()], artifacts: vec![] }
+    }
+
+    #[test]
+    fn host_connect_with_missing_file_fails_cleanly() {
+        let mut s = fresh();
+        let missing = temp_host_path("missing");
+        s.host_connection_path = missing.display().to_string();
+        s.apply(Action::HostConnect);
+        assert_eq!(s.host, HostUi::Failed("Could not open the connection file.".into()));
+        assert!(s.host_client.is_none());
+        assert!(s.host_tasks.is_empty());
+        assert!(s.host_events.is_empty());
+        assert_eq!(s.host_last_action.as_deref(), Some("Could not open the connection file."));
+        assert_eq!(s.toasts.len(), 1);
+        assert_eq!(s.toasts[0].body, "Could not open the connection file.");
+        assert!(!missing.exists());
+    }
+
+    #[test]
+    fn host_connect_closed_port_never_leaks_the_token() {
+        let token = "test_host_token_not_a_real_secret_0123456789";
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let path = temp_host_path("closed");
+        let body = format!("{{\"schema_version\":1,\"url\":\"http://127.0.0.1:{port}\",\"token\":\"{token}\",\"scope\":{{\"owner_id\":\"owner\",\"project_id\":\"proj\"}}}}");
+        std::fs::write(&path, body).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let mut s = fresh();
+        s.host_connection_path = path.display().to_string();
+        s.apply(Action::HostConnect);
+        let _ = std::fs::remove_file(&path);
+        match &s.host {
+            HostUi::Failed(msg) => {
+                assert!(!msg.is_empty());
+                assert!(!msg.contains(token), "error text leaked the token");
+            }
+            other => panic!("expected Failed, got {other:?}"),
+        }
+        assert!(s.host_client.is_none());
+        assert!(s.host_tasks.is_empty());
+        // Nothing that state holds for display, logs or toasts may carry the token.
+        let mut shown = String::new();
+        shown.push_str(&format!("{:?}", s.host));
+        shown.push_str(&format!("{:?}", s.host_client));
+        shown.push_str(s.host_last_action.as_deref().unwrap_or(""));
+        shown.push_str(&s.host_connection_path);
+        for t in &s.toasts {
+            shown.push_str(&t.title);
+            shown.push_str(&t.body);
+        }
+        assert!(!shown.contains(token), "state text leaked the token");
+        assert!(!s.toasts.is_empty());
+    }
+
+    #[test]
+    fn host_disconnect_clears_tasks_events_and_selection() {
+        let mut s = fresh();
+        s.host = HostUi::Connected { owner_id: "owner".into(), project_id: "proj".into(), workspace_label: "ws".into() };
+        s.host_tasks = vec![host_task("t1", "running", 2)];
+        s.host_selected = Some("t1".into());
+        s.host_events = vec![serde_json::json!({ "event_id": "e1", "event_type": "task.created" })];
+        s.host_event_cursor = Some("e1".into());
+        s.host_events_for = Some("t1".into());
+        s.host_last_action = Some("Refreshed · 1 Outpost.".into());
+        s.apply(Action::HostDisconnect);
+        assert_eq!(s.host, HostUi::Offline);
+        assert!(s.host_client.is_none());
+        assert!(s.host_tasks.is_empty());
+        assert!(s.host_selected.is_none());
+        assert!(s.host_events.is_empty());
+        assert!(s.host_event_cursor.is_none());
+        assert!(s.host_events_for.is_none());
+        assert!(s.host_last_action.is_none());
+    }
+
+    #[test]
+    fn host_event_line_sanitizes_control_chars_and_bounds_length() {
+        let ev = serde_json::json!({ "event_id": "e-1", "event_type": "task.created" });
+        assert_eq!(host_event_line(&ev), "task.created · e-1");
+        let dirty = serde_json::json!({ "event_id": "bad\nid\t\u{202e}", "event_type": "tool\u{0007}.done" });
+        let line = host_event_line(&dirty);
+        assert!(!line.chars().any(|c| c.is_control() || c == '\u{202e}'));
+        assert!(line.chars().count() <= 120);
+        let long = serde_json::json!({ "event_id": "x".repeat(500), "event_type": "task.updated" });
+        let line = host_event_line(&long);
+        assert!(line.chars().count() <= 120);
+        assert!(line.ends_with('…'));
+        assert_eq!(host_event_line(&serde_json::json!({})), "event");
+        assert_eq!(host_clean_text("  a\n\nb  ", 20), "a b");
+        assert!(host_clean_text("hello world", 5).chars().count() <= 5);
+        assert_eq!(host_clean_text("abc", 0), "");
+    }
+
+    #[test]
+    fn host_selection_and_draft_actions_update_state_without_a_client() {
+        let mut s = fresh();
+        s.host_tasks = vec![host_task("t1", "pending", 0)];
+        s.apply(Action::HostSetDraft("  do the thing  ".into()));
+        assert_eq!(s.host_draft, "  do the thing  ");
+        s.apply(Action::HostSetPath("/tmp/custom-connection.json".into()));
+        assert_eq!(s.host_connection_path, "/tmp/custom-connection.json");
+        s.apply(Action::HostSelectTask("t1".into()));
+        assert_eq!(s.host_selected.as_deref(), Some("t1"));
+        assert_eq!(s.host_events_for.as_deref(), Some("t1"));
+        assert!(s.host_events.is_empty());
+        s.apply(Action::HostCreateTask);
+        assert_eq!(s.host, HostUi::Offline);
+        assert_eq!(s.host_last_action.as_deref(), Some("Connect to the local host first."));
+    }
+
+    #[test]
+    fn host_poll_is_a_noop_when_offline_or_failed() {
+        let mut s = fresh();
+        s.host_tasks = vec![host_task("t1", "pending", 0)];
+        s.tick(20.0);
+        assert_eq!(s.host, HostUi::Offline);
+        assert_eq!(s.host_tasks.len(), 1);
+        s.host = HostUi::Failed("Could not open the connection file.".into());
+        s.host_tasks.clear();
+        s.tick(25.0);
+        assert_eq!(s.host, HostUi::Failed("Could not open the connection file.".into()));
+        assert!(s.host_tasks.is_empty());
+    }
+
+    #[test]
+    fn host_injected_connected_state_is_render_ready() {
+        let mut s = fresh();
+        s.host = HostUi::Connected { owner_id: "owner".into(), project_id: "proj".into(), workspace_label: "ws".into() };
+        s.host_tasks = vec![host_task("t1", "running", 3), host_task("t2", "completed", 1)];
+        s.host_selected = Some("t1".into());
+        s.host_events_for = Some("t1".into());
+        s.host_event_cursor = Some("e2".into());
+        s.host_events = vec![
+            serde_json::json!({ "event_id": "e1", "event_type": "task.created" }),
+            serde_json::json!({ "event_id": "e2", "event_type": "execution.observed" }),
+        ];
+        s.host_last_action = Some("Refreshed · 2 Outposts.".into());
+        let task = s.host_tasks.iter().find(|t| t.task_id == "t1").unwrap();
+        assert_eq!(task.title(), "Fix the CSV parser");
+        assert_eq!(task.revision, 3);
+        let lines: Vec<String> = s.host_events.iter().map(host_event_line).collect();
+        assert_eq!(lines, vec!["task.created · e1".to_string(), "execution.observed · e2".to_string()]);
+        assert!(matches!(&s.host, HostUi::Connected { owner_id, .. } if owner_id == "owner"));
+    }
+
+    // ---- Skydive session surface ----------------------------------------
+
+    use crate::skydive::{Action as SkyAction, ActionOutcome, ActionRequest, Effect, FrameMeta, MouseButton, OverlayAnnotation, OverlayKind};
+
+    fn skydive_begin(s: &mut AppState) {
+        s.apply(Action::OpenSkydive);
+        s.apply(Action::SkydiveConsent(SkydiveConsentKind::Screen, true));
+        s.apply(Action::SkydiveConsent(SkydiveConsentKind::Input, true));
+        s.apply(Action::SkydiveStart);
+    }
+
+    fn skydive_send_action(s: &mut AppState, effect: Effect, summary: &str) -> ActionOutcome {
+        let now_ms = s.skydive_now_ms();
+        s.skydive.engine.submit_action(
+            ActionRequest { action: SkyAction::Click { x: 500.0, y: 400.0, button: MouseButton::Left }, effect, summary: summary.into() },
+            now_ms,
+        )
+    }
+
+    #[test]
+    fn skydive_start_requires_screen_and_input_consent() {
+        let mut s = fresh();
+        s.apply(Action::OpenSkydive);
+        s.apply(Action::SkydiveStart);
+        assert_eq!(s.skydive.engine.status(), SkydiveStatus::Off);
+        assert_eq!(s.skydive.local_note.as_deref(), Some("Skydive needs your permission to see the screen and control apps."));
+        s.apply(Action::SkydiveConsent(SkydiveConsentKind::Screen, true));
+        s.apply(Action::SkydiveStart);
+        assert_eq!(s.skydive.engine.status(), SkydiveStatus::Off, "screen alone is not enough");
+        s.apply(Action::SkydiveConsent(SkydiveConsentKind::Audio, true));
+        s.apply(Action::SkydiveStart);
+        assert_eq!(s.skydive.engine.status(), SkydiveStatus::Off, "audio consent is optional and does not replace input");
+    }
+
+    #[test]
+    fn skydive_consent_then_start_opens_a_session_and_consumes_consent() {
+        let mut s = fresh();
+        skydive_begin(&mut s);
+        assert!(s.skydive_open);
+        assert_eq!(s.skydive.engine.status(), SkydiveStatus::Listening);
+        assert!(s.skydive.engine.is_active());
+        let consent = s.skydive.engine.consent();
+        assert!(consent.screen && consent.input && !consent.audio);
+        assert_eq!(consent.granted_at_ms, 10_000);
+        // Consent is per session: the switches are cleared after Start.
+        assert!(!s.skydive.consent_screen && !s.skydive.consent_input && !s.skydive.consent_audio);
+        assert_eq!(s.skydive.local_note, None);
+    }
+
+    #[test]
+    fn skydive_stop_clears_frames_overlays_and_consent() {
+        let mut s = fresh();
+        skydive_begin(&mut s);
+        let now_ms = s.skydive_now_ms();
+        s.skydive.engine.ingest_frame(FrameMeta { frame_id: 1, width: 1280, height: 720, captured_at_ms: now_ms }, vec![7; 64], now_ms).unwrap();
+        assert_eq!(s.skydive.engine.frame_bytes_len(), 64);
+        s.skydive.engine.show_overlay(OverlayAnnotation { id: "ring-1".into(), kind: OverlayKind::Ring, x: 100.0, y: 100.0, w: 120.0, h: 90.0, text: None, ttl_ms: 5000 }, now_ms).unwrap();
+        assert_eq!(s.skydive.engine.active_overlays(now_ms).len(), 1);
+        s.apply(Action::SkydiveStop);
+        assert_eq!(s.skydive.engine.status(), SkydiveStatus::Stopped);
+        assert_eq!(s.skydive.engine.frame_bytes_len(), 0);
+        assert!(s.skydive.engine.latest_frame().is_none());
+        assert!(s.skydive.engine.active_overlays(now_ms).is_empty());
+        assert!(!s.skydive.consent_screen && !s.skydive.consent_input);
+    }
+
+    #[test]
+    fn skydive_tick_expires_overlays_and_enforces_the_time_limit() {
+        let mut s = fresh();
+        skydive_begin(&mut s);
+        let now_ms = s.skydive_now_ms();
+        assert_eq!(now_ms, 10_000);
+        s.skydive.engine.show_overlay(OverlayAnnotation { id: "note-1".into(), kind: OverlayKind::Box, x: 50.0, y: 50.0, w: 100.0, h: 80.0, text: None, ttl_ms: 500 }, now_ms).unwrap();
+        s.tick(10.2);
+        assert_eq!(s.skydive.engine.active_overlays(s.skydive_now_ms()).len(), 1);
+        s.tick(10.6);
+        assert!(s.skydive.engine.active_overlays(s.skydive_now_ms()).is_empty());
+        // The 30 minute session cap stops the session on the next tick and wipes state.
+        let start = s.skydive.engine.started_at_ms().unwrap();
+        let end_ms = start + 30 * 60 * 1000;
+        s.tick(end_ms as f64 / 1000.0);
+        assert_eq!(s.skydive.engine.status(), SkydiveStatus::Stopped);
+        assert_eq!(s.skydive.local_note.as_deref(), Some("Stopped — screen access ended."));
+        assert!(!s.skydive.consent_screen);
+    }
+
+    #[test]
+    fn skydive_double_escape_stops_but_single_escape_does_not() {
+        let mut s = fresh();
+        skydive_begin(&mut s);
+        s.tick(10.1);
+        s.apply(Action::SkydiveEscape);
+        assert!(s.skydive.engine.is_active(), "one Escape only arms the guard");
+        assert_eq!(s.skydive.local_note.as_deref(), Some("Press Escape again within 600 ms to stop."));
+        s.apply(Action::SkydiveEscape);
+        assert_eq!(s.skydive.engine.status(), SkydiveStatus::Stopped);
+        assert_eq!(s.skydive.local_note.as_deref(), Some("Stopped by Escape."));
+        // Two presses too far apart do not stop the session.
+        let mut s = fresh();
+        skydive_begin(&mut s);
+        s.tick(10.1);
+        s.apply(Action::SkydiveEscape);
+        s.tick(10.8);
+        s.apply(Action::SkydiveEscape);
+        assert!(s.skydive.engine.is_active());
+    }
+
+    #[test]
+    fn skydive_confirmation_blocks_other_actions_and_user_answers_through_actions() {
+        let mut s = fresh();
+        skydive_begin(&mut s);
+        assert!(matches!(skydive_send_action(&mut s, Effect::ReadOnly, "Click the chart type"), ActionOutcome::Queued { .. }));
+        assert_eq!(s.skydive.engine.status(), SkydiveStatus::Acting);
+        assert!(matches!(skydive_send_action(&mut s, Effect::SendMessage, "Send the email to Dana"), ActionOutcome::NeedsConfirmation { .. }));
+        assert_eq!(s.skydive.engine.status(), SkydiveStatus::WaitingForYou);
+        // Nothing else runs until the user answers.
+        assert!(matches!(skydive_send_action(&mut s, Effect::ReadOnly, "Click again"), ActionOutcome::Rejected { .. }));
+        s.apply(Action::SkydiveApprove);
+        assert_eq!(s.skydive.engine.status(), SkydiveStatus::Acting);
+        assert_eq!(s.skydive.local_note.as_deref(), Some("Approved: Send the email to Dana"));
+        assert!(s.skydive.engine.pending_confirmation().is_none());
+        // Decline path on a fresh session.
+        let mut s = fresh();
+        skydive_begin(&mut s);
+        assert!(matches!(skydive_send_action(&mut s, Effect::Delete, "Delete the draft"), ActionOutcome::NeedsConfirmation { .. }));
+        s.apply(Action::SkydiveDecline);
+        assert_eq!(s.skydive.engine.status(), SkydiveStatus::Listening);
+        assert_eq!(s.skydive.local_note.as_deref(), Some("Declined: Delete the draft"));
+    }
+
+    #[test]
+    fn skydive_pause_resume_and_close() {
+        let mut s = fresh();
+        skydive_begin(&mut s);
+        s.apply(Action::SkydiveInterrupt);
+        assert_eq!(s.skydive.engine.status(), SkydiveStatus::Paused);
+        assert!(matches!(skydive_send_action(&mut s, Effect::ReadOnly, "Click"), ActionOutcome::Rejected { .. }));
+        s.apply(Action::SkydiveResume);
+        assert_eq!(s.skydive.engine.status(), SkydiveStatus::Listening);
+        // Closing the surface while paused ends the session.
+        s.apply(Action::SkydiveInterrupt);
+        s.apply(Action::CloseSkydive);
+        assert_eq!(s.skydive.engine.status(), SkydiveStatus::Stopped);
+        assert!(!s.skydive_open);
+        // CloseOverlay closes and stops an active session too.
+        let mut s = fresh();
+        skydive_begin(&mut s);
+        s.apply(Action::CloseOverlay);
+        assert!(!s.skydive_open);
+        assert_eq!(s.skydive.engine.status(), SkydiveStatus::Stopped);
+    }
+
+    #[test]
+    fn skydive_instructions_are_sanitized_and_bounded() {
+        let mut s = fresh();
+        skydive_begin(&mut s);
+        s.apply(Action::SkydiveSendInstruction);
+        assert_eq!(s.skydive.local_note.as_deref(), Some("Type an instruction first."));
+        assert!(s.skydive.notes.is_empty());
+        for i in 0..50 {
+            s.apply(Action::SkydiveSetInstruction(format!("do\nthing\u{0007} {i}")));
+            s.apply(Action::SkydiveSendInstruction);
+        }
+        assert_eq!(s.skydive.notes.len(), 40);
+        assert!(s.skydive.instruction.is_empty());
+        for note in &s.skydive.notes {
+            assert!(note.starts_with("You: "));
+            assert!(!note.chars().any(|ch| ch.is_control()));
+            assert!(note.chars().count() <= 210);
+        }
+        assert_eq!(s.skydive.notes.last().map(String::as_str), Some("You: do thing 49"));
+        // Opening Skydive closes other modals first.
+        let mut s = fresh();
+        s.apply(Action::OpenSettings(SettingsTab::Host));
+        s.apply(Action::OpenSkydive);
+        assert!(s.skydive_open);
+        assert!(s.settings_tab.is_none());
     }
 }

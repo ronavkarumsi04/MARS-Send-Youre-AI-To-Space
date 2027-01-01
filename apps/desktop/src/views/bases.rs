@@ -14,7 +14,7 @@ use crate::state::{Action, AppState, BasesAdd};
 use crate::theme::{alpha, font, mono, with_alpha, Theme, Weight};
 use crate::widgets::{self, BtnKind, BtnSize, Paint, PillTone};
 
-const JOIN_CMD: &str = "mars worker start mars-join-7kq2-x9fd-3mzp-8rtw-6hvc-2nbx --host 192.168.1.20:7443 --pin 9f3a-c21e-7b04-58ad-2e61-0c73-94bb-16df";
+const JOIN_CMD: &str = "mars worker start mars-join-7kq2-x9fd-3mzp-8rtw-6hvc-2nbx-4zpq-8mta --host 192.168.1.20:7443 --pin 9f3a-c21e-7b04-58ad-2e61-0c73-94bb-16df";
 
 fn kind_icon(kind: BaseKind) -> Icon {
     match kind {
