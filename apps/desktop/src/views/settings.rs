@@ -175,15 +175,15 @@ fn section(ui: &mut Ui, th: &Theme, text: &str, col_w: f32) -> f32 {
 }
 
 /// Hairline used on cards: a whisper of ink in daylight, a whisper of light at night.
-fn card_line(pal: &Palette, dark: bool) -> Color32 {
-    if dark { alpha(Color32::WHITE, 0.065) } else { alpha(pal.text_primary, 0.06) }
+fn card_line(pal: &Palette) -> Color32 {
+    if pal.dark { alpha(Color32::WHITE, 0.065) } else { alpha(pal.text_primary, 0.06) }
 }
 
 fn panel(ui: &mut Ui, th: &Theme, col_w: f32, h: f32, fill: Option<Color32>, border: Option<Color32>) -> Rect {
     let (r, _) = ui.allocate_exact_size(Vec2::new(col_w, h), Sense::hover());
     let pal = &th.pal;
     ui.painter().rect_filled(r, 14.0, fill.unwrap_or(pal.bg_card));
-    ui.painter().rect_stroke(r.shrink(0.5), CornerRadius::same(14), Stroke::new(1.0, border.unwrap_or_else(|| card_line(pal, pal.dark))), StrokeKind::Inside);
+    ui.painter().rect_stroke(r.shrink(0.5), CornerRadius::same(14), Stroke::new(1.0, border.unwrap_or_else(|| card_line(pal))), StrokeKind::Inside);
     r
 }
 
@@ -208,9 +208,11 @@ fn toggle_row(ui: &mut Ui, c: &mut Ctx, col_w: f32, title: &str, desc: &str, on:
     let (r, _) = ui.allocate_exact_size(Vec2::new(col_w, h), Sense::hover());
     let row_id = Id::new(("setrow", id_salt));
     let guard = ui.interact(r, row_id, Sense::click());
-    let hv = ui.ctx().animate_bool_with_time(row_id.with("h"), guard.hovered(), 0.12);
+    // The switch sits above the row, so hover checks the whole rect, not only the guard.
+    let hovered = guard.hovered() || ui.rect_contains_pointer(r);
+    let hv = ui.ctx().animate_bool_with_time(row_id.with("h"), hovered, 0.12);
     ui.painter().rect_filled(r, 14.0, card_hover(pal, pal.bg_card, hv));
-    ui.painter().rect_stroke(r.shrink(0.5), CornerRadius::same(14), Stroke::new(1.0, card_line(pal, pal.dark)), StrokeKind::Inside);
+    ui.painter().rect_stroke(r.shrink(0.5), CornerRadius::same(14), Stroke::new(1.0, card_line(pal)), StrokeKind::Inside);
     ui.painter().label_at(Pos2::new(r.left() + 18.0, r.top() + 22.0), Align2::LEFT_CENTER, title, font(Weight::Medium, 13.5), pal.text_primary);
     ui.painter().galley(Pos2::new(r.left() + 18.0, r.top() + 36.0), desc_g, pal.text_muted);
     let sw = Rect::from_center_size(Pos2::new(r.right() - 18.0 - 19.0, r.center().y), Vec2::new(38.0, 22.0));
@@ -219,14 +221,25 @@ fn toggle_row(ui: &mut Ui, c: &mut Ctx, col_w: f32, title: &str, desc: &str, on:
     if sresp.clicked() || (guard.clicked() && !sw.expand(4.0).contains(ptr)) {
         c.acts.push(Action::SetSetting(change));
     }
-    if guard.hovered() {
+    if hovered {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
     ui.add_space(8.0);
 }
 
+/// Total width for a segmented row: each label gets its measured width plus 18 px of
+/// padding, with a 196 px floor so short labels keep a comfortable target.
+fn seg_fit(widest: f32, n: usize, min_total: f32) -> f32 {
+    ((widest + 18.0) * n as f32 + 5.0).max(min_total).ceil()
+}
+
 fn choice_row(ui: &mut Ui, c: &mut Ctx, col_w: f32, title: &str, desc: &str, options: &[&str], selected: usize, id_salt: &str) -> Option<usize> {
-    choice_row_w(ui, c, col_w, title, desc, options, selected, id_salt, 196.0)
+    // Size segments from the widest label (SemiBold is the widest state) so no option
+    // can spill into its neighbour or shift a click to the wrong option.
+    let f = font(Weight::SemiBold, 12.5);
+    let widest = options.iter().map(|o| ui.painter().measure(o, f.clone()).x).fold(0.0f32, f32::max);
+    let w = seg_fit(widest, options.len(), 196.0);
+    choice_row_w(ui, c, col_w, title, desc, options, selected, id_salt, w)
 }
 
 fn choice_row_w(ui: &mut Ui, c: &mut Ctx, col_w: f32, title: &str, desc: &str, options: &[&str], selected: usize, id_salt: &str, seg_w: f32) -> Option<usize> {
@@ -237,9 +250,10 @@ fn choice_row_w(ui: &mut Ui, c: &mut Ctx, col_w: f32, title: &str, desc: &str, o
     let (r, _) = ui.allocate_exact_size(Vec2::new(col_w, h), Sense::hover());
     let row_id = Id::new(("setrow", id_salt));
     let guard = ui.interact(r, row_id, Sense::hover());
-    let hv = ui.ctx().animate_bool_with_time(row_id.with("h"), guard.hovered(), 0.12);
+    let hovered = guard.hovered() || ui.rect_contains_pointer(r);
+    let hv = ui.ctx().animate_bool_with_time(row_id.with("h"), hovered, 0.12);
     ui.painter().rect_filled(r, 14.0, card_hover(pal, pal.bg_card, hv));
-    ui.painter().rect_stroke(r.shrink(0.5), CornerRadius::same(14), Stroke::new(1.0, card_line(pal, pal.dark)), StrokeKind::Inside);
+    ui.painter().rect_stroke(r.shrink(0.5), CornerRadius::same(14), Stroke::new(1.0, card_line(pal)), StrokeKind::Inside);
     ui.painter().label_at(Pos2::new(r.left() + 18.0, r.top() + 22.0), Align2::LEFT_CENTER, title, font(Weight::Medium, 13.5), pal.text_primary);
     ui.painter().galley(Pos2::new(r.left() + 18.0, r.top() + 36.0), desc_g, pal.text_muted);
     let seg = Rect::from_min_size(Pos2::new(r.right() - 16.0 - seg_w, r.center().y - 15.0), Vec2::new(seg_w, 30.0));
@@ -310,7 +324,7 @@ fn simple_tab(ui: &mut Ui, c: &mut Ctx, col_w: f32, tab: SettingsTab) -> bool {
                 ThemePref::Dark => 1,
                 ThemePref::System => 2,
             };
-            if let Some(i) = choice_row(ui, c, col_w, "Theme", "Daylight navy or the MARS night palette.", &["Light", "Dark", "Match system"], tsel, "s-theme") {
+            if let Some(i) = choice_row(ui, c, col_w, "Theme", "Daylight navy, MARS night, or follow the system.", &["Light", "Dark", "System"], tsel, "s-theme") {
                 c.acts.push(Action::SetSetting(SettingChange::Theme([ThemePref::Light, ThemePref::Dark, ThemePref::System][i])));
             }
             let fsel = if c.st.settings.font_scale <= 0.95 { 0 } else if c.st.settings.font_scale >= 1.05 { 2 } else { 1 };
@@ -1009,4 +1023,20 @@ fn tab_about(ui: &mut Ui, c: &mut Ctx, col_w: f32) {
     }
     ui.add_space(14.0);
     let _ = (mono(12.0), PillTone::Neutral);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::seg_fit;
+
+    #[test]
+    fn seg_fit_gives_each_label_room() {
+        // "Artifacts" (about 51 px SemiBold) in a 4-option row must not crowd its neighbours.
+        let w = seg_fit(51.1, 4, 196.0);
+        assert!(w >= (51.1 + 18.0) * 4.0 + 5.0 - 0.01, "four-option row stays roomy: {w}");
+        // Short labels keep the 196 px floor.
+        assert_eq!(seg_fit(30.0, 3, 196.0), 196.0);
+        // Wide labels grow the control instead of spilling out.
+        assert!(seg_fit(85.4, 3, 196.0) >= (85.4 + 18.0) * 3.0 + 5.0 - 0.01);
+    }
 }

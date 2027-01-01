@@ -422,6 +422,9 @@ pub fn switch_at(ui: &mut Ui, th: &Theme, rect: Rect, on: bool, disabled: bool, 
     let on_c = if disabled { alpha(pal.brand, 0.45) } else { pal.brand };
     let fill = if disabled && !on { alpha(pal.border, 0.6) } else { crate::theme::mix(off, on_c, t) };
     let hover_t = if disabled { 0.0 } else { ui.ctx().animate_bool_with_time(id.with("hv"), resp.hovered(), 0.12) };
+    if !disabled && resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
     let fill = if on { fill } else { crate::theme::mix(fill, pal.text_muted, hover_t * 0.25) };
     ui.painter().rect_filled(track, 11.0, fill);
     // Fine inner edge keeps the track crisp on both themes.
@@ -480,6 +483,12 @@ pub fn segmented_at(ui: &mut Ui, th: &Theme, rect: Rect, options: &[&str], selec
         let resp = ui.interact(r, base.with(i), Sense::click());
         if resp.clicked() {
             clicked = Some(i);
+        }
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if resp.has_focus() && kb_mode(ui.ctx()) {
+            focus_ring(ui.painter(), r, 13, th);
         }
         let hover_t = ui.ctx().animate_bool_with_time(base.with(("h", i)), resp.hovered() && i != selected, 0.12);
         if hover_t > 0.0 && i != selected {

@@ -94,11 +94,14 @@ page display.
   rim, a sliding white/elevated thumb with a two-layer shadow and 0.5 px edge, SemiBold
   selected label, and a faint hover pill under unselected options. Thumb travel eases
   over 0.22 s. Used for theme, detail level, chat width, text size, effort, history
-  retention and other small choices. Give wide labels at least 84 px per segment
-  (`choice_row_w`).
-- **Toggles** — 38×22 pill with a hairline inner edge; the 8.5 px white knob has a tight
-  contact shadow plus a soft drop, grows up to 0.5 px on hover and springs between ends
-  in 0.2 s. The whole row is the hit target.
+  retention and other small choices. `choice_row` measures the widest label (SemiBold
+  12.5) and gives each segment that width plus 18 px of padding, with a 196 px floor, so
+  4-option rows such as "Open on launch" grow instead of crowding. Explicit widths use
+  `choice_row_w`.
+- **Toggles** — 38×22 pill with a hairline inner edge; the 17 px white knob (radius 8.5)
+  has a tight contact shadow plus a soft drop, grows up to 0.5 px on hover and springs
+  between ends in 0.2 s. The whole row is the hit target. The pointer shows a hand
+  cursor over switches and segmented options.
 - **Choice row** — title + description on the left, segmented control on the right; the
   card tint animates on row hover (0.12 s).
 - **Settings cards** — radius 14, white in daylight with a 6% ink hairline, `bg_card` at
@@ -137,7 +140,7 @@ the MARS identity:
   a 64 px minimum row height. Section headers are small (12 px SemiBold) and muted so the
   rows carry the content.
 - **Deference** — chrome steps back so content leads: settings cards float on a quiet
-  grouped canvas (cool gray `#ECEEF3`-like in daylight, page navy at night) instead of
+  grouped canvas (cool gray about `#EAECF2` in daylight, page navy at night) instead of
   being outlined boxes; borders become hairlines (6% ink or 6.5% light); icons are
   monoline. Nothing decorative competes with text.
 - **Depth** — layers are expressed with light and soft shadows, not heavy strokes:
@@ -146,8 +149,8 @@ the MARS identity:
   brand colour. Motion is short (0.12–0.22 s) and eased; thumbs slide, rows tint on
   hover, switches spring and knobs grow slightly under the pointer.
 - **Tactile controls** — every control answers the pointer before the click, gives a
-  small press response, shows a focus ring only for keyboard use and keeps a hit target
-  at least 30 px tall (rows are 64 px).
+  small press response, shows a focus ring only for keyboard use (buttons, switches and
+  every segmented option) and keeps a hit target at least 30 px tall (rows are 64 px).
 - **Restraint** — two themes, one accent (ember), one signal colour (blue for focus and
   links), and state colours only for state. No extra gradients, no pure black or pure
   white text.
